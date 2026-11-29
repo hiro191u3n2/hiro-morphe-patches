@@ -1,0 +1,128 @@
+{
+  "version": "1.0.409",
+  "base": "1.0.408",
+  "artifact_sha256": "dc19d8d36a93d855ab504ad05892c0f6f5a1ed89250487cbdfffb93f262aa982",
+  "comparison": "On the 1.0.408 55-patch output, the post header still calls the shared author -> row -> relative timestamp. q1 passes null to the alternate patched byline. Both the primary post and quote compose paths now enter a post-specific copy of the author, name row and timestamp with matching restart lambdas. The original shared row remains relative.",
+  "validation": {
+    "dex_audit": [
+      "1.0.408 + Piko on 12.46.1",
+      "1.0.409 + Piko on 12.46.1",
+      "1.0.409 standalone on 12.46.1",
+      "1.0.409 standalone on 12.43.0"
+    ],
+    "formatter_tests": "15 time zone/fallback checks plus 8000 concurrent operations; both runtime extensions unchanged",
+    "manager": "2.9.0-dev.5 parser: 22 packages, 19 installed versions, 4028 checks including the documented NewX alias behavior",
+    "piko": "3.12.0-dev.7, reference selection of 48 Piko and 7 Hiro patches",
+    "rendered_on_device": false
+  },
+  "runs": {
+    "piko55": {
+      "success": true,
+      "packageVersion": "12.46.1-prod.01",
+      "appliedPatches": [
+        "NewX: Browse tweet object",
+        "NewX: Clone",
+        "NewX: Crash logs",
+        "NewX: Custom font",
+        "NewX: Custom sharing domain",
+        "NewX: Customize drawer items",
+        "NewX: Customize inline actions",
+        "NewX: Customize media menu items",
+        "NewX: Customize navigation bar",
+        "NewX: Customize post menu items",
+        "NewX: Customize profile tabs",
+        "NewX: Customize timeline tabs",
+        "NewX: Disable automatic timeline refresh",
+        "NewX: Disable blur effects",
+        "NewX: Disable video player scrolling",
+        "NewX: Enable quality-of-life feature flags",
+        "NewX: Feature switch overrides",
+        "NewX: Filter For You by topic",
+        "NewX: Filter posts by keyword",
+        "NewX: Gallery profile Photos tab",
+        "NewX: Hide AI-generated posts",
+        "NewX: Hide Discover more",
+        "NewX: Hide Spaces bar",
+        "NewX: Hide compose button",
+        "NewX: Hide new posts pill",
+        "NewX: Hide post author actions",
+        "NewX: Hide post dividers",
+        "NewX: Hide post reply bar",
+        "NewX: Hide posts by verified account type",
+        "NewX: Hide premium upsell",
+        "NewX: Hide timeline tabs bar",
+        "NewX: Hide who to follow",
+        "NewX: Inline download button",
+        "NewX: Open canonical URLs",
+        "NewX: Permanent share links",
+        "NewX: Redirect downloads to chosen folder",
+        "NewX: Remove ads",
+        "NewX: Remove share tracking parameters",
+        "NewX: Restore Twitter branding",
+        "NewX: Restore pinned home tab",
+        "NewX: Restore timeline position",
+        "NewX: Set default media tab",
+        "NewX: Set default profile post sorting",
+        "NewX: Set default reply sorting",
+        "NewX: Show poll results",
+        "NewX: Show sensitive media",
+        "NewX: Theme",
+        "NewX: Translator",
+        "NewX: タイムラインのカテゴリ設定を再起動後も保持",
+        "NewX: ポストの日時を絶対時間・24時間表記にする",
+        "NewX: 動画リンクで元の投稿を開く",
+        "NewX: 戻る1回で終了・履歴削除",
+        "件数を省略せず全桁表示",
+        "NewX: 表示設定を追加（おすすめ・上下固定・120Hz・表示回数）",
+        "NewX: Pikoの設定・メニューを日本語化"
+      ],
+      "failedPatches": [],
+      "stepResults": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        }
+      ]
+    },
+    "solo": {
+      "success": true,
+      "packageVersion": "12.46.1-prod.01",
+      "appliedPatches": [
+        "NewX: ポストの日時を絶対時間・24時間表記にする"
+      ],
+      "failedPatches": [],
+      "stepResults": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        }
+      ]
+    },
+    "old": {
+      "success": true,
+      "packageVersion": "12.43.0-prod.01",
+      "appliedPatches": [
+        "NewX: ポストの日時を絶対時間・24時間表記にする"
+      ],
+      "failedPatches": [],
+      "stepResults": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        }
+      ]
+    }
+  }
+}
