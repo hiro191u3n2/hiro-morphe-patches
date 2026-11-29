@@ -1,3 +1,9 @@
+# [1.0.409](https://hiro-morphe-patches.otoha10.chatgpt.site) (2026-11-29)
+
+通常ポストと引用ポストで相対時間が残る問題を修正しました。タイムラインの投稿日時を端末のタイムゾーンで yyyy/MM/dd HH:mm（24時間表記）にします。X 12.46.1-prod.01・12.43.0-prod.01向けです。
+
+* `NewX: ポストの日時を絶対時間・24時間表記にする` を更新しました。
+
 # [1.0.408](https://hiro-morphe-patches.otoha10.chatgpt.site) (2026-11-29)
 
 X 12.46.1-prod.01で、Pikoと同時に適用すると「戻る1回で終了・履歴削除」がMainActivity.onCreateの照合に失敗する問題を修正しました。初期化処理を書き換えるパッチとも併用できます。
