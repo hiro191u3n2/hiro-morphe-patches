@@ -1,0 +1,36 @@
+name: Publish Hiro 1.0.407 binary
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/hiro407-binary.yml'
+      - 'releases/hiro-bundles/1.0.407/delta.zst'
+permissions:
+  contents: write
+concurrency: hiro-binary-1-0-407
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/hiro-bundles/1.0.407
+      - name: Restore and publish the tested MPP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=hiro-v1.0.407
+          name=Hiro_Morphe_Patches_v1.0.407.mpp
+          digest=449e9f465a4e21546899f8ee5794d91373d05255a60c440159d5ea2ab74a0c16
+          gh release download hiro-v1.0.406 -p Hiro_Morphe_Patches_v1.0.406.mpp --output "$RUNNER_TEMP/base.mpp"
+          echo "4ecce27d99689805cd67a3cf7523697c132241d3fc0388f61325454ccb2c461f  $RUNNER_TEMP/base.mpp" | sha256sum -c -
+          zstd -d --long=26 --patch-from="$RUNNER_TEMP/base.mpp" releases/hiro-bundles/1.0.407/delta.zst -o "$RUNNER_TEMP/$name"
+          echo "$digest  $RUNNER_TEMP/$name" | sha256sum -c -
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$RUNNER_TEMP/$name" --target "$GITHUB_SHA" --latest=false --title 'Hiro Morphe Patches 1.0.407' --notes 'X 12.46.1-prod.01向けのNewX用パッチ7件。日本語化と表示設定はPiko 3.12.0-dev.7と併用してください。'
+          fi
+          gh release download "$tag" -p "$name" --output "$RUNNER_TEMP/verified.mpp"
+          echo "$digest  $RUNNER_TEMP/verified.mpp" | sha256sum -c -

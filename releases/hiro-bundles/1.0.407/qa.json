@@ -1,0 +1,134 @@
+{
+  "version": "1.0.407",
+  "base": "1.0.406",
+  "sha256": "449e9f465a4e21546899f8ee5794d91373d05255a60c440159d5ea2ab74a0c16",
+  "package": "com.twitter.android",
+  "target": "12.46.1-prod.01",
+  "code": 312461001,
+  "original_apkm_sha256": "eb0a5c2cca6e4ddda352a3e5769a286a2460a44b9fc31154e90dd908b2e18d9c",
+  "desktop": "2.3.0",
+  "desktop_sha256": "e0e49525e1fbe1108d6cfd7398d39e0cd489c58a753e63653c1e8f11a0099757",
+  "piko": "3.12.0-dev.7",
+  "piko_sha256": "91c76897c7f05feffd7bc0363796d44d06a96341edfaf0956a11d3c36f748fae",
+  "provider_dex_classes": 498,
+  "configurations": {
+    "all": {
+      "success": true,
+      "packageVersion": "12.46.1-prod.01",
+      "appliedPatches": [
+        "NewX: Customize inline actions",
+        "NewX: Customize profile tabs",
+        "NewX: Inline download button",
+        "NewX: タイムラインのカテゴリ設定を再起動後も保持",
+        "NewX: ポストの日時を絶対時間・24時間表記にする",
+        "NewX: 動画リンクで元の投稿を開く",
+        "NewX: 戻る1回で終了・履歴削除",
+        "件数を省略せず全桁表示",
+        "NewX: 表示設定を追加（おすすめ・上下固定・120Hz・表示回数）",
+        "NewX: Pikoの設定・メニューを日本語化"
+      ],
+      "failedPatches": [],
+      "stepResults": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        }
+      ]
+    },
+    "counts": {
+      "success": true,
+      "packageVersion": "12.46.1-prod.01",
+      "appliedPatches": [
+        "件数を省略せず全桁表示"
+      ],
+      "failedPatches": [],
+      "stepResults": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        }
+      ]
+    },
+    "clone": {
+      "success": true,
+      "packageVersion": "12.46.1-prod.01",
+      "appliedPatches": [
+        "NewX: Clone",
+        "NewX: Customize inline actions",
+        "NewX: Customize profile tabs",
+        "NewX: Inline download button",
+        "NewX: タイムラインのカテゴリ設定を再起動後も保持",
+        "NewX: ポストの日時を絶対時間・24時間表記にする",
+        "NewX: 動画リンクで元の投稿を開く",
+        "NewX: 戻る1回で終了・履歴削除",
+        "件数を省略せず全桁表示",
+        "NewX: 表示設定を追加（おすすめ・上下固定・120Hz・表示回数）",
+        "NewX: Pikoの設定・メニューを日本語化"
+      ],
+      "failedPatches": [],
+      "stepResults": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        }
+      ]
+    },
+    "oldall": {
+      "success": true,
+      "packageVersion": "12.43.0-prod.01",
+      "appliedPatches": [
+        "NewX: Customize inline actions",
+        "NewX: Customize profile tabs",
+        "NewX: Inline download button",
+        "NewX: タイムラインのカテゴリ設定を再起動後も保持",
+        "NewX: ポストの日時を絶対時間・24時間表記にする",
+        "NewX: 動画リンクで元の投稿を開く",
+        "NewX: 戻る1回で終了・履歴削除",
+        "件数を省略せず全桁表示",
+        "NewX: 表示設定を追加（おすすめ・上下固定・120Hz・表示回数）",
+        "NewX: Pikoの設定・メニューを日本語化"
+      ],
+      "failedPatches": [],
+      "stepResults": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        }
+      ]
+    }
+  },
+  "ui_device_tested": false,
+  "piko_oldall": "3.12.0-dev.5",
+  "rebuilt_dex_audit": [
+    "classes=154692 resolved extension references=105",
+    "1 Lapp/hiro/newx/back/RootExit1246;->install(Lcom/x/android/main/MainActivity;)V",
+    "1 Lapp/hiro/newx/runtime/NewXAbsoluteTime;->accessible(Lkotlin/time/Instant;Landroid/content/res/Resources;Lcom/x/clock/c;Z)Ljava/lang/String;",
+    "2 Lapp/hiro/newx/runtime/NewXAbsoluteTime;->detail(Landroid/content/Context;Lkotlin/time/Instant;Lkotlinx/datetime/g0;)Ljava/lang/String;",
+    "1 Lapp/hiro/newx/runtime/NewXAbsoluteTime;->post(Lkotlin/time/Instant;Landroid/content/res/Resources;Lcom/x/clock/c;)Ljava/lang/String;",
+    "2 Lapp/hiro/newxui/FullCounts;->enabled()Z",
+    "2 Lapp/hiro/newxui/FullCounts;->groupIfEnabled(I)Ljava/lang/String;",
+    "4 Lapp/hiro/newxui/FullCounts;->groupIfEnabled(J)Ljava/lang/String;",
+    "1 Lapp/hiro/newxui/RefreshRate;->bind(Landroid/app/Activity;)V",
+    "1 Lapp/hiro/newxui/UiOptions;->hideChatRecommendations()Z",
+    "2 Lapp/hiro/newxui/UiOptions;->pinBars()Z",
+    "1 Lapp/hiro/newxui/ViewCountFormat;->format(Ljava/lang/Long;Ljava/lang/String;)Ljava/lang/String;"
+  ],
+  "back_jvm_fixture": "PASS: home, explore, notifications, DM, delayed home callback, repeated back, other tabs, nested stack, detail, non-landing, logged-out, home selection failure.",
+  "manager_2.7.1": "Original exact-selection matrix reports additional badges for legacy-only X selections under the NewX app alias. Manual binary staged separately from feed promotion."
+}
