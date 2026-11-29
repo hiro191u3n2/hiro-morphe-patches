@@ -1,0 +1,251 @@
+{
+  "base": "1.0.407",
+  "version": "1.0.408",
+  "target": "12.46.1-prod.01",
+  "build": 312461001,
+  "user_reported_manager": "2.9.0-dev.5",
+  "user_reported_patcher": "2.7.0-dev.9",
+  "mpp_sha256": "2ce8598ec0b8761ebcdef8c58df8fefa9ff796b7ee01c5807654e52a0586aff3",
+  "source_comparison": "The checkout of morphe-patcher v2.7.0-dev.9 differs from v2.7.0-dev.10 only in DexVerifier.kt among production code. Ran Desktop 2.5.0-dev.3 with all classes of that file rebuilt from tag 8b5b35e4be88980ae7a6b8d85d8dc9389463703c and the dev.9 version resource.",
+  "piko": "3.12.0-dev.7",
+  "bytecode_checks": [
+    "PASS: same 363 original instructions and references, one callback directly after super with the same receiver",
+    "INVOKE_STATIC Lapp/morphe/extension/newx/timeline/TimelineRefreshGate;->markPostDeepLink(Landroid/content/Intent;)V"
+  ],
+  "solo_method": "360 stock opcodes and references preserved, exactly one callback after super.onCreate.",
+  "runtime": "previous root/nested navigation fixture passed; the runtime MPE is byte-identical to 1.0.407",
+  "real_device": false,
+  "selection_note": "48 Piko + 7 Hiro constitute the reproduction selection. User reported the count only.",
+  "runs": {
+    "sameold": {
+      "packageName": "com.twitter.android",
+      "packageVersion": "12.46.1-prod.01",
+      "success": false,
+      "appliedPatches": [
+        "NewX: Browse tweet object",
+        "NewX: Clone",
+        "NewX: Crash logs",
+        "NewX: Custom font",
+        "NewX: Custom sharing domain",
+        "NewX: Customize drawer items",
+        "NewX: Customize inline actions",
+        "NewX: Customize media menu items",
+        "NewX: Customize navigation bar",
+        "NewX: Customize post menu items",
+        "NewX: Customize profile tabs",
+        "NewX: Customize timeline tabs",
+        "NewX: Disable automatic timeline refresh",
+        "NewX: Disable blur effects",
+        "NewX: Disable video player scrolling",
+        "NewX: Enable quality-of-life feature flags",
+        "NewX: Feature switch overrides",
+        "NewX: Filter For You by topic",
+        "NewX: Filter posts by keyword",
+        "NewX: Gallery profile Photos tab",
+        "NewX: Hide AI-generated posts",
+        "NewX: Hide Discover more",
+        "NewX: Hide Spaces bar",
+        "NewX: Hide compose button",
+        "NewX: Hide new posts pill",
+        "NewX: Hide post author actions",
+        "NewX: Hide post dividers",
+        "NewX: Hide post reply bar",
+        "NewX: Hide posts by verified account type",
+        "NewX: Hide premium upsell",
+        "NewX: Hide timeline tabs bar",
+        "NewX: Hide who to follow",
+        "NewX: Inline download button",
+        "NewX: Open canonical URLs",
+        "NewX: Permanent share links",
+        "NewX: Redirect downloads to chosen folder",
+        "NewX: Remove ads",
+        "NewX: Remove share tracking parameters",
+        "NewX: Restore Twitter branding",
+        "NewX: Restore pinned home tab",
+        "NewX: Restore timeline position",
+        "NewX: Set default media tab",
+        "NewX: Set default profile post sorting",
+        "NewX: Set default reply sorting",
+        "NewX: Show poll results",
+        "NewX: Show sensitive media",
+        "NewX: Theme",
+        "NewX: Translator",
+        "NewX: タイムラインのカテゴリ設定を再起動後も保持",
+        "NewX: ポストの日時を絶対時間・24時間表記にする",
+        "NewX: 動画リンクで元の投稿を開く"
+      ],
+      "failedPatches": [
+        {
+          "name": "NewX: 戻る1回で終了・履歴削除",
+          "error": "app.morphe.patcher.patch.PatchException: X 12.46.1の対象処理が一致しません: Lcom/x/android/main/MainActivity;->onCreate\nCaused by: java.lang.IllegalStateException: X 12.46.1の対象処理が一致しません: Lcom/x/android/main/MainActivity;->onCreate\n\tat app.hiro.x1246.Port.checked(Port.java:35)\n\tat app.hiro.x1246.Port.back(Port.java:50)\n\tat app.hiro.newx.patches.NewXBackPatch$1.invoke(NewXBackPatch.java:41)\n\tat app.hiro.newx.patches.NewXBackPatch$1.invoke(NewXBackPatch.java:38)\n\tat app.morphe.patcher.patch.Patch.execute(Patch.kt:160)\n\tat app.morphe.patcher.patch.BytecodePatch.execute$morphe_patcher(Patch.kt:357)\n"
+        }
+      ],
+      "stepResults": [
+        {
+          "step": "PATCHING",
+          "success": false,
+          "error": "Patch \"NewX: 戻る1回で終了・履歴削除\" failed: X 12.46.1の対象処理が一致しません: Lcom/x/android/main/MainActivity;->onCreate"
+        }
+      ]
+    },
+    "new55": {
+      "packageName": "com.twitter.android",
+      "packageVersion": "12.46.1-prod.01",
+      "success": true,
+      "appliedPatches": [
+        "NewX: Browse tweet object",
+        "NewX: Clone",
+        "NewX: Crash logs",
+        "NewX: Custom font",
+        "NewX: Custom sharing domain",
+        "NewX: Customize drawer items",
+        "NewX: Customize inline actions",
+        "NewX: Customize media menu items",
+        "NewX: Customize navigation bar",
+        "NewX: Customize post menu items",
+        "NewX: Customize profile tabs",
+        "NewX: Customize timeline tabs",
+        "NewX: Disable automatic timeline refresh",
+        "NewX: Disable blur effects",
+        "NewX: Disable video player scrolling",
+        "NewX: Enable quality-of-life feature flags",
+        "NewX: Feature switch overrides",
+        "NewX: Filter For You by topic",
+        "NewX: Filter posts by keyword",
+        "NewX: Gallery profile Photos tab",
+        "NewX: Hide AI-generated posts",
+        "NewX: Hide Discover more",
+        "NewX: Hide Spaces bar",
+        "NewX: Hide compose button",
+        "NewX: Hide new posts pill",
+        "NewX: Hide post author actions",
+        "NewX: Hide post dividers",
+        "NewX: Hide post reply bar",
+        "NewX: Hide posts by verified account type",
+        "NewX: Hide premium upsell",
+        "NewX: Hide timeline tabs bar",
+        "NewX: Hide who to follow",
+        "NewX: Inline download button",
+        "NewX: Open canonical URLs",
+        "NewX: Permanent share links",
+        "NewX: Redirect downloads to chosen folder",
+        "NewX: Remove ads",
+        "NewX: Remove share tracking parameters",
+        "NewX: Restore Twitter branding",
+        "NewX: Restore pinned home tab",
+        "NewX: Restore timeline position",
+        "NewX: Set default media tab",
+        "NewX: Set default profile post sorting",
+        "NewX: Set default reply sorting",
+        "NewX: Show poll results",
+        "NewX: Show sensitive media",
+        "NewX: Theme",
+        "NewX: Translator",
+        "NewX: タイムラインのカテゴリ設定を再起動後も保持",
+        "NewX: ポストの日時を絶対時間・24時間表記にする",
+        "NewX: 動画リンクで元の投稿を開く",
+        "NewX: 戻る1回で終了・履歴削除",
+        "件数を省略せず全桁表示",
+        "NewX: 表示設定を追加（おすすめ・上下固定・120Hz・表示回数）",
+        "NewX: Pikoの設定・メニューを日本語化"
+      ],
+      "failedPatches": [],
+      "stepResults": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        }
+      ]
+    },
+    "solo": {
+      "packageName": "com.twitter.android",
+      "packageVersion": "12.46.1-prod.01",
+      "success": true,
+      "appliedPatches": [
+        "NewX: 戻る1回で終了・履歴削除"
+      ],
+      "failedPatches": [],
+      "stepResults": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        }
+      ]
+    },
+    "control": {
+      "packageName": "com.twitter.android",
+      "packageVersion": "12.46.1-prod.01",
+      "success": true,
+      "appliedPatches": [
+        "NewX: Browse tweet object",
+        "NewX: Clone",
+        "NewX: Crash logs",
+        "NewX: Custom font",
+        "NewX: Custom sharing domain",
+        "NewX: Customize drawer items",
+        "NewX: Customize inline actions",
+        "NewX: Customize media menu items",
+        "NewX: Customize navigation bar",
+        "NewX: Customize post menu items",
+        "NewX: Customize profile tabs",
+        "NewX: Customize timeline tabs",
+        "NewX: Disable automatic timeline refresh",
+        "NewX: Disable blur effects",
+        "NewX: Disable video player scrolling",
+        "NewX: Enable quality-of-life feature flags",
+        "NewX: Feature switch overrides",
+        "NewX: Filter For You by topic",
+        "NewX: Filter posts by keyword",
+        "NewX: Gallery profile Photos tab",
+        "NewX: Hide AI-generated posts",
+        "NewX: Hide Discover more",
+        "NewX: Hide Spaces bar",
+        "NewX: Hide compose button",
+        "NewX: Hide new posts pill",
+        "NewX: Hide post author actions",
+        "NewX: Hide post dividers",
+        "NewX: Hide post reply bar",
+        "NewX: Hide posts by verified account type",
+        "NewX: Hide premium upsell",
+        "NewX: Hide timeline tabs bar",
+        "NewX: Hide who to follow",
+        "NewX: Inline download button",
+        "NewX: Open canonical URLs",
+        "NewX: Permanent share links",
+        "NewX: Redirect downloads to chosen folder",
+        "NewX: Remove ads",
+        "NewX: Remove share tracking parameters",
+        "NewX: Restore Twitter branding",
+        "NewX: Restore pinned home tab",
+        "NewX: Restore timeline position",
+        "NewX: Set default media tab",
+        "NewX: Set default profile post sorting",
+        "NewX: Set default reply sorting",
+        "NewX: Show poll results",
+        "NewX: Show sensitive media",
+        "NewX: Theme",
+        "NewX: Translator"
+      ],
+      "failedPatches": [],
+      "stepResults": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        }
+      ]
+    }
+  },
+  "isolated_conflict": "NewX: Disable automatic timeline refresh plus Hiro Back: 1.0.407 fails with the supplied stack, 1.0.408 applies both and rebuilds successfully."
+}
