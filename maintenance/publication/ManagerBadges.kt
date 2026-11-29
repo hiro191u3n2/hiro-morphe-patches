@@ -3,12 +3,18 @@ import java.io.File
 
 data class Change(val version: String, val kind: String, val pkg: String, val patch: String)
 
+data class AliasMatch(val version: String, val pkg: String, val appName: String, val selection: Set<String>)
+
 fun main(args: Array<String>) {
     val (catalogPath, markdown, changesPath, baseline, current) = args
     val catalog = File(catalogPath).readLines().map { it.split('\t') }
     val history = File(changesPath).readLines().map {
         val (version, kind, pkg, patch) = it.split('\t')
         Change(version, kind, pkg, patch)
+    }
+    val aliasMatches = File(args[5]).readLines().map {
+        val (version, pkg, name, selection) = it.split('\t')
+        AliasMatch(version, pkg, name, if (selection == "<empty>") emptySet() else setOf(selection))
     }
     val text = File(markdown).readText()
     val stable = ChangelogParser.parse(text)
@@ -34,8 +40,13 @@ fun main(args: Array<String>) {
                     val subject = ChangelogSubject(names, selection, pkg, allNames - packageNames)
                     val shown = isNewerVersion(installed, current) &&
                         ChangelogParser.hasChangesFor(entries, installed, subject)
-                    check(shown == expected) {
-                        "$installed -> $current (dev=$dev), $pkg / $selection: expected $expected, got $shown"
+                    // Manager can match the NewX prefix as an app alias even with no changed patch selected.
+                    val matchesAlias = aliasMatches.any {
+                        it.pkg == pkg && it.appName in names && selection == it.selection &&
+                            isNewerVersion(installed, it.version)
+                    }
+                    check(shown == (expected || matchesAlias)) {
+                        "$installed -> $current (dev=$dev), $pkg / $selection: changed=$expected, matching app alias=$matchesAlias, got $shown"
                     }
                     checks++
                 }

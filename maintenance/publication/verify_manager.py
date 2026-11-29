@@ -60,6 +60,7 @@ def verify(mpp, previous, version, markdown):
         sections = {section.split("]", 1)[0][3:]: section.strip() for section in
                     re.split(r"(?=^# \[)", markdown, flags=re.M) if section.startswith("# [")}
         change_rows = []
+        alias_rows = []
         for release in sorted(release_dir.iterdir()):
             if not re.fullmatch(r"\d+\.\d+\.\d+", release.name):
                 continue
@@ -68,6 +69,11 @@ def verify(mpp, previous, version, markdown):
                 continue
             if sections.get(tag) != (release / "manager-entry.md").read_text().strip():
                 raise ValueError(f"Manager history differs from reviewed entry for {tag}")
+            aliases = release / "manager-badge-exceptions.tsv"
+            if aliases.is_file():
+                for line in aliases.read_text().splitlines():
+                    pkg, app_name, selection = line.split("\t")
+                    alias_rows.append((tag, pkg, app_name, selection))
             for kind, pkg, patch in read_changes(release / "manager-changes.tsv"):
                 change_rows.append((tag, kind, pkg, patch))
         if previous not in sections:
@@ -81,4 +87,6 @@ def verify(mpp, previous, version, markdown):
         for pkg, _, patch in list(labels):
             labels.update((pkg, alias, patch) for alias in ALIASES.get(pkg, ()))
         catalog.write_text("".join("\t".join(row) + "\n" for row in sorted(labels)))
-        subprocess.run(["java", "-jar", out, catalog, notes, history, baseline, version], check=True)
+        aliases = tmp / "badge-exceptions.tsv"
+        aliases.write_text("".join("\t".join(row) + "\n" for row in alias_rows))
+        subprocess.run(["java", "-jar", out, catalog, notes, history, baseline, version, aliases], check=True)
