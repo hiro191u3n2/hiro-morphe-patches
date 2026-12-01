@@ -1,0 +1,94 @@
+{
+  "version": "1.0.414",
+  "base": "1.0.413",
+  "sha256": "cfd1da2e6355a327772806287881d57bab6de7a13f78c98daeb30d9f75f3af31",
+  "patcher": "2.7.0",
+  "input_base_apk_sha256": "6e961468b1fd162492e5291dff6353bd26cd1ede35a67d9cfd8887a495025560",
+  "input_version_code": 384260,
+  "regression": "Reproduced 1.0.411 failing to match the 3.84.26 callback. The earlier concrete class and method descriptors no longer matched. The navigation and dispatcher control flow match 3.84.22 after renaming.",
+  "checks": [
+    {
+      "berry": "3.84.26",
+      "input": "target-merged",
+      "patches": [
+        "ダブルタップから指を離さず片手ズーム",
+        "バックフォワードキャッシュの復帰処理を補正",
+        "プレビュー作成を後回しにして表示中タブを優先",
+        "ロックフリーMessageQueueを有効化",
+        "共有先ブラウザの表示を個別に切替",
+        "Instagramの投稿リンクをアプリで開く"
+      ],
+      "apk_sha256": "f6dcbb4ce06b6b89c397cde939d96efd83f40d83677df9063d95f260e062803d"
+    },
+    {
+      "berry": "3.84.26",
+      "input": "base APK",
+      "patches": [
+        "ダブルタップから指を離さず片手ズーム",
+        "バックフォワードキャッシュの復帰処理を補正",
+        "プレビュー作成を後回しにして表示中タブを優先",
+        "ロックフリーMessageQueueを有効化",
+        "共有先ブラウザの表示を個別に切替",
+        "Instagramの投稿リンクをアプリで開く"
+      ],
+      "apk_sha256": "388d3185ebb443cead29e99367b2cebd82189123d72f06d6ee69fb521ce5925d"
+    },
+    {
+      "berry": "3.84.12",
+      "input": "base APK",
+      "patches": [
+        "ダブルタップから指を離さず片手ズーム",
+        "バックフォワードキャッシュの復帰処理を補正",
+        "プレビュー作成を後回しにして表示中タブを優先",
+        "ロックフリーMessageQueueを有効化",
+        "共有先ブラウザの表示を個別に切替",
+        "Instagramの投稿リンクをアプリで開く"
+      ],
+      "apk_sha256": "b4ac18469010455f34b4976625679129843238902070f5fb07ac9ed29a5ebf88"
+    },
+    {
+      "berry": "3.84.21",
+      "input": "base APK",
+      "patches": [
+        "ダブルタップから指を離さず片手ズーム",
+        "バックフォワードキャッシュの復帰処理を補正",
+        "プレビュー作成を後回しにして表示中タブを優先",
+        "ロックフリーMessageQueueを有効化",
+        "共有先ブラウザの表示を個別に切替",
+        "Instagramの投稿リンクをアプリで開く"
+      ],
+      "apk_sha256": "53da4758004d24caca474a6f8220ed00fe0896f26b7a86e8ba4ea2d6890bd736"
+    },
+    {
+      "berry": "3.84.22",
+      "input": "base APK",
+      "patches": [
+        "ダブルタップから指を離さず片手ズーム",
+        "バックフォワードキャッシュの復帰処理を補正",
+        "プレビュー作成を後回しにして表示中タブを優先",
+        "ロックフリーMessageQueueを有効化",
+        "共有先ブラウザの表示を個別に切替",
+        "Instagramの投稿リンクをアプリで開く"
+      ],
+      "apk_sha256": "5e1083a96505d93cc8346a0463c1b8e2c93614091db7f4a8c964002770bbcdbc"
+    },
+    {
+      "berry": "3.84.26",
+      "input": "base APK",
+      "patches": [
+        "Instagramの投稿リンクをアプリで開く"
+      ],
+      "apk_sha256": "762124af52cdbddc38165bf5b7e8bc587120984a463aca19dda5ec41b3b307e6"
+    }
+  ],
+  "rebuilt_38426_hooks": [
+    "Lc90;->onPageFinished(Landroid/webkit/WebView;Ljava/lang/String;)V => Lapp/hiro/berry/links/InstagramPostLinks;->pageFinished(Landroid/webkit/WebView;Ljava/lang/String;)V",
+    "Lc90;->shouldOverrideUrlLoading(Landroid/webkit/WebView;Landroid/webkit/WebResourceRequest;)Z => Lapp/hiro/berry/links/InstagramPostLinks;->allowsHandoff(Landroid/webkit/WebView;Landroid/webkit/WebResourceRequest;)Z",
+    "Lc90;->shouldOverrideUrlLoading(Landroid/webkit/WebView;Landroid/webkit/WebResourceRequest;)Z => Lapp/hiro/berry/links/InstagramPostLinks;->selectedIntent(Landroid/app/Activity;Landroid/webkit/WebResourceRequest;Z)Landroid/content/Intent;",
+    "Lg71;->k(Ljava/lang/String;)V => Lapp/hiro/berry/links/InstagramPostLinks;->browserLoad(Landroid/webkit/WebView;Ljava/lang/String;)V",
+    "Lk53;->a(Landroid/content/Intent;Ljava/lang/String;Z)Z => Lapp/hiro/berry/links/InstagramPostLinks;->routeSelectedLink(Landroid/app/Activity;Landroid/content/Intent;)V"
+  ],
+  "all_native_libs_identical": 5,
+  "providers": "508 unrelated MPP provider definitions preserved; 5 new or compiler-synthesized helper types",
+  "device_tap_test": false
+}
