@@ -1,0 +1,35 @@
+{
+  "version": "1.0.412",
+  "base": "1.0.411",
+  "sha256": "1b04eb25b6dae74a8cde2a18bf923365f1f3cf36057be8464062384f6a5bc8ac",
+  "size": 48976462,
+  "yahoo_patch": "1.2.8",
+  "app_version": "8.5.11 (484)",
+  "input": "User-supplied APK with 1.0.411 already applied",
+  "input_sha256": "871adf960bb03071072c26103416abbd3ac4b12709de3c23b03d8ad5c57f3ff7",
+  "changed_archive_entries": [
+    "META-INF/MANIFEST.MF",
+    "classes.dex",
+    "app/hiro/yahootransit/patches/NearMeLayout.class"
+  ],
+  "dex_audit": "One helper replaced, all other 505 patch DEX classes canonically identical.",
+  "checks": [
+    {
+      "step": "PATCHING",
+      "success": true
+    },
+    {
+      "step": "REBUILDING",
+      "success": true
+    },
+    {
+      "step": "SIGNING",
+      "success": true
+    }
+  ],
+  "target_id": "advent_calendar_banner",
+  "target_class": "jp.co.yahoo.android.apps.transit.ui.view.AdventCalendarBannerView",
+  "compiled_layout": "The new ID-less, GONE, zero-size and zero-margin parent has the original calendar as its only child. Removing only this parent from the compiled tree recovers the full previous normal-search XML tree with identical attributes.",
+  "preserved_dex_assets_libraries": 26,
+  "device_ui_test": false
+}
