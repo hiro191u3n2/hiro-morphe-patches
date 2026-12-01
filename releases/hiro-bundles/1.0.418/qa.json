@@ -1,0 +1,39 @@
+{
+  "version": "1.0.418",
+  "base": "1.0.417",
+  "sha256": "04067adc11d252dbe40fd9dc47211e5f1611868760f0445171b21f7b2dc115ce",
+  "knot_sha256": "ff00b89cc9419815f23ff9a106a3ba30fe919592a2b43f72547bacca45cc07d3",
+  "line_apks": {
+    "line": "5d91a63ff62f2306201b022a4a29406c077adaa32f40bf0373613be4ed3e77bd",
+    "line190": "5234750455cf0757edcc9de5c1d4e05ed7c5ee1a82405225fae99455e2adefe6",
+    "line182": "94d83bf882abbaa38c2832b0ed81d7c7b67252a1c3a56b2158bc5b81383313aa",
+    "line171": "9c2a094a58f5b38ba238fbc986765de6fc7bba2ac154f8a03389a93a98ef1cda",
+    "line170": "216ce8c59af56b15b5d935cf8b1a27e5055d44df98ce9d57a4b788f3b030f8e5",
+    "line160": "9cad87cdd183d516112a412911f38e68e32d77355945ca77df269a8e96b37001",
+    "line151": "2fa64cd45a4b8211058e5c83801e06672f11e04949c47c7f421bfbfcfcd9c7c3",
+    "line150": "15b90b2db3523b0a7237e67d5207a96bda2770663e3cfa527005a117ff9381a4",
+    "line140": "c45191b52f84afc1e2bee620ecaf0e1c6c920e1b4caa84e0116c4418eb00bcd1",
+    "line131": "224c1a6270f508bd49ad9429c040878e9eecc3fc52495504e420f10d5f88ff0d",
+    "line130": "f1725537cf78d1afd94bcdd9583aaa6820e2f0d9257cc62fe8d09b5600006bad"
+  },
+  "applied": {
+    "solo": [
+      "既読履歴を5日間保存・受信メッセージに既読時刻を表示"
+    ],
+    "all": [
+      "トークリストの検索バーを非表示",
+      "トークリストの順番を固定",
+      "トーク画面の3項目を個別に非表示",
+      "既読履歴を5日間保存・受信メッセージに既読時刻を表示",
+      "通話中の別着信を通常の呼び出しにする"
+    ]
+  },
+  "tests": [
+    "MPP delta, stock APK classes/resources, five-patch coexistence, retention call sites, successful RPC and skipped RPC branches verified",
+    "Android 15 Robolectric: five tests passed covering rolling 120-hour expiry, migrated history, per-reader expiry in groups, expired receipt replay, persisted first receipts, account/room separation, simple tap, movement/long press/cancel/recycling, disabled capture and clearing a room.",
+    "Verified legacy sendChatChecked(int,String,String) calls and inbound row model fields on all 11 locally available LINE APKs.",
+    "Morphe CLI applied and signed stock Knot 3.2.0 with this patch alone and five patches combined; verified original resource bytes.",
+    "Runtime-loaded JVM catalog matches embedded Android Manager catalog. No signed-in LINE device test."
+  ],
+  "physical_line_login": false
+}
