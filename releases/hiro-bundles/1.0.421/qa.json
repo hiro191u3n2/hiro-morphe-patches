@@ -1,0 +1,32 @@
+{
+  "release": "1.0.421",
+  "base": "1.0.420",
+  "sha256": "aa7fa98f94caa7a4fb3d7678c115ab24496afa10262214f221c53646b4941ab2",
+  "knot": {
+    "version": "3.2.0",
+    "sha256": "ff00b89cc9419815f23ff9a106a3ba30fe919592a2b43f72547bacca45cc07d3"
+  },
+  "line": {
+    "26.19.1": "8b66f09cbc85e8e91001fad5ed90fa0ab528cb98a3abed667d1a8503b620a0f5",
+    "26.19.0": "04c4e969baa75d4f72efdd953aea850c7d3ecb3527a2044aee3ac0aff4189d99",
+    "26.18.2": "0765d20511e3e8bee9559f7e4f78de5b2d4efc7a7b5ee428ff252c7cad2ecf98",
+    "26.17.1": "76d21f02bc5da7034655a66025f2082b51467ee0f8a3288fea0c001ecf0698a1",
+    "26.15.1": "7053634be1b327073c585013b735b267d18dd9e55a4e64f3d372918635381548"
+  },
+  "line_arm64_andromeda": {
+    "26.19.1": "945c9b427e359b2bfe93f95d095bdcb076e9247239384b718d43c7e565a1f9cf",
+    "26.19.0": "945c9b427e359b2bfe93f95d095bdcb076e9247239384b718d43c7e565a1f9cf",
+    "26.18.2": "945c9b427e359b2bfe93f95d095bdcb076e9247239384b718d43c7e565a1f9cf",
+    "26.17.1": "27bed6d41ad1ba14b7f81dc2ad197b4872261e5a3842c3457f3a9e69bb32f8db",
+    "26.15.1": "27bed6d41ad1ba14b7f81dc2ad197b4872261e5a3842c3457f3a9e69bb32f8db"
+  },
+  "qa": [
+    "Applied and signed the real Knot 3.2.0 APK with the audio patch on its own and with all eight Knot patches. Compared stock assets, manifest, resources and libraries and verified the final boot, options and labels in DEX.",
+    "Validated all five actual LINE versions against LineAudioContract, including incoming/outgoing audio-only session scope, teardown, stream identity, per-version label getters, voice fragment and the private audio-open attributes.",
+    "Validated ARM64 driver 0/JNI, 1/OpenSL and 2/external direct mode; JNI source/sink construction inside the matched open and byte-array PCM input and output. Same two native image SHA-256 hashes cover all five versions. Private 1:1 attributes retain sample rate and route, and PCM16 is negotiated on the JNI path.",
+    "Seven JVM/Android API 35 simulation tests: level across all 19 steps, limiter monotonicity, presence EQ/low-noise attenuation, route and peer separation, untouched input and short writes, live controls/reset/teardown, and private driver selection for matching audio calls only (including direct/unknown exclusions).",
+    "Compared the new MPP with the previous release. The new provider/runtime is additive and all previous extensions are byte-identical."
+  ],
+  "logged_in_line_hardware": false,
+  "acoustic_echo_and_bluetooth_listening_test": false
+}
