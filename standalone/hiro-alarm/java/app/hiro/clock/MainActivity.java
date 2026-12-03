@@ -1,0 +1,60 @@
+package app.hiro.clock;
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.*;
+import android.provider.Settings;
+import android.view.*;
+import android.widget.*;
+
+public final class MainActivity extends Page {
+    boolean registered;
+    final BroadcastReceiver updates=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){draw();}};
+    @Override protected void onCreate(Bundle b){super.onCreate(b);}
+    @Override protected void onResume(){super.onResume();draw();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;}
+    @Override protected void onPause(){if(registered){unregisterReceiver(updates);registered=false;}super.onPause();}
+    void draw(){
+        page("Hiroアラーム");
+        if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){
+            note("アラームの停止・スヌーズを通知に表示します。");
+            button("アラーム通知を許可",false,()->{
+                if(checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED &&
+                    (!getPreferences(0).getBoolean("asked",false)||shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))){
+                    getPreferences(0).edit().putBoolean("asked",true).apply();
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},1);
+                }else launchSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));
+            });
+        }
+        if(Build.VERSION.SDK_INT>=34 && !getSystemService(NotificationManager.class).canUseFullScreenIntent()){
+            note("ロック画面に停止ボタンを出すには、全画面通知を許可してください。");
+            button("全画面通知の設定",false,()->launchSettings(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:"+getPackageName()))));
+        }
+        java.util.List<Alarm> alarms=Timetable.all(this);
+        for(Alarm ringing:alarms)if(RingService.active(ringing.id,ringing.ringing)){
+            button(ringing.time()+" のアラームを停止",true,()->startService(Timetable.identity(this,RingService.class,Timetable.STOP,ringing.id,ringing.ringing)));
+            button("5分スヌーズ",false,()->startService(Timetable.identity(this,RingService.class,Timetable.SNOOZE,ringing.id,ringing.ringing)));
+        }
+        if(alarms.isEmpty())note("最初のアラームを追加してください。");
+        for(Alarm a:alarms){
+            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setBackground(bg(DARK,16));
+            row.setPadding(dp(16),dp(8),dp(8),dp(8));body.addView(row,-1,-2);
+            LinearLayout info=new LinearLayout(this);info.setOrientation(LinearLayout.VERTICAL);
+            row.addView(info,new LinearLayout.LayoutParams(0,-2,1));info.addView(label(a.time(),32,a.enabled?WHITE:GRAY));
+            info.addView(label(a.pattern()+(a.playlist.isEmpty()?"":"  ·  "+a.playlist)+(a.snoozed?"  ·  スヌーズ中":""),14,GRAY));
+            row.setOnClickListener(v->startActivity(new Intent(this,Editor.class).putExtra("id",a.id)));
+            Switch sw=new Switch(this);sw.setContentDescription(a.time()+"のアラーム");sw.setChecked(a.enabled);
+            sw.setMinHeight(dp(48));sw.setOnCheckedChangeListener((v,on)->{a.enabled=on;Timetable.save(this,a);});row.addView(sw);space(8);
+        }
+        button("＋  アラームを追加",true,()->startActivity(new Intent(this,Editor.class)));
+        if(!WakeAudio.hasAccess(this)){
+            space(12);note("Apple Musicの再生確認と停止に「通知へのアクセス」を使います。通知本文は読み取りません。");
+            button("Apple Musicの再生確認を許可",false,()->launchSettings(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        }
+    }
+    void launchSettings(Intent i){try{startActivity(i);}catch(ActivityNotFoundException e){message("端末の設定から許可してください");}}
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(code,permissions,results);draw();
+    }
+}
