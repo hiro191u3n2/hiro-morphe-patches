@@ -1,0 +1,21 @@
+{
+  "input": "Volume Ace 3.8.4 (118) base + ja + xxhdpi",
+  "merged_modules": 3,
+  "version": "1.0.438",
+  "base": "1.0.437",
+  "sha256": "5be932f3039f98aac9c4c867e2bd018ab627b5d749b90dcbbc16b70ba01636d5",
+  "audit": [
+    "Original classes 1624, patched 1630, original classes preserved, APK v2 OK, host call sites {deliver=3, forward=10, layoutForLaunch=1, next=1, sendIfPlaced=18, start=1, stop=1, visible=1}",
+    "Original resource names/IDs preserved: 1940 ; new: 60 Full split merge, existing resource files, original receivers/permissions and catalog verified."
+  ],
+  "android_tests": [
+    "Opaque black verified for every pixel of both widget and picker backgrounds. Positive → muted/zero → positive partial updates, accessible labels and adjacent row checked.",
+    "Robolectric Android 15/API 35, rendering real patched APK resources with Japanese compact text and meter layout in four sizes with two font scales; root click at all six rows and outside corners.",
+    "Two placed instances: cold full update, unchanged events skipped, one changed row per ID, resize and rebind.",
+    "Batch volume events and 2.5 s fallback; screen off pauses idle work, on restores state, stop and repeated start.",
+    "Screen-off startup with each lock separately and both locks off."
+  ],
+  "limits": [
+    "No Galaxy S26 Ultra physical battery or latency measurements."
+  ]
+}
