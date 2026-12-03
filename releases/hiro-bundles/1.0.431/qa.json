@@ -1,0 +1,17 @@
+{
+  "version": "1.0.431",
+  "base": "1.0.430",
+  "sha256": "36b17f60b27753204c8e290e511ee30d7e3b902f17c36ec8cfcc55a374609965",
+  "apk": "Knot 3.2.0",
+  "host": "LINE 26.19.2",
+  "tested": [
+    "Compared identical Robolectric API 35 tests: 1.0.430 failed three of ten, while 1.0.431 passed ten. Tests enter through module installation and Android activity lifecycle dispatch.",
+    "Cold attach with no Application context, duplicate install, animation duration scale zero, persistence at 1.38s and removal by 1.53s, reopening, option off, delayed header beyond 3.2s, subclass and fast switching; animation scale zero alone works in the baseline after successful registration.",
+    "Knot initializes via attachBaseContext and stores the base argument. Framework LoadedApk.newApplication precedes publication of mApplication. LINE APK resources.arsc package, chat_ui_history_main.xml header ID/class and Header.getTitleString verified.",
+    "Card only, call tone only and all 13 selected Knot patches applied to original Knot 3.2.0 and signed APKs verified. All 2399 original classes present. Existing call vibration tests passed.",
+    "474 existing MPP entries byte-identical to 1.0.430. Only recipient runtime DEX and manifest differ. Binary reconstructed from release delta and checked."
+  ],
+  "unverified": [
+    "Physical Galaxy S26 Ultra, Samsung One UI / Android 17, and a live signed-in LINE session."
+  ]
+}
