@@ -1,0 +1,96 @@
+{
+  "version": "1.0.424",
+  "base": "1.0.423",
+  "sha256": "caaa60b6a2103e3459e6678c8ded39777ac04dbfd27af651225c10e6c2b4f03d",
+  "line": {
+    "package": "jp.naver.line.android",
+    "version": "26.19.2",
+    "version_code": 261920183,
+    "base_sha256": "8c1cff90dd393dd96cc159ef72e22d0bd72d0d583f3d452f8f18995fe6dfcdb7",
+    "arm64_andromeda_sha256": "945c9b427e359b2bfe93f95d095bdcb076e9247239384b718d43c7e565a1f9cf"
+  },
+  "knot": {
+    "version": "3.2.0",
+    "sha256": "ff00b89cc9419815f23ff9a106a3ba30fe919592a2b43f72547bacca45cc07d3",
+    "source_commit": "a5756a3"
+  },
+  "dexkit": {
+    "version": "2.3.0",
+    "config_fields_examined": 634,
+    "missing_required_on_26_19_2_before": 1,
+    "missing_required_on_26_19_2_after": 0,
+    "missing_required_on_26_19_1_before_and_after": 0,
+    "method": "Ran unmodified Knot mapping rules on the actual DEX files, using resource IDs from aapt2. Ran the production compatibility method against JVM declarations mirrored from the concrete service, base and message DEX types. Re-applied to the cached config. This checks bindings, not an end-to-end FCM delivery."
+  },
+  "patcher": {
+    "all": [
+      {
+        "step": "PATCHING",
+        "success": true
+      },
+      {
+        "step": "REBUILDING",
+        "success": true
+      },
+      {
+        "step": "SIGNING",
+        "success": true
+      }
+    ],
+    "fcm": [
+      {
+        "step": "PATCHING",
+        "success": true
+      },
+      {
+        "step": "REBUILDING",
+        "success": true
+      },
+      {
+        "step": "SIGNING",
+        "success": true
+      }
+    ],
+    "previous-selection": [
+      {
+        "step": "PATCHING",
+        "success": true
+      },
+      {
+        "step": "REBUILDING",
+        "success": true
+      },
+      {
+        "step": "SIGNING",
+        "success": true
+      }
+    ]
+  },
+  "selection_counts": {
+    "all": 9,
+    "fcm": 1,
+    "previous-selection": 8
+  },
+  "host_tests": {
+    "robolectric_api35": {
+      "header": 2,
+      "navigation": 3,
+      "read_receipts": 9,
+      "call_audio_and_noise": 11
+    },
+    "other_passed": [
+      "Search-row visibility, state and measurement",
+      "All eight combinations of the three chat controls",
+      "Call policy with account, failure and restart cases",
+      "Kotlin StateFlow call transitions",
+      "Selected chat order, persistence and latest-first remainder"
+    ]
+  },
+  "checked_in_apk": [
+    "Resolved chat UI, fixed order and incoming-call bindings against the attached LINE DEX. Checked both chat navigation entry points, chat row model fields, home layout IDs, and line audio methods. The native sound engine exactly matches the previously audited 26.19.1 binary.",
+    "Verified dispatch-hook destinations and original app assets, manifest, libraries and resource table. The unchanged receipts extension is byte-identical to 1.0.423."
+  ],
+  "limits": [
+    "No logged-in Android device or real call peer. Live notifications, read events, audio output, microphone and Bluetooth routes were not tested end-to-end."
+  ]
+}
