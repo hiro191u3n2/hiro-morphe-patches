@@ -1,0 +1,17 @@
+{
+  "version": "1.0.433",
+  "base": "1.0.432",
+  "sha256": "725e1a578015a060cc984c4065dca73e666e102b0e46349b6be1c3adb494ad8b",
+  "apk": "Knot 3.2.0",
+  "host": "LINE 26.19.2",
+  "tested": [
+    "User confirmed the previous release displays the card on their phone. This release changes size and placement.",
+    "LINE resources.arsc and binary XML checked: chat_ui_history_main includes chat_ui_message with chat_ui_input_area, containing chat_ui_input_bar_container and ChatHistoryEditText. The fallback conversation area is chat_ui_main_content_area.",
+    "Robolectric API 35: 16 tests passed, including six native-graphics card layout tests. 412dp content gave a 379dp-wide card, 48sp name, and 80dp avatar. Long Japanese names wrap to three lines and ellipsize. Narrow windows and landscape bound card geometry.",
+    "Composer gap of 8dp verified with a nested container, keyboard-like ancestor translation, multiline input height change, late composer attachment, read-only area, and a 72dp available area. Touch-through, cold start, reopen, timing, option off, animations off and existing call events covered.",
+    "Real Knot APK: card alone, tone alone and all 13 options applied. Rebuilt APKs verified with v2 signatures. All 2399 original classes and 58 module references checked. Exactly 474 entries match the previous MPP."
+  ],
+  "unverified": [
+    "Physical Galaxy S26 Ultra, Android 17 Samsung IME animation, and signed-in LINE with this release."
+  ]
+}
