@@ -1,0 +1,108 @@
+{
+  "version": "1.0.427",
+  "base": "1.0.426",
+  "sha256": "763656ed8d138cb26ff91bc752e6a7c02173a6fe30b6ca0bc08b33af47d51949",
+  "patcher": "2.8.2",
+  "original_failure_reproduced": true,
+  "loading_state_enum": "LOADING/FINISHED",
+  "callback_retains_original_webview_and_url": true,
+  "verified_prior_start_body_including_all_original_instructions": true,
+  "instagram_dispatch_false_register": "v11",
+  "retained_non_target_dex_definitions": 545,
+  "replaced_zip_members": [
+    "META-INF/MANIFEST.MF",
+    "app/hiro/berry/links/patches/InstagramPostLinkPatch.class",
+    "app/hiro/berrybfcache/patches/BfCacheRepairPatch$Profile.class",
+    "app/hiro/berrybfcache/patches/BfCacheRepairPatch.class",
+    "app/hiro/berrybfcache/patches/BfCacheStructure.class",
+    "app/hiro/berrybfcache/patches/NativeCompletionStructure.class",
+    "classes.dex"
+  ],
+  "runs": [
+    {
+      "input": "target-427-all",
+      "version": "3.84.27",
+      "input_sha256": "5b686e790305d6086516197115841bd7cabb75c870b81a7ac4a1d7a4fc251886",
+      "output_sha256": "0769253c167fe36a43e33072053f104e6772b741551a0feacb0bad9dab1c9573",
+      "patches": [
+        "ダブルタップから指を離さず片手ズーム",
+        "バックフォワードキャッシュの復帰処理を補正",
+        "プレビュー作成を後回しにして表示中タブを優先",
+        "ロックフリーMessageQueueを有効化",
+        "共有先ブラウザの表示を個別に切替",
+        "Instagramの投稿リンクをアプリで開く"
+      ],
+      "steps": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        },
+        {
+          "step": "SIGNING",
+          "success": true
+        }
+      ]
+    },
+    {
+      "input": "merged-427-signed",
+      "version": "3.84.27",
+      "input_sha256": "e9df641cdae41b03ccd51e64743a9b7ebbe3b21b7a1425eea24e3e79ec4e3899",
+      "output_sha256": "84c9afa4fc2dab861285420930977d61cd8ba8414ba644278650c39373feeb29",
+      "patches": [
+        "ダブルタップから指を離さず片手ズーム",
+        "バックフォワードキャッシュの復帰処理を補正",
+        "プレビュー作成を後回しにして表示中タブを優先",
+        "ロックフリーMessageQueueを有効化",
+        "共有先ブラウザの表示を個別に切替",
+        "Instagramの投稿リンクをアプリで開く"
+      ],
+      "steps": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        },
+        {
+          "step": "SIGNING",
+          "success": true
+        }
+      ]
+    },
+    {
+      "input": "prior-427-signed",
+      "version": "3.84.26",
+      "input_sha256": "6e961468b1fd162492e5291dff6353bd26cd1ede35a67d9cfd8887a495025560",
+      "output_sha256": "c6701e5cc0025c070fc0a2256d170d2a792232026ce98b4e3d710d1a64e0d08f",
+      "patches": [
+        "ダブルタップから指を離さず片手ズーム",
+        "バックフォワードキャッシュの復帰処理を補正",
+        "プレビュー作成を後回しにして表示中タブを優先",
+        "ロックフリーMessageQueueを有効化",
+        "共有先ブラウザの表示を個別に切替",
+        "Instagramの投稿リンクをアプリで開く"
+      ],
+      "steps": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        },
+        {
+          "step": "SIGNING",
+          "success": true
+        }
+      ]
+    }
+  ],
+  "physical_device_tested": false
+}
