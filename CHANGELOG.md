@@ -1,3 +1,10 @@
+# [1.0.427](https://hiro-morphe-patches.otoha10.chatgpt.site) (2026-12-03)
+
+Berry Browser 3.84.27でBFCache復帰補正が「候補数 0」で停止する問題を修正しました。新しい読み込み状態（LOADING／FINISHED）に対応し、ページ開始時のWebViewとURLを保持します。Instagramリンクのパッチも同版のリンク判定に対応しました。
+
+* `Instagramの投稿リンクをアプリで開く` を更新しました。
+* `バックフォワードキャッシュの復帰処理を補正` を更新しました。
+
 # [1.0.426](https://hiro-morphe-patches.otoha10.chatgpt.site) (2026-12-03)
 
 Google マップ 26.44.06.1006895251に「検索バーの「相談」ボタンを非表示」を追加しました。検索バーのマイクとプロフィールの間にある「相談」を、アイコン・背景・タップ領域ごと隠します。Morphe Managerでこの項目を選び、元のマップAPKに再適用してください。
