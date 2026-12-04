@@ -9,7 +9,7 @@ import org.json.JSONException;
 
 final class Timetable {
     static final String FIRE="app.hiro.clock.FIRE", STOP="app.hiro.clock.STOP", SNOOZE="app.hiro.clock.SNOOZE";
-    static final long FIVE_MINUTES=300000L, MAX_RING=15*60000L;
+    static final long MAX_RING=15*60000L;
     static SharedPreferences prefs(Context c) {
         return c.createDeviceProtectedStorageContext().getSharedPreferences("alarms",Context.MODE_PRIVATE);
     }
@@ -67,13 +67,23 @@ final class Timetable {
         Alarm a=load(c,id);
         if(a==null||!a.enabled||stamp<=0||a.due!=stamp||a.ringing!=0)return false;
         if(now+1000<stamp){install(c,a);return false;}
-        a.due=0;a.ringing=stamp;store(c,a);changed(c);return true;
+        a.due=0;a.ringing=stamp;a.snoozeMinutes=Alarm.DEFAULT_SNOOZE;store(c,a);changed(c);return true;
+    }
+    static boolean selectSnooze(Context c,String id,long stamp,int minutes){
+        Alarm a=load(c,id);
+        if(minutes<1 || minutes>Alarm.MAX_SNOOZE || stamp<=0 || a==null || a.ringing!=stamp)return false;
+        if(a.snoozeMinutes!=minutes){
+            a.snoozeMinutes=minutes;
+            store(c,a);
+            notifyScreens(c,false);
+        }
+        return true;
     }
     static boolean finish(Context c,String id,long stamp,boolean snooze,long now){
         if(Countdown.ID.equals(id))return !snooze && Countdown.read(c).dismiss(c,stamp);
         Alarm a=load(c,id); if(a==null||a.ringing!=stamp||stamp<=0)return false;
         a.ringing=0;a.snoozed=snooze;
-        if(snooze)a.due=now+FIVE_MINUTES;
+        if(snooze)a.due=now+a.snoozeMinutes*60_000L;
         else {
             a.enabled=a.days!=0;
             a.due=a.enabled?a.next(Instant.ofEpochMilli(now),ZoneId.systemDefault()):0;

@@ -62,6 +62,46 @@ public class AlarmIntegrationTest {
         assertTrue(saved.due>=before+300000 && saved.due<=System.currentTimeMillis()+300000);
         assertFalse(Timetable.finish(c,a.id,stamp,false,before));assertTrue(Timetable.load(c,a.id).snoozed);
     }
+    @Test public void wakeScreenAdjustsOnlyThisOccurrenceAndSchedulesItsDisplayedSnooze(){
+        screenOff();Alarm a=alarm("");start(a);var screen=openRing();
+        assertEquals("スヌーズ 5分",editorButton(screen.get(),"スヌーズ 5分").getText().toString());
+        editorButton(screen.get(),"＋").performClick();editorButton(screen.get(),"＋").performClick();
+        screen.recreate();
+        assertEquals(7,Timetable.load(c,a.id).snoozeMinutes);
+        editorButton(screen.get(),"−").performClick();advance(100);
+        assertEquals("6分スヌーズ",s.notification(false).actions[0].title);
+        assertFalse(Timetable.selectSnooze(c,a.id,now-1,3));
+        assertFalse(Timetable.selectSnooze(c,a.id,now,31));
+        assertFalse(Timetable.selectSnooze(c,a.id,now,0));
+        long before=System.currentTimeMillis();
+        editorButton(screen.get(),"スヌーズ 6分").performClick();
+        Intent action=Shadows.shadowOf(screen.get()).getNextStartedService();
+        s.onStartCommand(action,0,2);
+        Alarm next=Timetable.load(c,a.id);
+        assertTrue(next.snoozed);assertTrue(next.due>=before+360000 && next.due<=System.currentTimeMillis()+360000);
+        assertTrue(Timetable.fire(c,next.id,next.due,next.due));
+        assertEquals(5,Timetable.load(c,a.id).snoozeMinutes);
+        assertFalse(Timetable.finish(c,a.id,action.getLongExtra("stamp",0),false,next.due));
+        screen.pause().stop().destroy();
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void wakePanelSnoozeFollowsIntoFullScreenAndUnlockClearsTheOverlay(){
+        grantAlarmPresentation();start(alarm(""));advance(1900);
+        android.view.View panel=wakePanel();assertNotNull(panel);
+        java.util.ArrayList<android.view.View> matches=new java.util.ArrayList<>();
+        panel.findViewsWithText(matches,"＋",android.view.View.FIND_VIEWS_WITH_TEXT);
+        assertTrue(matches.stream().anyMatch(v->v instanceof android.widget.Button && v.performClick()));
+        assertEquals(6,Timetable.load(c,s.current.id).snoozeMinutes);
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        var screen=openRing();assertNull(wakePanel());
+        assertNotNull(editorButton(screen.get(),"スヌーズ 6分"));
+        screen.pause().stop().destroy();s.finishAlarm(false);
+        screenOff();start(alarm(""));advance(1900);assertNotNull(wakePanel());
+        c.sendBroadcast(new Intent(Intent.ACTION_USER_PRESENT));advance(100);
+        assertNull(wakePanel());assertNotNull(s.current);
+    }
+
     @Test public void simultaneousAlarmsRetainBoth(){
         Alarm a=alarm("");Alarm b=alarm("");start(a);start(b);assertEquals(a.id,s.current.id);
         s.finishAlarm(false);assertEquals(b.id,s.current.id);s.finishAlarm(false);assertNull(s.current);
@@ -1544,7 +1584,7 @@ public class AlarmIntegrationTest {
         assertTrue((params.flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)!=0);
         assertTrue((params.flags & android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)!=0);
         java.util.ArrayList<android.view.View> matches=new java.util.ArrayList<>();
-        controls.findViewsWithText(matches,"5分スヌーズ",android.view.View.FIND_VIEWS_WITH_TEXT);
+        controls.findViewsWithText(matches,"スヌーズ 5分",android.view.View.FIND_VIEWS_WITH_TEXT);
         assertTrue(matches.stream().anyMatch(v->v instanceof android.widget.Button && v.performClick()));
         assertNull(wakePanel());assertNull(s.current);assertTrue(Timetable.load(c,a.id).snoozed);
         advance(8100);assertNull(Shadows.shadowOf(s).getNextStartedActivity());assertNull(wakePanel());

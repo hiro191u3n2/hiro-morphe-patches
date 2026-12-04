@@ -59,6 +59,10 @@ public final class RingService extends Service {
         Alarm timer=Countdown.read(this).ringingAlarm();
         Alarm live=current==null?null:Timetable.occurrence(this,current.id);
         if(live!=null && live.ringing==current.ringing){
+            if(current.snoozeMinutes!=live.snoozeMinutes){
+                current.snoozeMinutes=live.snoozeMinutes;
+                refreshNotification();
+            }
             current.vibrate=live.vibrate;
             setVibrating(current.vibrate);
             showWaitingTimer(timer);
@@ -152,7 +156,7 @@ public final class RingService extends Service {
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true)
             .setOnlyAlertOnce(!show);
-        n.addAction(new Notification.Action.Builder(null,"5分スヌーズ",action(Timetable.SNOOZE)).build());
+        n.addAction(new Notification.Action.Builder(null,current.snoozeMinutes+"分スヌーズ",action(Timetable.SNOOZE)).build());
         n.addAction(new Notification.Action.Builder(null,"停止",action(Timetable.STOP)).build());
         if(!current.playlist.isEmpty() && sound!=null && (sound.state==WakeAudio.Result.TONE ||
                 (sound.state==WakeAudio.Result.WAITING && sound.controller==null))){
@@ -171,6 +175,7 @@ public final class RingService extends Service {
         if(current==null || Countdown.ID.equals(current.id))return;
         // Let the full-screen request reach SystemUI before publishing silent status changes.
         musicNoticePending=true;
+        if(screenWake!=null)screenWake.refreshPanel();
         if(screenWake==null || !screenWake.watching())flushMusicNotice();
         Page visible=Page.foreground();
         if(visible instanceof RingActivity)((RingActivity)visible).updateMusicStatus();

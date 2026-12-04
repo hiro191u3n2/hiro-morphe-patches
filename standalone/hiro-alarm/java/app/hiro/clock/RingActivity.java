@@ -3,13 +3,11 @@ import android.app.ActivityManager;
 import android.app.ActivityOptions;
 import android.content.*;
 import android.os.*;
-import android.widget.*;
 
 public final class RingActivity extends Page {
     String id;long stamp;boolean registered;
     private final Runnable releaseDisplay=()->getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    TextView musicStatus;
-    Button retryButton;
+    private WakeFace wake;
     final BroadcastReceiver updates=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){check();}};
     @Override protected void onCreate(Bundle b){super.onCreate(b);setShowWhenLocked(true);setTurnScreenOn(true);draw();}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);draw();retryIfRequested();}
@@ -39,34 +37,37 @@ public final class RingActivity extends Page {
             getWindow().getDecorView().removeCallbacks(releaseDisplay);
             getWindow().getDecorView().postDelayed(releaseDisplay,30_000);
         }
-        page(timer?"カウントダウン終了":"アラーム");space(28);
-        body.addView(label(timer?Countdown.format(Countdown.read(this).duration):a.time(),timer?48:64,WHITE));
-        musicStatus=null;retryButton=null;
-        if(!a.playlist.isEmpty()){
-            note("Apple Music  ·  "+a.playlist);
-            musicStatus=label("",14,GRAY);body.addView(musicStatus);
-            retryButton=button("登録曲を再生",false,()->{
+        if(timer){
+            wake=null;
+            page("カウントダウン終了");space(28);
+            body.addView(label(Countdown.format(Countdown.read(this).duration),48,WHITE));
+            space(30);button("停止",true,()->act(a,Timetable.STOP));
+        }else{
+            wake=new WakeFace(this,a,snooze->act(a,snooze?Timetable.SNOOZE:Timetable.STOP),()->{
                 RingService service=RingService.instance;
-                if(service!=null)service.retryMusic(id,stamp);
+                if(service!=null)service.retryMusic(a.id,a.ringing);
             });
+            setContentView(wake);
+            wake.requestApplyInsets();
             updateMusicStatus();
         }
-        space(30);button("停止",true,()->act(Timetable.STOP));if(!timer)button("5分スヌーズ",false,()->act(Timetable.SNOOZE));
     }
     @Override protected void onResume(){super.onResume();updateMusicStatus();
         if(RingService.instance!=null)RingService.instance.alarmWindowFocused();}
     void updateMusicStatus(){
-        if(musicStatus==null)return;
+        if(wake==null)return;
         RingService service=RingService.instance;
         WakeAudio sound=RingService.active(id,stamp)?service.sound:null;
-        boolean failed=sound!=null && sound.state==WakeAudio.Result.TONE;
-        musicStatus.setText(failed?"通常音 · "+sound.fallbackReason:"");
-        int visibility=failed?android.view.View.VISIBLE:android.view.View.GONE;
-        musicStatus.setVisibility(visibility);retryButton.setVisibility(visibility);
+        wake.setMusicFailure(sound!=null && sound.state==WakeAudio.Result.TONE?sound.fallbackReason:null);
     }
-    void check(){Alarm a=Timetable.occurrence(this,id);if(a==null||a.ringing!=stamp)finish();}
-    void act(String action){
-        startService(Timetable.identity(this,RingService.class,action,id,stamp));finish();
+    void check(){
+        Alarm a=Timetable.occurrence(this,id);
+        if(a==null||a.ringing!=stamp){finish();return;}
+        if(wake!=null)wake.setMinutes(a.snoozeMinutes);
+    }
+    private void act(Alarm a,String action){
+        if(!shows(a.id,a.ringing))return;
+        startService(Timetable.identity(this,RingService.class,action,a.id,a.ringing));finish();
     }
     @Override protected void onStart(){super.onStart();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;check();}
     @Override protected void onStop(){if(registered){unregisterReceiver(updates);registered=false;}super.onStop();}

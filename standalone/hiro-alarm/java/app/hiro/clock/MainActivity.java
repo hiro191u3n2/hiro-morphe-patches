@@ -51,7 +51,7 @@ public final class MainActivity extends Page {
         java.util.List<Alarm> alarms=Timetable.all(this);
         for(Alarm ringing:alarms)if(RingService.active(ringing.id,ringing.ringing)){
             button(ringing.time()+" のアラームを停止",true,()->startService(Timetable.identity(this,RingService.class,Timetable.STOP,ringing.id,ringing.ringing)));
-            button("5分スヌーズ",false,()->startService(Timetable.identity(this,RingService.class,Timetable.SNOOZE,ringing.id,ringing.ringing)));
+            button(ringing.snoozeMinutes+"分スヌーズ",false,()->startService(Timetable.identity(this,RingService.class,Timetable.SNOOZE,ringing.id,ringing.ringing)));
         }
         if(alarms.isEmpty())note("最初のアラームを追加してください。");
         for(Alarm a:alarms){

@@ -42,7 +42,9 @@ final class AlarmScreenWake {
 
     private final BroadcastReceiver displayChanges = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent intent) {
-            if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
+            if (Intent.ACTION_USER_PRESENT.equals(intent.getAction())) {
+                if (panel != null) finish();
+            } else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
                 if (!asleep(service)) sawScreenOn = true;
                 confirmVisible();
             } else if (sawScreenOn) {
@@ -57,6 +59,7 @@ final class AlarmScreenWake {
         sawScreenOn = !asleep(service);
         IntentFilter changes = new IntentFilter(Intent.ACTION_SCREEN_ON);
         changes.addAction(Intent.ACTION_SCREEN_OFF);
+        changes.addAction(Intent.ACTION_USER_PRESENT);
         service.registerReceiver(displayChanges, changes, Context.RECEIVER_NOT_EXPORTED);
         service.handler.postDelayed(retryNotification, 1500);
         service.handler.postDelayed(retryActivity, 3500);
@@ -64,6 +67,10 @@ final class AlarmScreenWake {
     }
 
     boolean watching() { return watching; }
+
+    void refreshPanel() {
+        if (panel != null) panel.refresh(alarm, service.sound);
+    }
 
     boolean confirmVisible() {
         if (!watching) return false;
