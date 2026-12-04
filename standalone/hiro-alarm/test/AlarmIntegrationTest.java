@@ -18,7 +18,7 @@ import java.time.*;
 public class AlarmIntegrationTest {
     Context c; RingService s;
     final long now=System.currentTimeMillis();
-    @Before public void init(){MockTransport.preparedId=null;MockTransport.preparedQuery=null;MockTransport.pauses=0;MockTransport.searches=0;MockTransport.searchExtras=null;MockTransport.lastId=null;MockTransport.onMediaId=null;MockTransport.plays=0;MockTransport.onPlay=null;c=RuntimeEnvironment.getApplication();Timetable.prefs(c).edit().clear().commit();
+    @Before public void init(){MockTransport.seeks=0;MockTransport.onSeek=null;MockTransport.preparedId=null;MockTransport.preparedQuery=null;MockTransport.pauses=0;MockTransport.searches=0;MockTransport.searchExtras=null;MockTransport.lastId=null;MockTransport.onMediaId=null;MockTransport.plays=0;MockTransport.onPlay=null;c=RuntimeEnvironment.getApplication();Timetable.prefs(c).edit().clear().commit();
         android.net.Uri sound=android.net.Uri.parse("android.resource://"+c.getPackageName()+"/"+R.raw.wake_tone);
         org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(
           org.robolectric.shadows.util.DataSource.toDataSource(c,sound),new org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(2000,5));
@@ -28,6 +28,10 @@ public class AlarmIntegrationTest {
         Alarm a=Alarm.fresh();a.hour=7;a.minute=30;a.playlist=playlist;a.due=now;a.enabled=true;Timetable.install(c,a);return a;
     }
     void start(Alarm a){
+        fire(a);
+        advance(200);
+    }
+    void fire(Alarm a){
         if(s==null)s=Robolectric.buildService(RingService.class).create().get();
         s.onStartCommand(Timetable.identity(c,RingService.class,Timetable.FIRE,a.id,a.due),0,1);
     }
@@ -99,7 +103,7 @@ public class AlarmIntegrationTest {
         MediaController ctrl=apple(PlaybackState.STATE_PAUSED);
         c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
         start(alarm("朝"));assertEquals(WakeAudio.Result.WAITING,s.sound.state);advance(1200);assertTrue(s.sound.requestSent);
-        setState(ctrl,PlaybackState.STATE_PLAYING);advance(700);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        setState(ctrl,PlaybackState.STATE_PLAYING);advance(2300);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
         WakeAudio old=s.sound;assertSame(ctrl,old.owned);s.finishAlarm(true);
         assertEquals(WakeAudio.Result.ENDED,old.state);
         assertEquals(1,MockTransport.pauses);
@@ -116,7 +120,7 @@ public class AlarmIntegrationTest {
         MediaController ctrl=apple(PlaybackState.STATE_PAUSED);start(alarm("朝"));advance(14000);
         assertEquals(WakeAudio.Result.TONE,s.sound.state);s.finishAlarm(false);
         c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
-        start(alarm("朝"));advance(1200);setState(ctrl,PlaybackState.STATE_PLAYING);advance(600);
+        start(alarm("朝"));advance(1200);setState(ctrl,PlaybackState.STATE_PLAYING);advance(2300);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);setState(ctrl,PlaybackState.STATE_PAUSED);advance(9800);
         assertEquals(WakeAudio.Result.TONE,s.sound.state);
     }
@@ -127,16 +131,16 @@ public class AlarmIntegrationTest {
     @Test public void bufferingDuringFirstTrackDoesNotSwitchToAlarmTone(){
         MediaController player=apple(PlaybackState.STATE_PAUSED);
         c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
-        start(alarm("朝"));advance(1200);setState(player,PlaybackState.STATE_PLAYING);advance(600);
+        start(alarm("朝"));advance(1200);setState(player,PlaybackState.STATE_PLAYING);advance(2300);
         setState(player,PlaybackState.STATE_BUFFERING);advance(7000);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertEquals(0,MockTransport.pauses);
-        setState(player,PlaybackState.STATE_PLAYING);advance(1000);assertSame(player,s.sound.owned);
+        setState(player,PlaybackState.STATE_PLAYING);advance(2300);assertSame(player,s.sound.owned);
     }
     @Test public void latePlayingStateAfterConnectionDoesNotStopSong(){
         MediaController player=apple(PlaybackState.STATE_PAUSED);
         c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
         start(alarm("朝"));advance(1200);setState(player,PlaybackState.STATE_CONNECTING);advance(9500);
-        setState(player,PlaybackState.STATE_PLAYING);advance(900);
+        setState(player,PlaybackState.STATE_PLAYING);advance(2300);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertEquals(0,MockTransport.pauses);
     }
     @Test public void handoffTracksPlayingSessionEvenWhenOldSessionRemains(){
@@ -154,7 +158,7 @@ public class AlarmIntegrationTest {
         c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
         start(alarm("朝"));advance(1200);assertTrue(s.sound.requestSent);
         Shadows.shadowOf(player).setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,"朝の曲").build());
-        advance(900);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertSame(player,s.sound.owned);
+        advance(2600);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertSame(player,s.sound.owned);
         s.finishAlarm(false);assertEquals(1,MockTransport.pauses);
     }
     @Test public void reselectingSameTrackRecognizesPositionReset(){
@@ -162,7 +166,7 @@ public class AlarmIntegrationTest {
         c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
         advance(4000);start(alarm("朝"));advance(1200);
         // Same track and reported position, but the new position anchor restarts playback.
-        setState(player,PlaybackState.STATE_PLAYING);advance(600);
+        setState(player,PlaybackState.STATE_PLAYING);advance(2300);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertSame(player,s.sound.owned);
     }
     @Test public void waitingForAppleNeverOpensItsScreenFromTheService(){
@@ -205,7 +209,7 @@ public class AlarmIntegrationTest {
         assertFalse(s.sound.requestSent);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
         manager.addController(player);advance(400);
         assertEquals("list-exact",MockTransport.lastId);
-        meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);advance(1200);
+        meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);advance(2300);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
     }
     @Test public void compatibilityLaunchReturnsOnlyTheAlarmTaskToFrontOnce(){
@@ -239,7 +243,7 @@ public class AlarmIntegrationTest {
     }
     @Test public void stoppingFromTheVisibleAlarmEndsTheBackgroundSong(){
         MediaController player=apple(PlaybackState.STATE_PAUSED);start(pinned());var screen=openRing();
-        meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);advance(1000);
+        meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);advance(2300);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
         java.util.ArrayList<android.view.View> matches=new java.util.ArrayList<>();
         screen.get().getWindow().getDecorView().findViewsWithText(matches,"停止",android.view.View.FIND_VIEWS_WITH_TEXT);
@@ -259,7 +263,7 @@ public class AlarmIntegrationTest {
     @Test public void stuckBufferingStillUsesAlarmTone(){
         MediaController player=apple(PlaybackState.STATE_PAUSED);
         c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
-        start(alarm("朝"));advance(1200);setState(player,PlaybackState.STATE_PLAYING);advance(500);
+        start(alarm("朝"));advance(1200);setState(player,PlaybackState.STATE_PLAYING);advance(2300);
         setState(player,PlaybackState.STATE_BUFFERING);advance(22300);
         assertEquals(WakeAudio.Result.TONE,s.sound.state);assertNotNull(s.sound.tone);
     }
@@ -288,7 +292,7 @@ public class AlarmIntegrationTest {
         assertEquals("no old audio before the first poll",0,MockTransport.volumeAtDispatch);
         advance(970);assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
         assertEquals(0,MockTransport.plays);
-        meta(player,"track1","朝の曲","A");advance(1200);
+        meta(player,"track1","朝の曲","A");advance(2500);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
         assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),audio.getStreamVolume(AudioManager.STREAM_MUSIC));
         s.finishAlarm(true);assertEquals(7,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
@@ -300,7 +304,97 @@ public class AlarmIntegrationTest {
         assertEquals(0,MockTransport.plays);
         meta(player,"track1","朝の曲","A");
         MockTransport.onPlay=()->setState(player,PlaybackState.STATE_PLAYING);
-        advance(900);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        advance(2600);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+    }
+    void seekable(MediaController player,int state,long position){
+        Shadows.shadowOf(player).setPlaybackState(new PlaybackState.Builder()
+            .setActions(PlaybackState.ACTION_PLAY_FROM_MEDIA_ID|PlaybackState.ACTION_SEEK_TO)
+            .setState(state,position,state==PlaybackState.STATE_PLAYING?1:0,SystemClock.elapsedRealtime()).build());
+    }
+    @Test public void earlyNowPlayingMetadataStaysSilentAndVerifiedSongIsRewoundOnce(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);meta(player,"old","前の曲","X");
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,6,0);
+        MockTransport.onMediaId=()->{meta(player,"track1","朝の曲","A");seekable(player,PlaybackState.STATE_PLAYING,88000);};
+        start(pinned());advance(1400);
+        assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));assertEquals(0,MockTransport.seeks);
+        advance(500);assertEquals(1,MockTransport.seeks);assertEquals(0,MockTransport.volumeAtDispatch);
+        assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        seekable(player,PlaybackState.STATE_PLAYING,0);advance(600);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        advance(4000);assertEquals(1,MockTransport.seeks);
+        s.finishAlarm(false);assertEquals(6,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+    }
+    @Test public void metadataFlipOrSessionHandoffRestartsSilentConfirmation(){
+        MediaController first=apple(PlaybackState.STATE_PAUSED);start(pinned());
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        meta(first,"track1","朝の曲","A");setState(first,PlaybackState.STATE_PLAYING);advance(950);
+        assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        meta(first,"old","前の曲","X");advance(200);meta(first,"track1","朝の曲","A");advance(900);
+        assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        MediaController next=apple(PlaybackState.STATE_PLAYING);meta(next,"track1","朝の曲","A");
+        setState(first,PlaybackState.STATE_PAUSED);advance(1100);
+        assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        advance(1100);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertSame(next,s.sound.owned);
+    }
+    @Test public void occupiedIdWithDifferentTitleIsNotTheAlarmTrack(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        meta(player,"track1","前の曲","X");start(pinned());
+        assertEquals(0,MockTransport.volumeAtDispatch);
+        assertEquals(MusicChoice.DIFFERENT,myList().index(player));
+    }
+    @Test public void stopDuringMuteSettlingNeverTouchesAppleAndRestoresVolume(){
+        apple(PlaybackState.STATE_PAUSED);AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,6,0);
+        fire(pinned());advance(100);assertNull(MockTransport.lastId);assertEquals(0,MockTransport.searches);
+        assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        s.finishAlarm(true);advance(5000);assertNull(MockTransport.lastId);assertEquals(0,MockTransport.plays);
+        assertEquals(6,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+    }
+    @Test public void staleActiveQueueItemBlocksEarlyMetadataUntilTheItemChanges(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);meta(player,"old","前の曲","X");start(pinned());
+        var shadow=(MockController)org.robolectric.shadow.api.Shadow.extract(player);
+        shadow.queue=java.util.List.of(queueItem("old","前の曲",41),queueItem("track1","朝の曲",42));
+        meta(player,"track1","朝の曲","A");
+        Shadows.shadowOf(player).setPlaybackState(new PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING,25000,1)
+            .setActiveQueueItemId(41).build());
+        advance(2300);assertEquals(0,c.getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_MUSIC));
+        Shadows.shadowOf(player).setPlaybackState(new PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING,0,1)
+            .setActiveQueueItemId(42).build());
+        advance(2400);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+    }
+    @Test public void missingSeekAcknowledgementCannotRestartOrSilenceTheAlarmIndefinitely(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);start(pinned());
+        meta(player,"track1","朝の曲","A");seekable(player,PlaybackState.STATE_PLAYING,4000);
+        advance(4100);assertEquals(1,MockTransport.seeks);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        assertEquals(0,MockTransport.plays);assertEquals(0,MockTransport.searches);
+    }
+    @Test public void aCorrectTitleWithTheForeignPlaybackPositionRemainsSilent(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        meta(player,"old","前の曲","X");seekable(player,PlaybackState.STATE_PAUSED,88000);
+        start(pinned());meta(player,"track1","朝の曲","A");seekable(player,PlaybackState.STATE_PLAYING,88050);
+        advance(3500);assertEquals(1,MockTransport.seeks);assertEquals(WakeAudio.Result.WAITING,s.sound.state);
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        seekable(player,PlaybackState.STATE_PLAYING,50);advance(1000);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertEquals(1,MockTransport.seeks);
+    }
+    @Test public void zeroIndexAlsoMutesTheStreamAndSnoozeRestoresItsOriginalMuteState(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);meta(player,"old","前の曲","X");
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,0,0);
+        boolean originalMute=audio.isStreamMute(AudioManager.STREAM_MUSIC);
+        start(pinned());assertTrue(audio.isStreamMute(AudioManager.STREAM_MUSIC));
+        assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        s.finishAlarm(true);assertEquals(originalMute,audio.isStreamMute(AudioManager.STREAM_MUSIC));
+        assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+    }
+    @Test public void songThatStartsJustBeforeTimeoutCanFinishSilentConfirmation(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);start(pinned());advance(11600);
+        meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);
+        advance(1000);assertNull(s.sound.tone);assertEquals(WakeAudio.Result.WAITING,s.sound.state);
+        advance(1400);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
     }
     void allowPrepare(MediaController player,long actions){
         Shadows.shadowOf(player).setPlaybackState(new PlaybackState.Builder().setState(PlaybackState.STATE_PAUSED,45000,0)
@@ -316,10 +410,10 @@ public class AlarmIntegrationTest {
         advance(800);assertNull(MockTransport.lastId);assertEquals(0,MockTransport.plays);
         meta(player,"track1","朝の曲","A");
         MockTransport.onPlay=()->{
-            assertTrue(audio.getStreamVolume(AudioManager.STREAM_MUSIC)>0);
+            assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
             setState(player,PlaybackState.STATE_PLAYING);
         };
-        advance(800);assertEquals(1,MockTransport.plays);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        advance(2500);assertEquals(1,MockTransport.plays);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
         assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),audio.getStreamVolume(AudioManager.STREAM_MUSIC));
         s.finishAlarm(false);assertEquals(5,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
     }
@@ -329,7 +423,7 @@ public class AlarmIntegrationTest {
         meta(player,"old","前の曲","X");start(pinned());advance(1800);
         assertEquals("list-exact",MockTransport.preparedId);assertEquals("list-exact",MockTransport.lastId);
         assertEquals(0,MockTransport.volumeAtDispatch);assertEquals(0,MockTransport.plays);
-        meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);advance(1200);
+        meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);advance(2300);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
     }
     @Test public void snoozingDuringSearchPreparationRestoresVolumeWithoutStartingApple(){
@@ -347,8 +441,9 @@ public class AlarmIntegrationTest {
         AudioManager audio=c.getSystemService(AudioManager.class);audio.setStreamVolume(AudioManager.STREAM_MUSIC,0,0);
         start(pinned());setState(player,PlaybackState.STATE_BUFFERING);advance(500);
         assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
-        meta(player,"track1","朝の曲","A");advance(150);assertEquals(1,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
-        setState(player,PlaybackState.STATE_PLAYING);advance(1200);
+        meta(player,"track1","朝の曲","A");advance(1400);assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        advance(2050);assertEquals(1,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        setState(player,PlaybackState.STATE_PLAYING);advance(2300);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);s.finishAlarm(false);
         assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
     }
@@ -360,7 +455,7 @@ public class AlarmIntegrationTest {
         MockTransport.onMediaId=()->{
             if(MockTransport.volumeAtDispatch>0)setState(player,PlaybackState.STATE_PLAYING);
         };
-        start(pinned());advance(1500);
+        start(pinned());assertEquals(0,MockTransport.volumeAtDispatch);advance(5800);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
         assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),audio.getStreamVolume(AudioManager.STREAM_MUSIC));
         s.finishAlarm(false);assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
@@ -369,7 +464,7 @@ public class AlarmIntegrationTest {
         MediaController player=apple(PlaybackState.STATE_PAUSED);start(pinned());
         setState(player,PlaybackState.STATE_PLAYING);advance(6000);
         assertEquals(0,MockTransport.pauses);
-        meta(player,"track1","朝の曲","A");advance(1200);
+        meta(player,"track1","朝の曲","A");advance(2500);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
     }
     @Test public void alreadyPlayingRegisteredSongRemainsAudibleWhenPlayerKeepsItsPosition(){
@@ -383,7 +478,7 @@ public class AlarmIntegrationTest {
         MockTransport.onPlay=()->setState(player,PlaybackState.STATE_PLAYING);
         meta(player,"old","前の曲","X");start(pinned());advance(1200);
         assertEquals(0,MockTransport.plays);
-        meta(player,"track1","朝の曲","A");advance(1000);
+        meta(player,"track1","朝の曲","A");advance(2500);
         assertEquals(1,MockTransport.plays);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
         assertEquals(0,MockTransport.pauses);
     }
@@ -395,7 +490,7 @@ public class AlarmIntegrationTest {
         MockTransport.volumeAtDispatch=-1;start(pinned());
         assertEquals(0,MockTransport.volumeAtDispatch);
         advance(200);assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
-        meta(ctrl,"track1","朝の曲","A");advance(90);
+        meta(ctrl,"track1","朝の曲","A");advance(1750);
         int first=audio.getStreamVolume(AudioManager.STREAM_MUSIC);
         assertTrue(first>0 && first<audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
         advance(450);
@@ -410,11 +505,11 @@ public class AlarmIntegrationTest {
             .setActions(PlaybackState.ACTION_PLAY_FROM_SEARCH).build());
         audio.setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
         MockTransport.volumeAtDispatch=-1;start(alarm("朝"));
-        assertEquals(1,MockTransport.volumeAtDispatch);
+        assertEquals(0,MockTransport.volumeAtDispatch);
         s.finishAlarm(false);assertEquals(5,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
         setState(ctrl,PlaybackState.STATE_PAUSED);
         MockTransport.volumeAtDispatch=-1;start(alarm("朝"));assertTrue(s.sound.requestSent);
-        assertEquals(1,MockTransport.volumeAtDispatch);
+        assertEquals(0,MockTransport.volumeAtDispatch);
         assertNull(Shadows.shadowOf(s).getNextStartedActivity());s.finishAlarm(false);
         assertEquals(5,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
     }
@@ -423,7 +518,7 @@ public class AlarmIntegrationTest {
         AudioManager audio=c.getSystemService(AudioManager.class);
         audio.setStreamVolume(AudioManager.STREAM_MUSIC,6,0);
         start(pinned());meta(ctrl,"track1","朝の曲","A");setState(ctrl,PlaybackState.STATE_PLAYING);
-        advance(110);assertTrue(audio.getStreamVolume(AudioManager.STREAM_MUSIC)>0);
+        advance(1750);assertTrue(audio.getStreamVolume(AudioManager.STREAM_MUSIC)>0);
         meta(ctrl,"stale","前の曲","X");
         advance(80);assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
         meta(ctrl,"track1","朝の曲","A");advance(140);
@@ -436,7 +531,7 @@ public class AlarmIntegrationTest {
         start(pinned());assertEquals("list-exact",MockTransport.lastId);
         meta(ctrl,"other","朝の曲","他の歌手");setState(ctrl,PlaybackState.STATE_PLAYING);advance(2600);
         assertEquals("track1",MockTransport.lastId);assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
-        meta(ctrl,"track1","朝の曲","A");advance(1200);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        meta(ctrl,"track1","朝の曲","A");advance(2500);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
         assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),audio.getStreamVolume(AudioManager.STREAM_MUSIC));
         meta(ctrl,"track2","2曲目","B");advance(1500);assertEquals(1,s.sound.currentTrack);
         s.finishAlarm(false);assertEquals(3,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
@@ -459,7 +554,7 @@ public class AlarmIntegrationTest {
         assertEquals("朝の曲",extras.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE));
         assertEquals("A",extras.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST));
         assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
-        meta(ctrl,"different-context-id","朝の曲","A");advance(1000);
+        meta(ctrl,"different-context-id","朝の曲","A");advance(2500);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);s.finishAlarm(false);
         assertEquals(4,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
     }
@@ -532,11 +627,12 @@ public class AlarmIntegrationTest {
     }
     @Implements(MediaController.TransportControls.class)
     public static class MockTransport {
-        static String preparedId,preparedQuery; static Bundle searchExtras; static Runnable onMediaId,onPlay; static int searches, pauses, plays, volumeAtDispatch; static String lastId;
+        static int seeks; static Runnable onSeek; static String preparedId,preparedQuery; static Bundle searchExtras; static Runnable onMediaId,onPlay; static int searches, pauses, plays, volumeAtDispatch; static String lastId;
         static void observeVolume(){
             volumeAtDispatch=RuntimeEnvironment.getApplication().getSystemService(AudioManager.class)
                 .getStreamVolume(AudioManager.STREAM_MUSIC);
         }
+        @Implementation protected void seekTo(long position){assertEquals(0,position);observeVolume();seeks++;if(onSeek!=null)onSeek.run();}
         @Implementation protected void prepareFromMediaId(String id,Bundle extras){observeVolume();preparedId=id;}
         @Implementation protected void prepareFromSearch(String query,Bundle extras){observeVolume();preparedQuery=query;}
         @Implementation protected void playFromSearch(String text,Bundle extras){observeVolume();searches++;searchExtras=extras;}

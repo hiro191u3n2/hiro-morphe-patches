@@ -38,10 +38,14 @@ final class AlarmVolume {
     boolean silenceUnverifiedMusic(){
         musicStep=0;
         try{
-            if(audio.getStreamVolume(MUSIC)==0 || audio.isStreamMute(MUSIC))return true;
-            if(audio.isVolumeFixed() || !remember(MUSIC))return false;
-            audio.setStreamVolume(MUSIC,0,QUIET_FLAGS);
-            return audio.getStreamVolume(MUSIC)==0 || audio.isStreamMute(MUSIC);
+            boolean muted=audio.isStreamMute(MUSIC);
+            int level=audio.getStreamVolume(MUSIC);
+            if(muted && level==0)return true;
+            if(audio.isVolumeFixed() || !remember(MUSIC))return muted;
+            if(level!=0)audio.setStreamVolume(MUSIC,0,QUIET_FLAGS);
+            // The rounded media index can already be zero on a fine-volume output route.
+            if(!audio.isStreamMute(MUSIC))audio.adjustStreamVolume(MUSIC,AudioManager.ADJUST_MUTE,QUIET_FLAGS);
+            return audio.isStreamMute(MUSIC) || audio.getStreamVolume(MUSIC)==0;
         }catch(SecurityException denied){return false;}
     }
 
@@ -82,8 +86,10 @@ final class AlarmVolume {
         boolean mute=prefs.getBoolean(key+"mute",false);
         try{
             audio.setStreamVolume(stream,level,QUIET_FLAGS);
-            if(mute && !audio.isStreamMute(stream))
-                audio.adjustStreamVolume(stream,AudioManager.ADJUST_MUTE,QUIET_FLAGS);
+            if(mute!=audio.isStreamMute(stream)){
+                audio.adjustStreamVolume(stream,mute?AudioManager.ADJUST_MUTE:AudioManager.ADJUST_UNMUTE,QUIET_FLAGS);
+                if(!mute && audio.getStreamVolume(stream)!=level)audio.setStreamVolume(stream,level,QUIET_FLAGS);
+            }
         }catch(SecurityException denied){return;}
         prefs.edit().remove(key).remove(key+"mute").commit();
     }

@@ -5,6 +5,7 @@ import android.media.MediaMetadata;
 import android.media.browse.MediaBrowser.MediaItem;
 import android.media.session.MediaController;
 import android.media.session.PlaybackState;
+import android.media.session.MediaSession.QueueItem;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.*;
@@ -35,7 +36,10 @@ final class MusicChoice {
                 m.getString(MediaMetadata.METADATA_KEY_TITLE),m.getString(MediaMetadata.METADATA_KEY_ARTIST));
         }
         boolean matches(Track playing){
-            if(!id.isEmpty() && id.equals(playing.id))return true;
+            if(!id.isEmpty() && id.equals(playing.id)){
+                if(!title.isEmpty() && !title.equalsIgnoreCase(playing.title))return false;
+                return artist.isEmpty() || playing.artist.isEmpty() || artist.equalsIgnoreCase(playing.artist);
+            }
             if(title.isEmpty() || !title.equalsIgnoreCase(playing.title))return false;
             // Browser IDs may be contextual. Use title with artist when available.
             return !artist.isEmpty() && artist.equalsIgnoreCase(playing.artist);
@@ -54,6 +58,23 @@ final class MusicChoice {
                     incomplete=true;
             }
             return incomplete?PENDING:DIFFERENT;
+        }catch(RuntimeException disconnected){return PENDING;}
+    }
+    int startIndex(MediaController player){
+        int matched=index(player);
+        if(matched<0)return matched;
+        try{
+            PlaybackState state=player.getPlaybackState();
+            if(state==null || state.getActiveQueueItemId()==QueueItem.UNKNOWN_ID)return matched;
+            List<QueueItem> queue=player.getQueue();
+            if(queue!=null)for(QueueItem item:queue){
+                if(item==null || item.getQueueId()!=state.getActiveQueueItemId())continue;
+                String title=text(item.getDescription().getTitle());
+                String expected=tracks.get(matched).title;
+                if(!title.isEmpty() && !expected.isEmpty() && !title.equalsIgnoreCase(expected))return PENDING;
+                break;
+            }
+            return matched;
         }catch(RuntimeException disconnected){return PENDING;}
     }
     String requestedId(int index,boolean useList){

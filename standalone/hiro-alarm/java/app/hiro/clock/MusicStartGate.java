@@ -1,0 +1,88 @@
+package app.hiro.clock;
+
+import android.media.session.MediaController;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+
+/** Keep an Apple Music handoff silent while its metadata can lead the actual audio. */
+final class MusicStartGate {
+    private static final long SETTLE_PLAYING_MS=1600;
+    private static final long STALLED_START_MS=3000;
+    private static final long SEEK_ACK_MS=850;
+    private MediaSession.Token session;
+    private MediaSession.Token priorSession;
+    private long priorPosition, priorTime;
+    private int track, state;
+    private long since, seekAt=-1, previousAnchor;
+    private boolean seekUsed, stalledStartUsed;
+    boolean open, audibleStart;
+
+    void rememberForeignPause(MediaController player,long now){
+        if(player==null)return;
+        try{
+            PlaybackState playback=player.getPlaybackState();
+            if(playback!=null && playback.getState()==PlaybackState.STATE_PAUSED && playback.getPosition()>=5000){
+                priorSession=player.getSessionToken();priorPosition=playback.getPosition();priorTime=now;
+            }
+        }catch(RuntimeException disconnected){/* No reliable position from this player. */}
+    }
+
+    private boolean stillAtForeignPosition(PlaybackState playback,long now){
+        if(priorSession==null || !priorSession.equals(session) || playback==null)return false;
+        long pos=playback.getPosition();
+        return pos>=priorPosition-1200 && pos<=priorPosition+(now-priorTime)+1500;
+    }
+
+    void reset(){
+        open=false;audibleStart=false;session=null;seekAt=-1;
+    }
+
+    void observe(MediaController player,int selected,int playback,long now){
+        if(open)return;
+        if(player==null || selected<0){
+            reset();return;
+        }
+        MediaSession.Token token=player.getSessionToken();
+        if(!token.equals(session) || selected!=track){
+            session=token;track=selected;state=playback;since=now;seekAt=-1;audibleStart=false;
+        }else if(playback!=state){
+            state=playback;since=now;audibleStart=false;
+        }
+    }
+
+    // Some players will not leave PAUSED or BUFFERING with the media stream at zero.
+    boolean needsAudibleStart(MediaController player,long now){
+        if(open || stalledStartUsed || session==null || now-since<STALLED_START_MS ||
+            (state!=PlaybackState.STATE_PAUSED && state!=PlaybackState.STATE_BUFFERING))return false;
+        try{
+            if(stillAtForeignPosition(player.getPlaybackState(),now))return false;
+        }catch(RuntimeException disconnected){return false;}
+        stalledStartUsed=true;audibleStart=true;
+        return true;
+    }
+
+    boolean canFade(MediaController player,boolean knownSong,long now){
+        if(open)return true;
+        if(session==null || state!=PlaybackState.STATE_PLAYING)return false;
+        try{
+            PlaybackState playback=player.getPlaybackState();
+            if(playback==null || playback.getState()!=PlaybackState.STATE_PLAYING)return false;
+            if(seekAt>=0){
+                long anchor=playback.getLastPositionUpdateTime();
+                boolean atBeginning=anchor>previousAnchor && anchor>=seekAt &&
+                    playback.getPosition()>=0 && playback.getPosition()<=400;
+                if(!atBeginning && now-seekAt<SEEK_ACK_MS)return false;
+            }else{
+                if(now-since<SETTLE_PLAYING_MS)return false;
+                if(knownSong && !seekUsed && (playback.getActions() & PlaybackState.ACTION_SEEK_TO)!=0){
+                    seekUsed=true;seekAt=now;previousAnchor=playback.getLastPositionUpdateTime();
+                    player.getTransportControls().seekTo(0);
+                    return false;
+                }
+            }
+            if(stillAtForeignPosition(playback,now))return false;
+        }catch(RuntimeException disconnected){return false;}
+        open=true;
+        return true;
+    }
+}
