@@ -41,7 +41,7 @@ final class WakeAudio {
     Result state=Result.WAITING;
     final ArrayDeque<ComponentName> services=new ArrayDeque<>();
     ComponentName coldReceiver, coldService;
-    boolean checkedButtonService, triedLauncher;
+    boolean checkedButtonService, triedReceiver, triedLauncher;
     long launcherAt=-1, screenAttemptAt=-1;
     boolean retriedConnection;
     MediaBrowser browser;
@@ -288,6 +288,10 @@ final class WakeAudio {
     }
     private boolean wakeApple(){
         if(!musicActiveAtStart && !musicActive() && appleMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY))return true;
+        return wakeAppleReceiver();
+    }
+    private boolean wakeAppleReceiver(){
+        triedReceiver=true;
         // The system's last media app can be a different player. Address only Apple's public receiver.
         PackageManager pm=owner.getPackageManager();
         Intent buttons=new Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(AppleMusicRequest.PLAYER);
@@ -355,7 +359,12 @@ final class WakeAudio {
                 wokePlayer=wakeApple();
                 if(wokePlayer){sentAt=now;coldWakeAt=now;}
             }
-            if(choice!=null && !requestSent && sessions.access)tryButtonService(now);
+            if(choice!=null && !requestSent && sessions.access){
+                tryButtonService(now);
+                // Neither global key dispatch nor an accepted service start confirms that Apple woke.
+                if(wokePlayer && !triedReceiver && now-coldWakeAt>=2800 &&
+                        !musicActive() && volume.silenceUnverifiedMusic())wakeAppleReceiver();
+            }
             return;
         }
         if(wokePlayer && !requestSent && isPlaying(controller)){
@@ -517,6 +526,11 @@ final class WakeAudio {
         if(state==Result.WAITING)fallback("Apple Musicの音声出力を確認できませんでした");
     }
 
+    private boolean canRestartIdleSong(){
+        try{return !audio.isMusicActive() && audio.getMode()==AudioManager.MODE_NORMAL;}
+        catch(RuntimeException unavailable){return false;}
+    }
+
     private void retrySilentSong(int index){
         retriedSilentPlayer=true;
         requestedTrack=index;
@@ -663,13 +677,16 @@ final class WakeAudio {
             else if(now-mutedAt>=MUTE_TIMEOUT){fallback("メディア音量がゼロまたは消音");return;}
             boolean transition=AppleSessions.transitioning(playerState);
             boolean shouldBeAudible=canOutput && !muted;
-            boolean missingOutput=canOutput && (onlyOtherAudio || (!muted && !hasLocalOutput()));
+            boolean confirmedIdle=state==Result.MUSIC && choice!=null && owned!=null && controller!=null &&
+                controller.getSessionToken().equals(owned.getSessionToken()) && matched==currentTrack &&
+                (playerState==PlaybackState.STATE_PAUSED || playerState==PlaybackState.STATE_STOPPED);
+            boolean missingOutput=confirmedIdle || (canOutput && (onlyOtherAudio || (!muted && !hasLocalOutput())));
             if(missingOutput){
                 if(noOutputSince<0)noOutputSince=now;
                 boolean canRetry=state==Result.MUSIC ? !retriedInterruptedOutput : !retriedSilentPlayer;
-                if(canRetry && choice!=null && now-noOutputSince>=(state==Result.MUSIC?1200:2500)){
+                if(canRetry && choice!=null && (!confirmedIdle || canRestartIdleSong()) && now-noOutputSince>=(state==Result.MUSIC?1200:2500)){
                     if(state==Result.MUSIC){
-                        // A route restart can leave the verified player in PLAYING with no local sound.
+                        // Recover a silent renderer or the verified song that just stopped on this handset.
                         // The preceding audio poll can be 700 ms old. Keep the local alarm
                         // within five seconds of lost output, even when the retry is ignored.
                         long deadline=Math.min(noOutputSince+4250,ringEndElapsed-TONE_RESERVE_MS);
@@ -875,13 +892,22 @@ final class WakeAudio {
         intro.stopWatchingQueue();
         long lastStart=Math.max(sentAt,Math.max(searchActivityAt,coldWakeAt));
         boolean pending=(requestSent || coldWakeAt>=0 || searchActivityStarted) && owned==null && SystemClock.elapsedRealtime()-lastStart<LOAD_TIMEOUT;
+        boolean confirmed=state==Result.MUSIC;
         state=Result.ENDED;h.removeCallbacksAndMessages(null);
         cancelWake();
         if(requestSent){
             MediaController live=playerForStop(owned!=null?owned:controller);
             MediaController target=isPlaying(live)?live:owned;
             if(target==null)target=live;
-            if(sessions.attributable(target))pause(target);
+            if(sessions.attributable(target)){
+                PlaybackState sample=null;
+                try{
+                    if(confirmed && owned!=null && choice!=null && target.getSessionToken().equals(owned.getSessionToken()) &&
+                            !AppleSessions.remote(target) && choice.startIndex(target,null)==currentTrack)sample=target.getPlaybackState();
+                }catch(RuntimeException disconnected){/* Still attempt the normal stop. */}
+                pause(target);
+                if(sample!=null && sample.getState()==PlaybackState.STATE_PLAYING)confirmPause(target,sample,2);
+            }
         }
         releaseTone();
         stopSignal();
@@ -891,6 +917,22 @@ final class WakeAudio {
         volume.restore();
         disconnectBrowser();
     }
+    private void confirmPause(MediaController player,PlaybackState original,int attempts){
+        h.postDelayed(()->{
+            if(run!=generation)return;
+            try{
+                PlaybackState sample=player.getPlaybackState();
+                // A new anchor or recording can be the user's own playback after the alarm.
+                if(sample==null || sample.getState()!=PlaybackState.STATE_PLAYING ||
+                        sample.getLastPositionUpdateTime()!=original.getLastPositionUpdateTime() ||
+                        sample.getPosition()!=original.getPosition() || AppleSessions.remote(player) ||
+                        choice.startIndex(player,null)!=currentTrack)return;
+                pause(player);
+                if(attempts>1)confirmPause(player,original,attempts-1);
+            }catch(RuntimeException disconnected){/* The stopped player may already be gone. */}
+        },attempts==2?400:800);
+    }
+
     private void pauseLateSession(long issuedAt){
         if(!sessions.access)return;
         h.postDelayed(new Runnable(){

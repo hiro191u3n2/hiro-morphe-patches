@@ -79,6 +79,20 @@ public final class RingService extends Service {
     private static void storeWaiting(Context c,Alarm a){
         if(Countdown.ID.equals(a.id))Countdown.updateWait(c,a);else Timetable.store(c,a);
     }
+    private static RingActivity focusedControls(Alarm alarm){
+        Page page=Page.foreground();
+        return alarm!=null && alarm.wakeScreen && page instanceof RingActivity &&
+            ((RingActivity)page).shows(alarm.id,alarm.ringing)?(RingActivity)page:null;
+    }
+    private static boolean sameClockSlot(Alarm first,Alarm second){
+        return first!=null && first.wakeScreen && !Countdown.ID.equals(first.id) &&
+            !Countdown.ID.equals(second.id) && first.firedAt()==second.firedAt();
+    }
+    boolean waitingForSameScreen(Alarm owner){
+        if(focusedControls(owner)==null || !active(owner.id,owner.ringing))return false;
+        return waitingBehind(this,owner,System.currentTimeMillis()).stream()
+            .anyMatch(next->next.wakeScreen && sameClockSlot(owner,next));
+    }
     static void prepareDelivery(Context c,Alarm incoming,long now,long soundStart){
         Alarm speaker=speakerBeforeDelivery(c,now);
         if(speaker==null){
@@ -86,6 +100,10 @@ public final class RingService extends Service {
             incoming.rememberSoundClock(c,now);
             return;
         }
+        // Android dispatches equal-time reservations separately. The first alarm can
+        // already have lit the lock screen when the next FIRE arrives for that same slot.
+        if(!incoming.wakeScreen && sameClockSlot(speaker,incoming) &&
+                (TimerNotifications.lockedOrAsleep(c) || focusedControls(speaker)!=null))incoming.wakeScreen=true;
         List<Alarm> queue=waitingBehind(c,speaker,now);
         queue.add(incoming);
         assignWaits(c,speaker,now,queue,incoming);
@@ -163,6 +181,8 @@ public final class RingService extends Service {
             showWaitingTimer(timer);
             return;
         }
+        Alarm previous=current;
+        RingActivity previousScreen=focusedControls(previous);
         clean();
         List<Alarm> alarms=Timetable.all(this);
         if(timer!=null)alarms.add(timer);
@@ -189,7 +209,8 @@ public final class RingService extends Service {
         // Promotion or service recovery can occur long after the screen-off delivery.
         // Keep previously issued user controls valid, but do not automatically reopen
         // the lockscreen UI over an already unlocked foreground app.
-        boolean wakeScreen=current.wakeScreen && (isTimer || TimerNotifications.lockedOrAsleep(this));
+        boolean handoff=previousScreen!=null && sameClockSlot(previous,current) && current.wakeScreen;
+        boolean wakeScreen=current.wakeScreen && (isTimer || handoff || TimerNotifications.lockedOrAsleep(this));
         timedNotice=NOTICE;
         if(!promote(isTimer?TimerNotifications.FINISHED_ID:timedNotice,wakeScreen)){
             // Keep the occurrence and its controls, including a queued turn that has
@@ -214,6 +235,9 @@ public final class RingService extends Service {
         if(!isTimer && current.wakeScreen){
             screenWake=new AlarmScreenWake(this,current);
             screenWake.start();
+            // SystemUI may keep the first alarm on top instead of launching another
+            // full-screen notification while that activity is already covering the lock screen.
+            if(handoff)previousScreen.showHandoff(current);
         }
         showWaitingTimer(timer);
         setVibrating(current.vibrate);

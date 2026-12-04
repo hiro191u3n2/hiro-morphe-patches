@@ -8,6 +8,7 @@ public final class RingActivity extends Page {
     String id;long stamp;boolean registered;
     private final Runnable releaseDisplay=()->getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     private WakeFace wake;
+    private String displayedPlaylist;
     final BroadcastReceiver updates=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){check();}};
     @Override protected void onCreate(Bundle b){super.onCreate(b);setShowWhenLocked(true);setTurnScreenOn(true);draw(getIntent());}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);draw(i);retryIfRequested();}
@@ -26,18 +27,22 @@ public final class RingActivity extends Page {
     }
     @Override protected void onDestroy(){getWindow().getDecorView().removeCallbacks(releaseDisplay);super.onDestroy();}
     private void draw(Intent target){
-        String previousId=id;long previousStamp=stamp;
         String nextId=target.getStringExtra("id");long nextStamp=target.getLongExtra("stamp",0);
         Alarm a=Timetable.occurrence(this,nextId);
-        if(a==null || nextStamp==0 || a.ringing!=nextStamp || a.soundSince==Alarm.WAITING_FOR_SPEAKER ||
+        if(!recoverable(a,nextStamp) || a.soundSince==Alarm.WAITING_FOR_SPEAKER ||
                 (!Countdown.ID.equals(nextId) && !a.wakeScreen)){
             // A delayed system notification can reach the singleTop activity for a newer alarm.
-            if(id==null || !RingService.active(id,stamp))finish();
+            check();
             return;
         }
-        setIntent(target);id=nextId;stamp=nextStamp;
+        boolean sameOccurrence=nextId.equals(id) && nextStamp==stamp;
+        setIntent(target);
+        // SystemUI can deliver the same full-screen intent twice. Preserve the
+        // stop gesture and keyboard/accessibility focus on the existing controls.
+        if(sameOccurrence && a.playlist.equals(displayedPlaylist)){updateMusicStatus();return;}
+        id=nextId;stamp=nextStamp;displayedPlaylist=a.playlist;
         boolean timer=Countdown.ID.equals(id);
-        if(!timer && (!id.equals(previousId) || stamp!=previousStamp)){
+        if(!timer && !sameOccurrence){
             setShowWhenLocked(true);setTurnScreenOn(true);
             getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON |
                     android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
@@ -80,16 +85,23 @@ public final class RingActivity extends Page {
         WakeAudio sound=RingService.active(id,stamp)?service.sound:null;
         wake.setMusicFailure(sound!=null && sound.state==WakeAudio.Result.TONE?sound.fallbackReason:null);
     }
+    private boolean recoverable(Alarm a,long token){
+        return a!=null && token>0 && a.ringing==token && (RingService.active(a.id,token) ||
+            Timetable.canResumeSound(this,a,System.currentTimeMillis()));
+    }
     void check(){
-        Alarm a=Timetable.occurrence(this,id);
-        if(a==null||a.ringing!=stamp){finish();return;}
+        if(id==null || !recoverable(Timetable.occurrence(this,id),stamp))finish();
     }
     private void act(Alarm a,String action){
         if(!shows(a.id,a.ringing))return;
-        startService(Timetable.identity(this,RingService.class,action,a.id,a.ringing));finish();
+        RingService service=RingService.instance;
+        boolean handoff=service!=null && service.waitingForSameScreen(a);
+        startService(Timetable.identity(this,RingService.class,action,a.id,a.ringing));
+        if(!handoff)finish();
     }
     @Override protected void onStart(){super.onStart();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;check();}
     @Override protected void onStop(){if(registered){unregisterReceiver(updates);registered=false;}super.onStop();}
+    void showHandoff(Alarm alarm){draw(RingService.ringIntent(this,alarm));}
     boolean shows(String alarmId,long occurrence){return alarmId.equals(id) && occurrence==stamp;}
     boolean requestApplePlayback(Intent request,java.util.function.BooleanSupplier prepareVolume){
         if(Page.foreground()!=this || !RingService.active(id,stamp))return false;

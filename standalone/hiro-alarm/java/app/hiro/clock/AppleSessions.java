@@ -25,7 +25,7 @@ final class AppleSessions {
     MediaSession.Token alternateSelection;
     private MediaController keyPlayer;
     boolean access, remotePlayerPresent;
-    private long nextAccessCheck;
+    private long nextAccessCheck, nextKeyCheck;
 
     AppleSessions(RingService service) { this.service = service; }
 
@@ -65,9 +65,29 @@ final class AppleSessions {
             || state == PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM;
     }
 
-    private static boolean belongsToApple(MediaController player){
-        try{return AppleMusicRequest.PLAYER.equals(player.getPackageName());}
+    private static boolean sameAppleSession(MediaSession.Token token,MediaController player){
+        try{return player!=null && token.equals(player.getSessionToken()) && AppleMusicRequest.PLAYER.equals(player.getPackageName());}
         catch(RuntimeException inaccessible){return false;}
+    }
+
+    private void addMediaKeyPlayer(MediaSessionManager manager,List<MediaController> players,long now){
+        // Android may list the previous handset or a cast while media keys already target a new local player.
+        if(now>=nextKeyCheck){
+            nextKeyCheck=now+1000;
+            try{
+                MediaSession.Token token=manager.getMediaKeyEventSession();
+                if(token==null)keyPlayer=null;
+                else if(keyPlayer==null || !token.equals(keyPlayer.getSessionToken())){
+                    MediaController candidate=new MediaController(service,token);
+                    keyPlayer=AppleMusicRequest.PLAYER.equals(candidate.getPackageName())?candidate:null;
+                }
+            }catch(RuntimeException unavailable){keyPlayer=null;}
+        }
+        if(keyPlayer==null)return;
+        MediaSession.Token token=keyPlayer.getSessionToken();
+        if(sameAppleSession(token,browserPlayer))return;
+        for(MediaController player:players)if(sameAppleSession(token,player))return;
+        players.add(keyPlayer);
     }
 
     static boolean remote(MediaController player){
@@ -126,15 +146,7 @@ final class AppleSessions {
                 players.addAll(manager.getActiveSessions(new ComponentName(service, PlaybackAccess.class)));
             } catch (SecurityException denied) { access=false;nextAccessCheck=now+1000; }
             catch (RuntimeException unavailable) { /* The media service can restart. Retry on the next sample. */ }
-            if(access && browserPlayer==null && players.stream().noneMatch(AppleSessions::belongsToApple)){
-                try{
-                    MediaSession.Token token=manager.getMediaKeyEventSession();
-                    if(token!=null){
-                        if(keyPlayer==null || !token.equals(keyPlayer.getSessionToken()))keyPlayer=new MediaController(service,token);
-                        if(AppleMusicRequest.PLAYER.equals(keyPlayer.getPackageName()))players.add(keyPlayer);
-                    }
-                }catch(RuntimeException unavailable){/* Active-session access is independent of the media-key route. */}
-            }
+            if(access)addMediaKeyPlayer(manager,players,now);
         }
         if (browserPlayer != null) players.add(browserPlayer);
         // A playing cast notification and a paused handset can coexist when active sessions are unavailable.
