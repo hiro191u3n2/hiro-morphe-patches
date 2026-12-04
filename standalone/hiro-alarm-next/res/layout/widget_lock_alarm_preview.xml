@@ -1,4 +1,10 @@
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent">
-    <TextView style="@style/LockAlarmTime" android:text="@string/lock_alarm_preview_time"/>
-</FrameLayout>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/lock_alarm_face"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:contentDescription="@string/lock_alarm_label"
+    android:importantForAccessibility="yes">
+    <ImageView android:id="@+id/lock_alarm_icon" style="@style/LockAlarmIcon"/>
+    <TextView android:id="@+id/lock_alarm_time" style="@style/LockAlarmTime"
+        android:importantForAccessibility="no" android:text="@string/lock_alarm_preview_time"/>
+</LinearLayout>
