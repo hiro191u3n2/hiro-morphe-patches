@@ -38,7 +38,7 @@ public class LockAlarmWidgetTest {
     }
 
     private int addTile() {
-        return Shadows.shadowOf(manager).createWidget(LockAlarmWidget.class,R.layout.widget_lock_alarm_v47);
+        return Shadows.shadowOf(manager).createWidget(LockAlarmWidget.class,R.layout.widget_lock_alarm_v48);
     }
 
     private View tile(int widget) {

@@ -27,4 +27,12 @@
         <item name="android:textSize">12sp</item>
         <item name="android:textStyle">bold</item>
     </style>
+    <!-- Transform after layout so captions already fitted to a narrow slot shrink equally. -->
+    <style name="LockAlarmScaledContents">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:scaleX">0.7</item>
+        <item name="android:scaleY">0.7</item>
+        <item name="android:importantForAccessibility">noHideDescendants</item>
+    </style>
 </resources>
