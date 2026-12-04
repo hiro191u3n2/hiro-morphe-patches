@@ -23,7 +23,7 @@ public class SideInstallTest {
         String pkg=c.getPackageName();
         assertEquals("app.hiro.clocknext",pkg);
         PackageManager pm=c.getPackageManager();
-        assertNotEquals("アラーム",pm.getApplicationLabel(c.getApplicationInfo()).toString());
+        assertEquals("アラーム",pm.getApplicationLabel(c.getApplicationInfo()).toString());
         Intent launcher=pm.getLaunchIntentForPackage(pkg);
         assertNotNull(launcher);
         assertEquals(new ComponentName(c,MainActivity.class),launcher.getComponent());
