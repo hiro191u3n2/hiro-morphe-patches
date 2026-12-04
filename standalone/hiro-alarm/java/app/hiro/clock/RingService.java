@@ -34,9 +34,18 @@ public final class RingService extends Service {
     private AlarmScreenWake screenWake;
     final Runnable expire=()->{if(current!=null){Timetable.expire(this,current,System.currentTimeMillis());sync();}};
     static boolean speakerBusy(){return instance!=null && instance.current!=null;}
-    static long remainingSpeakerTime(Context c,long now){
-        Alarm owner=instance==null?null:instance.current;
-        return owner==null?0:Math.max(0,owner.ringDuration()-owner.soundAge(c,now));
+    static Alarm speakerBeforeDelivery(Context c,long now){
+        if(speakerBusy())return instance.current;
+        // A FIRE command can recreate the service before its old speaker has been restored.
+        Alarm owner=null;
+        List<Alarm> saved=Timetable.all(c);
+        Alarm timer=Countdown.read(c).ringingAlarm();
+        if(timer!=null)saved.add(timer);
+        for(Alarm candidate:saved){
+            if(candidate.ringing<=0 || !Timetable.canResumeSound(c,candidate,now))continue;
+            if(owner==null || PLAY_ORDER.compare(candidate,owner)<0)owner=candidate;
+        }
+        return owner;
     }
     static boolean active(String id,long stamp){return instance!=null && instance.current!=null && id.equals(instance.current.id)&&stamp==instance.current.ringing;}
     @Override public IBinder onBind(Intent i){return null;}
@@ -80,10 +89,14 @@ public final class RingService extends Service {
         long now=System.currentTimeMillis();
         List<Alarm> alarms=Timetable.all(this);
         if(timer!=null)alarms.add(timer);
-        for(Alarm a:alarms){
-            if(a.ringing<=0)continue;
-            if(!Timetable.canResumeSound(this,a,now))Timetable.expire(this,a,now);
-            else if(current==null || PLAY_ORDER.compare(a,current)<0)current=a;
+        for(java.util.Iterator<Alarm> it=alarms.iterator();it.hasNext();){
+            Alarm a=it.next();
+            if(a.ringing<=0){it.remove();continue;}
+            if(!Timetable.canResumeSound(this,a,now)){
+                Timetable.expire(this,a,now);
+                if(a==timer)timer=null;
+                it.remove();
+            }else if(current==null || PLAY_ORDER.compare(a,current)<0)current=a;
         }
         if(current==null){
             // Even a late, already-dismissed exact alarm was delivered as a foreground service.
@@ -94,13 +107,14 @@ public final class RingService extends Service {
         boolean isTimer=Countdown.ID.equals(current.id);
         if(current.soundSince==Alarm.WAITING_FOR_SPEAKER){
             current.soundSince=now;
-            current.rememberSoundClock(this,now);
+            current.rememberSoundClock(this,now,null);
             if(isTimer)countdown.beginQueuedSound(this,now);else Timetable.store(this,current);
         }
         // A second or third speaker can extend the wait beyond the first alarm's deadline.
         for(Alarm waiting:alarms){
-            if(waiting==current || waiting.ringing<=0 || waiting.soundSince!=Alarm.WAITING_FOR_SPEAKER)continue;
-            waiting.rememberSoundClock(this,now);
+            if(waiting==current)continue;
+            waiting.soundSince=Alarm.WAITING_FOR_SPEAKER;
+            waiting.rememberSoundClock(this,now,current);
             if(Countdown.ID.equals(waiting.id))Countdown.updateWait(this,waiting);else Timetable.store(this,waiting);
         }
         try{

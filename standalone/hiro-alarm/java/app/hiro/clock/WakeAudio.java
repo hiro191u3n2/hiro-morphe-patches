@@ -47,6 +47,8 @@ final class WakeAudio {
     Ringtone systemTone;
     private final Runnable checkTone=this::checkToneOutput;
     final boolean preferBundledTone;
+    private final long ringEndElapsed;
+    private static final long TONE_RESERVE_MS=5000;
     boolean retriedSilentPlayer;
     long noOutputSince=-1;
     final Runnable outputDeadline=this::finishStalledStart;
@@ -63,6 +65,7 @@ final class WakeAudio {
     WakeAudio(RingService owner,Alarm alarm){
         this.owner=owner;this.playlist=alarm.playlist;this.choice=alarm.choice;this.volume=new AlarmVolume(owner);sessions=new AppleSessions(owner);audio=owner.getSystemService(AudioManager.class);
         preferBundledTone=TimerNotifications.lockedOrAsleep(owner);
+        ringEndElapsed=SystemClock.elapsedRealtime()+Math.max(0,alarm.ringDuration()-alarm.soundAge(owner,System.currentTimeMillis()));
     }
     static void userPreview(){generation++;}
     static boolean hasAccess(Context c){
@@ -80,7 +83,10 @@ final class WakeAudio {
         started=SystemClock.elapsedRealtime();
         if(playlist.isEmpty()){fallback("");return;}
         if(!unlocked()){fallback("再起動後の初回ロック解除前");return;}
-        h.postDelayed(outputDeadline,LOAD_TIMEOUT+START_TIMEOUT);
+        // A late delivery or process restart may leave less time than Apple needs to connect.
+        long connectionBudget=ringEndElapsed-started-TONE_RESERVE_MS;
+        if(connectionBudget<=0){fallback("鳴動終了まで残りわずか");return;}
+        h.postDelayed(outputDeadline,Math.min(connectionBudget,LOAD_TIMEOUT+START_TIMEOUT));
         try{startApple(userRetry);}
         catch(RuntimeException unavailable){
             android.util.Log.w("WakeAudio","Apple Music startup unavailable",unavailable);

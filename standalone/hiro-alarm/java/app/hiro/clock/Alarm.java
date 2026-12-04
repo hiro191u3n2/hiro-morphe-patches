@@ -27,12 +27,13 @@ final class Alarm {
     long firedWall;
     long firedAt(){return firedWall>0?firedWall:ringing;}
     long soundStart(){return soundSince>0?soundSince:firedAt();}
-    void rememberSoundClock(android.content.Context c,long now){
+    void rememberSoundClock(android.content.Context c,long now,Alarm speaker){
         soundBoot=Countdown.bootCount(c);
         long elapsed=android.os.SystemClock.elapsedRealtime();
         if(soundSince==WAITING_FOR_SPEAKER){
             // Allow the pending alarm a recovery window after the current speaker's turn.
-            long window=RingService.remainingSpeakerTime(c,now)+Timetable.MAX_RING;
+            long remaining=speaker==null?0:Math.max(0,speaker.ringDuration()-speaker.soundAge(c,now));
+            long window=remaining+Timetable.MAX_RING;
             waitUntil=now+window;
             soundDeadline=elapsed+window;
         }else{

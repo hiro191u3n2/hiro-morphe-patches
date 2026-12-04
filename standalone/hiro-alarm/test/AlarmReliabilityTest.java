@@ -414,4 +414,58 @@ public class AlarmReliabilityTest {
         assertTrue(Timetable.load(context,a.id).enabled);
         assertEquals(edited.due,Timetable.load(context,a.id).due);
     }
+
+    @Test public void aPreviousDaysSnoozeCannotConsumeTodaysRepeatAtBoot(){
+        long now=System.currentTimeMillis(), today=now/60000*60000-60000;
+        for(boolean wasRinging:new boolean[]{false,true}){
+            Alarm alarm=weekly("from-yesterday",today,127);
+            long yesterday=today-86400000;
+            alarm.lastRegularSlot=yesterday;
+            alarm.snoozeNumber=4;
+            long snooze=yesterday+4*300000;
+            if(wasRinging){
+                alarm.ringing=snooze;alarm.firedWall=snooze;alarm.soundSince=snooze;alarm.due=0;
+            }else alarm.due=snooze;
+            Timetable.store(context,alarm);
+            assertTrue(Timetable.reconcile(context,Intent.ACTION_LOCKED_BOOT_COMPLETED));
+            Alarm restored=Timetable.load(context,alarm.id);
+            assertEquals("ringing before shutdown="+wasRinging,today,restored.due);
+            assertEquals(0,restored.snoozeNumber);assertEquals(0,restored.ringing);
+            assertEquals(today,context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+            assertTrue(Timetable.fire(context,alarm.id,today,now));
+            assertFalse(Timetable.fire(context,alarm.id,today,now));
+            Timetable.delete(context,Timetable.load(context,alarm.id));
+        }
+    }
+
+    @Test public void rebootAfterClockRollbackCannotUndoTimeAlreadyCountedBeforePause(){
+        Countdown timer=Countdown.read(context);assertTrue(timer.start(context,60000));
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(55));timer.pause(context);
+        long left=timer.remaining;assertEquals(5000,left);
+        timer=Countdown.read(context);assertTrue(timer.start(context,0));
+        SharedPreferences prefs=context.createDeviceProtectedStorageContext().getSharedPreferences("countdown",0);
+        prefs.edit().putInt("boot",789).putLong("wallDeadline",System.currentTimeMillis()+3600000).commit();
+        Countdown.read(context).reconcile(context,Intent.ACTION_LOCKED_BOOT_COMPLETED);
+        Countdown restored=Countdown.read(context);
+        assertEquals("resumed a 5-second remainder",left,restored.left());
+        ShadowSystemClock.advanceBy(Duration.ofMillis(left));
+        assertTrue(Timetable.fire(context,Countdown.ID,restored.generation,System.currentTimeMillis()));
+    }
+
+    @Test public void finishingOldSnoozesRespectsWeekdaysOneShotsAndTheRecoveryBoundary(){
+        ZoneId zone=ZoneId.systemDefault();
+        long today=LocalDateTime.parse("2026-12-07T07:00").atZone(zone).toInstant().toEpochMilli();
+        for(int days:new int[]{0,1,2,127})for(long late:new long[]{0,1,899999,900000,900001}){
+            Alarm alarm=weekly("old-series",today,days);
+            alarm.lastRegularSlot=today-7*86400000L;alarm.snoozeNumber=10;
+            alarm.due=alarm.lastRegularSlot+50*60000;
+            Timetable.install(context,alarm);
+            assertTrue(Timetable.reconcileAlarm(context,alarm,Intent.ACTION_LOCKED_BOOT_COMPLETED,today+late));
+            Alarm live=Timetable.load(context,alarm.id);
+            long expected=days==0?0:days==2?today+86400000L:late<900000?today:today+(days==1?7:1)*86400000L;
+            assertEquals("days="+days+" late="+late,expected,live.due);
+            assertEquals(days!=0,live.enabled);assertEquals(0,live.snoozeNumber);
+            Timetable.delete(context,live);
+        }
+    }
 }

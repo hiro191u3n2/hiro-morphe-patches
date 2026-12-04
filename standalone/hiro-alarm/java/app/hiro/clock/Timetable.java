@@ -149,9 +149,10 @@ final class Timetable {
         a.due=0;a.firedWall=stamp;
         a.ringing=Math.max(stamp,a.lastRingToken+1);
         a.lastRingToken=a.ringing;
-        a.soundSince=RingService.speakerBusy()?Alarm.WAITING_FOR_SPEAKER:
+        Alarm speaker=RingService.speakerBeforeDelivery(c,now);
+        a.soundSince=speaker!=null?Alarm.WAITING_FOR_SPEAKER:
             (a.snoozeNumber==0 && now-stamp>=MAX_RING?now:stamp);
-        a.rememberSoundClock(c,now);
+        a.rememberSoundClock(c,now,speaker);
         store(c,a);changed(c);return true;
     }
     static boolean finish(Context c,String id,long stamp,boolean snooze,long now){
@@ -179,6 +180,7 @@ final class Timetable {
     private static boolean scheduleSnooze(Context c,Alarm a,int number,long due,long now){
         a.ringing=0;a.soundSince=0;
         // After a reboot or delayed delivery skip elapsed slots, without playing them in a burst.
+        long endOfSeries=due+(Alarm.SNOOZE_LIMIT-number)*Alarm.SNOOZE_INTERVAL+Alarm.SNOOZE_RING;
         long missed=now-due;
         if(missed>=Alarm.SNOOZE_RING){
             long skip=1+(missed-Alarm.SNOOZE_RING)/Alarm.SNOOZE_INTERVAL;
@@ -192,7 +194,9 @@ final class Timetable {
         }else{
             a.snoozeNumber=0;a.snoozeDeadline=0;a.enabled=a.days!=0;
             if(!a.enabled)a.switchRevision++;
-            a.due=a.enabled?a.next(Instant.ofEpochMilli(now),ZoneId.systemDefault()):0;
+            // A previous day's snoozes can still be on disk when today's repeat is due.
+            long from=Math.min(now,Math.max(endOfSeries-1,now-MAX_RING));
+            a.due=a.enabled?a.next(Instant.ofEpochMilli(from),ZoneId.systemDefault()):0;
         }
         return installContinuation(c,a);
     }
@@ -209,8 +213,8 @@ final class Timetable {
     static boolean canResumeSound(Context c,Alarm alarm,long now){
         if(alarm.soundSince!=Alarm.WAITING_FOR_SPEAKER)return alarm.soundAge(c,now)<alarm.ringDuration();
         if(alarm.waitUntil>0){
-            boolean sameBoot=alarm.soundBoot>=0 && alarm.soundBoot==Countdown.bootCount(c);
-            if(sameBoot?android.os.SystemClock.elapsedRealtime()<alarm.soundDeadline:now<alarm.waitUntil)return true;
+            boolean sameBoot=alarm.soundDeadline>0 && alarm.soundBoot>=0 && alarm.soundBoot==Countdown.bootCount(c);
+            return sameBoot?android.os.SystemClock.elapsedRealtime()<alarm.soundDeadline:now<alarm.waitUntil;
         }else if(now-alarm.firedAt()<MAX_RING)return true;
         // A long queue may still have an audible owner, even across a process restart.
         List<Alarm> others=all(c);

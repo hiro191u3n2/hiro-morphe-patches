@@ -8,6 +8,8 @@ public final class Reconcile extends BroadcastReceiver {
 
     private static Context restoredApplication;
     private static final String RETRY_ACTION="retryAlarmRestoreAction";
+    private static final String SYSTEM_RETRY="app.hiro.clock.RETRY_RESERVATIONS";
+    private static boolean systemRetryScheduled;
     static final String RESUME_RINGING="app.hiro.clock.RESUME_RINGING";
     private static final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
     private static final long FIRST_RETRY=5000;
@@ -21,8 +23,20 @@ public final class Reconcile extends BroadcastReceiver {
         AlarmManager.AlarmClockInfo wake=new AlarmManager.AlarmClockInfo(System.currentTimeMillis(),show);
         c.getSystemService(AlarmManager.class).setAlarmClock(wake,operation);
     }
+    private static PendingIntent systemRetry(Context c,int flags){
+        return PendingIntent.getBroadcast(c,0,new Intent(c,Reconcile.class).setAction(SYSTEM_RETRY),flags);
+    }
     static void retryLater(Context c){
         restoredApplication=null;
+        if(!systemRetryScheduled){
+            try{
+                c.getSystemService(AlarmManager.class).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    android.os.SystemClock.elapsedRealtime()+retryDelay,systemRetry(c,Timetable.FLAGS));
+                systemRetryScheduled=true;
+            }catch(SecurityException | IllegalStateException refused){
+                android.util.Log.w("Reconcile","System retry unavailable",refused);
+            }
+        }
         if(pendingRetry!=null)return;
         Context app=c.getApplicationContext();
         pendingRetry=()->{pendingRetry=null;onOpen(app);};
@@ -46,6 +60,9 @@ public final class Reconcile extends BroadcastReceiver {
         if(restored){
             if(pendingRetry!=null){handler.removeCallbacks(pendingRetry);pendingRetry=null;}
             retryDelay=FIRST_RETRY;
+            systemRetryScheduled=false;
+            PendingIntent retry=systemRetry(c,PendingIntent.FLAG_NO_CREATE|PendingIntent.FLAG_IMMUTABLE);
+            if(retry!=null){c.getSystemService(AlarmManager.class).cancel(retry);retry.cancel();}
             if(prefs.contains(RETRY_ACTION))prefs.edit().remove(RETRY_ACTION).apply();
         }else{
             if(action!=null)prefs.edit().putString(RETRY_ACTION,action).apply();
@@ -56,6 +73,11 @@ public final class Reconcile extends BroadcastReceiver {
     @Override public void onReceive(Context c,Intent i){
         String action=i.getAction();
         if (OLD_MINUTE_TICK.equals(action)) return;
+        if(SYSTEM_RETRY.equals(action)){
+            systemRetryScheduled=false;
+            onOpen(c);
+            return;
+        }
         if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             // Remove any v1.0.18 notification and minute alarm without touching the expiry alarm.
             c.getSystemService(NotificationManager.class).cancel(731);

@@ -201,9 +201,10 @@ final class Countdown {
         remaining = 0;
         wallDeadline = now - late;
         ringing = generation;
-        soundSince = RingService.speakerBusy() ? Alarm.WAITING_FOR_SPEAKER : wallDeadline;
+        Alarm speaker=RingService.speakerBeforeDelivery(c,now);
+        soundSince = speaker!=null ? Alarm.WAITING_FOR_SPEAKER : wallDeadline;
         Alarm occurrence=ringingAlarm();
-        occurrence.rememberSoundClock(c,now);
+        occurrence.rememberSoundClock(c,now,speaker);
         soundDeadline=occurrence.soundDeadline;waitUntil=occurrence.waitUntil;boot=occurrence.soundBoot;
         save(c);
         cancel(c, alarmIntent(c));
@@ -227,7 +228,7 @@ final class Countdown {
     }
 
     static void updateWait(Context c,Alarm timer){
-        prefs(c).edit().putLong("waitUntil",timer.waitUntil).putLong("soundDeadline",timer.soundDeadline)
+        prefs(c).edit().putLong("soundSince",timer.soundSince).putLong("waitUntil",timer.waitUntil).putLong("soundDeadline",timer.soundDeadline)
             .putInt("boot",timer.soundBoot).commit();
     }
 
@@ -267,11 +268,12 @@ final class Countdown {
             int currentBoot = bootCount(c);
             boolean reboot = boot != currentBoot || (currentBoot < 0 &&
                 (Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action) || Intent.ACTION_BOOT_COMPLETED.equals(action)));
-            if (reboot) deadline = elapsed + Math.min(duration, wallDeadline - now);
+            if (reboot) deadline = elapsed + Math.min(remaining, wallDeadline - now);
         } else return;
         if (elapsed - deadline >= Timetable.MAX_RING) { reset(c); return; }
         boot = bootCount(c);
         wallDeadline = now + (deadline - elapsed);
+        remaining = Math.max(0,deadline-elapsed);
         schedule(c);
         save(c);
     }

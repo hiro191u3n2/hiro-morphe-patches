@@ -64,7 +64,7 @@ public final class MainActivity extends Page {
             Switch sw=new Switch(this);sw.setContentDescription(a.time()+"のアラーム");sw.setChecked(a.enabled);
             sw.setMinHeight(dp(48));sw.setOnCheckedChangeListener((v,on)->{
                 Alarm latest=Timetable.load(this,a.id);
-                if(latest==null){draw();return;}
+                if(latest==null || latest.switchRevision!=a.switchRevision){draw();return;}
                 if(latest.enabled!=on){latest.enabled=on;if(!Timetable.save(this,latest))draw();}
             });row.addView(sw);space(8);
         }
