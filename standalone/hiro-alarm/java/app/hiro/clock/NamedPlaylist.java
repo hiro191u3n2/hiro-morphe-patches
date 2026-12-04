@@ -18,7 +18,7 @@ final class NamedPlaylist {
     static String key(CharSequence s){return MusicChoice.text(s).toLowerCase(Locale.ROOT);}
     static MediaItem unique(List<MediaItem> items,String label){
         MediaItem found=null;
-        for(MediaItem item:items)if(item.isBrowsable() && key(item.getDescription().getTitle()).equals(key(label))){
+        for(MediaItem item:items)if(item!=null && item.isBrowsable() && key(item.getDescription().getTitle()).equals(key(label))){
             if(found!=null)return null;found=item;
         }
         return found;
@@ -36,8 +36,11 @@ final class NamedPlaylist {
                 if(ended||!id.equals(subscribed))return;
                 if(level==3){
                     List<MusicChoice.Track> tracks=new ArrayList<>();
-                    for(MediaItem item:items)if(item.isPlayable()&&!item.isBrowsable())
-                        tracks.add(MusicChoice.Track.from(item));
+                    for(MediaItem item:items){
+                        if(item==null || !item.isPlayable() || item.isBrowsable())continue;
+                        MusicChoice.Track track=MusicChoice.Track.from(item);
+                        if(!track.title.isEmpty() && (!track.id.isEmpty() || !track.artist.isEmpty()))tracks.add(track);
+                    }
                     finish(tracks.isEmpty()?null:new MusicChoice(name,list.isPlayable()?list.getMediaId():"",tracks));return;
                 }
                 MediaItem next;

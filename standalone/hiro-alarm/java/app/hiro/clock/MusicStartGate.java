@@ -17,7 +17,8 @@ final class MusicStartGate {
     private long verifiedQueueItem;
     private int verifiedQueueTrack;
     private long since, seekAt=-1, previousAnchor;
-    private boolean seekUsed, stalledStartUsed;
+    private boolean seekUsed;
+    private final java.util.Set<MediaSession.Token> audibleRetryPlayers=new java.util.HashSet<>();
     boolean open, audibleStart;
 
     void rememberForeignPause(MediaController player,long now){
@@ -34,6 +35,10 @@ final class MusicStartGate {
         if(priorSession==null || !priorSession.equals(session) || playback==null)return false;
         long pos=playback.getPosition();
         return pos>=priorPosition-1200 && pos<=priorPosition+(now-priorTime)+1500;
+    }
+
+    void prepareNewPlayer(){
+        reset();seekUsed=false;
     }
 
     void reset(){
@@ -68,12 +73,12 @@ final class MusicStartGate {
 
     // Some players will not leave PAUSED or BUFFERING with the media stream at zero.
     boolean needsAudibleStart(MediaController player,long now){
-        if(open || stalledStartUsed || session==null || now-since<STALLED_START_MS ||
+        if(open || session==null || audibleRetryPlayers.contains(session) || now-since<STALLED_START_MS ||
             (state!=PlaybackState.STATE_PAUSED && state!=PlaybackState.STATE_BUFFERING))return false;
         try{
             if(stillAtForeignPosition(player.getPlaybackState(),now))return false;
         }catch(RuntimeException disconnected){return false;}
-        stalledStartUsed=true;audibleStart=true;
+        audibleRetryPlayers.add(session);audibleStart=true;
         return true;
     }
 

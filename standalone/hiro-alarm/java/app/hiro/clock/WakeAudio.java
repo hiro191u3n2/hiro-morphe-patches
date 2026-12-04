@@ -28,7 +28,7 @@ final class WakeAudio {
     final java.util.Set<MediaSession.Token> commandedSessions=new java.util.HashSet<>();
     final MusicStartGate intro=new MusicStartGate();
     MediaSession.Token preparingSession;
-    long prepareDeadline;
+    long prepareDeadline, firstCommandAt;
     long mismatchAt=-1;
     final Handler h=new Handler(Looper.getMainLooper());
     final AudioManager audio;
@@ -59,7 +59,7 @@ final class WakeAudio {
     boolean requestSent, triedScreen, searchActivityStarted, bundled, loading;
     long searchActivityAt=-1;
     boolean musicActiveAtStart;
-    long sentAt, mutedAt=-1;
+    long sentAt, lastIdAt, mutedAt=-1;
     String fallbackReason="";
     long started, lostAt;
     final Runnable poll=this::inspect;
@@ -150,10 +150,18 @@ final class WakeAudio {
             try{
                 sessions.browserPlayer=new MediaController(owner,client.getSessionToken());
                 controller=sessions.current(requestSent,owned);
-                if(resolving && !requestSent && choice==null){
+                if(choice==null && state==Result.WAITING){
+                    if(resolver!=null)resolver.close();
                     resolver=new NamedPlaylist(client,playlist,found->{
-                        if(!resolving || browser!=client || state!=Result.WAITING)return;
-                        resolving=false;if(found!=null)choice=found;playFromSession();
+                        if(browser!=client || state!=Result.WAITING)return;
+                        resolving=false;
+                        if(found!=null){
+                            choice=found;
+                            if(requestSent && !(isPlaying(controller) && selection(controller)>=0)){
+                                requestSent=false;triedPrepare=false;preparingSession=null;
+                            }
+                        }
+                        playFromSession();
                     });
                     resolver.start();
                 }else playFromSession();
@@ -175,9 +183,11 @@ final class WakeAudio {
     private void sent(){
         if(!requestSent){sentAt=SystemClock.elapsedRealtime();resumeTried=false;}
         requestSent=true;
-        if(controller!=null){
-            commandedSessions.add(controller.getSessionToken());
-        }
+        if(controller!=null && commandedSessions.add(controller.getSessionToken()))
+            firstCommandAt=SystemClock.elapsedRealtime();
+    }
+    private void sentMediaId(){
+        sentId=true;lastIdAt=SystemClock.elapsedRealtime();sent();
     }
     private boolean armMusicOutput(){
         intro.reset();
@@ -226,7 +236,8 @@ final class WakeAudio {
         try{
             if(prepareBeforePlay())return;
             if(choice!=null && choice.sendId(controller,requestedTrack,!corrected,this::armMusicOutput)){
-                sentId=true;sent();return;
+                triedTrackId=choice.requestedId(requestedTrack,!corrected).equals(choice.tracks.get(requestedTrack).id);
+                sentMediaId();return;
             }
             // Some sessions handle search while publishing an empty action mask.
             sendSearch(musicRequest());
@@ -300,9 +311,14 @@ final class WakeAudio {
     }
 
     private void reconnectPlayer(long now){
-        if(state!=Result.WAITING)return;
+        if(state!=Result.WAITING && state!=Result.MUSIC)return;
         if(controller==null){
+            if(state==Result.MUSIC)return;
             retryConnection(now);
+            if(sessions.remotePlayerPresent){
+                if(now-started>=SCREEN_RETRY_DELAY)fallback("Apple Musicが外部機器で再生中です");
+                return;
+            }
             if(choice!=null && !requestSent && !triedWake && sessions.access && now-started>=1200
                     && volume.silenceUnverifiedMusic()){
                 triedWake=true;
@@ -312,16 +328,32 @@ final class WakeAudio {
             if(choice!=null && !requestSent && sessions.access)tryButtonService(now);
             return;
         }
-        if(choice==null)return;
         if(wokePlayer && !requestSent && isPlaying(controller)){
             sessions.acceptSelection(controller);
             if(selection(controller)<0)pause(controller);
         }
-        if(requestSent && commandedSessions.size()<2 && !commandedSessions.contains(controller.getSessionToken())
-                && selection(controller)<0 && !AppleSessions.transitioning(AppleSessions.state(controller))){
-            // A fresh browser/session token did not receive commands sent to the previous token.
-            requestSent=false;triedQueue=false;triedTrackId=false;preparingSession=null;
+        if(!requestSent)return;
+        int playback=AppleSessions.state(controller);
+        if(AppleSessions.transitioning(playback))return;
+        if(playback==PlaybackState.STATE_PLAYING && selection(controller)>=0)return;
+        if(commandedSessions.contains(controller.getSessionToken())){
+            if(state!=Result.WAITING || now-firstCommandAt<7000 || playback==PlaybackState.STATE_PLAYING)return;
+            MediaController alternate=sessions.current(true,null,commandedSessions);
+            if(alternate==null)return;
+            controller=alternate;
+            if(isPlaying(controller) && selection(controller)>=0)return;
+            if(AppleSessions.transitioning(AppleSessions.state(controller)))return;
         }
+        // A different Apple session cannot complete a selection sent to its predecessor.
+        if(state==Result.MUSIC){
+            state=Result.WAITING;
+            long budget=Math.min(STOP_TIMEOUT,ringEndElapsed-now-TONE_RESERVE_MS);
+            if(budget<=0){fallback("鳴動終了まで残りわずか");return;}
+            h.postDelayed(outputDeadline,budget);
+        }
+        intro.prepareNewPlayer();
+        owned=null;requestSent=false;triedPrepare=false;triedQueue=false;triedTrackId=false;
+        preparingSession=null;loading=false;lostAt=0;noOutputSince=-1;mismatchAt=-1;
     }
     private boolean retryRegisteredTrack(long now,int matched,int playerState){
         if(choice==null || controller==null || !requestSent || matched>=0 ||
@@ -337,15 +369,12 @@ final class WakeAudio {
                     return true;
                 }
             }
-            // Some sessions publish only play/pause yet accept a saved track ID.
-            PlaybackState playback=controller.getPlaybackState();
+            // A saved track ID can still work when the playlist ID or title search is ignored.
             String trackId=choice.tracks.get(requestedTrack).id;
-            if(!triedTrackId && !sentId && !trackId.isEmpty() &&
-                    playback!=null && playback.getActions()!=0 &&
-                    (playback.getActions() & PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)==0 && armMusicOutput()){
+            if(!triedTrackId && !trackId.isEmpty() && armMusicOutput()){
                 triedTrackId=true;
                 controller.getTransportControls().playFromMediaId(trackId,null);
-                sentAt=now;resumeTried=false;mismatchAt=-1;sentId=true;
+                resumeTried=false;mismatchAt=-1;sentMediaId();
                 return true;
             }
             return false;
@@ -375,7 +404,7 @@ final class WakeAudio {
         return choice==null?AppleMusicRequest.playlist(playlist):AppleMusicRequest.song(choice.tracks.get(requestedTrack));
     }
     private boolean tryVisibleAlarm(long now){
-        if(preparingSession!=null || (!sessions.access && controller==null))return false;
+        if(preparingSession!=null || (controller==null && (!sessions.access || sessions.remotePlayerPresent)))return false;
         Page page=Page.foreground();
         if(!(page instanceof RingActivity))return false;
         RingActivity ring=(RingActivity)page;
@@ -432,7 +461,7 @@ final class WakeAudio {
         requestedTrack=index;
         try{
             if(choice.sendId(controller,index,false,this::armMusicOutput)){
-                sentId=true;sent();return;
+                sentMediaId();return;
             }
             sendSearch(musicRequest());
         }catch(RuntimeException disconnected){/* The off-screen deadline still rings the local alarm. */}
@@ -448,12 +477,12 @@ final class WakeAudio {
 
     private void inspectSession(){
         long now=SystemClock.elapsedRealtime();
-        controller=sessions.current(requestSent,owned);
+        MediaController preferred=owned!=null?owned:(requestSent?controller:null);
+        controller=sessions.current(requestSent,preferred);
         reconnectPlayer(now);
         if(controller==null && preparingSession!=null && now>=prepareDeadline)preparingSession=null;
-        if(resolving && now-started>=2200){
-            resolving=false;if(resolver!=null)resolver.close();
-        }
+        // Let name search proceed while a slow Apple library can still supply a saved track.
+        if(resolving && now-started>=2200)resolving=false;
         playFromSession();
         int playerState=AppleSessions.state(controller);
         int matched=controller==null?MusicChoice.PENDING:selection(controller);
@@ -571,8 +600,10 @@ final class WakeAudio {
                         matched<0?"Apple Musicで登録曲を確認できませんでした":"Apple Musicの再生開始を確認できませんでした";
                     fallback(reason);return;
                 }
-                if(!resolving && !loading && !playing && !startingAudio){
-                    if(sentId && controller!=null && elapsed>=SEARCH_RETRY_DELAY && !(choice!=null && matched>=0 && playerState==PlaybackState.STATE_PAUSED)){
+                boolean idlePlayer=playerState==PlaybackState.STATE_PAUSED || playerState==PlaybackState.STATE_STOPPED ||
+                    playerState==PlaybackState.STATE_ERROR;
+                if(!resolving && !transition && !playing && (!startingAudio || idlePlayer)){
+                    if(sentId && controller!=null && now-lastIdAt>=SEARCH_RETRY_DELAY && !(choice!=null && matched>=0 && playerState==PlaybackState.STATE_PAUSED)){
                         sentId=false;
                         try{sendSearch(musicRequest());}catch(RuntimeException unavailable){}
                     }else if(elapsed>=(requestSent?SCREEN_RETRY_DELAY:2200)){

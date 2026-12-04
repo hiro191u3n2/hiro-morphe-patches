@@ -18,6 +18,11 @@ final class MusicChoice {
         if(label.trim().isEmpty() || tracks.isEmpty())throw new IllegalArgumentException("曲を選んでください");
     }
     static String text(CharSequence text){return text==null?"":text.toString().trim();}
+    static boolean sameLabel(String first,String second){
+        return first.equalsIgnoreCase(second) ||
+            java.text.Normalizer.normalize(first,java.text.Normalizer.Form.NFC).equalsIgnoreCase(
+                java.text.Normalizer.normalize(second,java.text.Normalizer.Form.NFC));
+    }
     static final class Track {
         final String id,title,artist;
         Track(String id,String title,String artist){this.id=text(id);this.title=text(title);this.artist=text(artist);}
@@ -32,17 +37,19 @@ final class MusicChoice {
         }
         static Track from(MediaMetadata m){
             if(m==null)return new Track("","","");
-            return new Track(m.getString(MediaMetadata.METADATA_KEY_MEDIA_ID),
-                m.getString(MediaMetadata.METADATA_KEY_TITLE),m.getString(MediaMetadata.METADATA_KEY_ARTIST));
+            String title=text(m.getText(MediaMetadata.METADATA_KEY_TITLE));
+            if(title.isEmpty())title=text(m.getText(MediaMetadata.METADATA_KEY_DISPLAY_TITLE));
+            return new Track(m.getString(MediaMetadata.METADATA_KEY_MEDIA_ID),title,
+                text(m.getText(MediaMetadata.METADATA_KEY_ARTIST)));
         }
         boolean matches(Track playing){
             if(!id.isEmpty() && id.equals(playing.id)){
-                if(!title.isEmpty() && !title.equalsIgnoreCase(playing.title))return false;
-                return artist.isEmpty() || playing.artist.isEmpty() || artist.equalsIgnoreCase(playing.artist);
+                if(!title.isEmpty() && !sameLabel(title,playing.title))return false;
+                return artist.isEmpty() || playing.artist.isEmpty() || sameLabel(artist,playing.artist);
             }
-            if(title.isEmpty() || !title.equalsIgnoreCase(playing.title))return false;
+            if(title.isEmpty() || !sameLabel(title,playing.title))return false;
             // Browser IDs may be contextual. Use title with artist when available.
-            return !artist.isEmpty() && artist.equalsIgnoreCase(playing.artist);
+            return !artist.isEmpty() && sameLabel(artist,playing.artist);
         }
     }
     static final int DIFFERENT=-1, PENDING=-2;
@@ -54,7 +61,7 @@ final class MusicChoice {
             for(int n=0;n<tracks.size();n++){
                 Track candidate=tracks.get(n);
                 if(candidate.matches(playing))return n;
-                if(candidate.title.equalsIgnoreCase(playing.title) && playing.artist.isEmpty())
+                if(sameLabel(candidate.title,playing.title) && playing.artist.isEmpty())
                     incomplete=true;
             }
             return incomplete?PENDING:DIFFERENT;
@@ -75,12 +82,12 @@ final class MusicChoice {
                 MediaDescription description=item.getDescription();
                 Track queued=Track.from(description);
                 Track selected=tracks.get(matched);
-                if(!queued.title.isEmpty() && !selected.title.equalsIgnoreCase(queued.title))return PENDING;
+                if(!queued.title.isEmpty() && !sameLabel(selected.title,queued.title))return PENDING;
                 // A subtitle can be an album. Prefer an explicit artist when the item has the same ID.
                 android.os.Bundle extras=description.getExtras();
                 String artist=extras==null?"":text(extras.getCharSequence(MediaMetadata.METADATA_KEY_ARTIST));
                 if(artist.isEmpty() && (selected.id.isEmpty() || !selected.id.equals(queued.id)))artist=queued.artist;
-                if(!artist.isEmpty() && !selected.artist.isEmpty() && !selected.artist.equalsIgnoreCase(artist))return PENDING;
+                if(!artist.isEmpty() && !selected.artist.isEmpty() && !sameLabel(selected.artist,artist))return PENDING;
                 gate.rememberVerifiedQueue(token,activeItem,matched);
                 break;
             }

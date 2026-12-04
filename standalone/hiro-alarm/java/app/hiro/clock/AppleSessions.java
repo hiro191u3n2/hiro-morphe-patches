@@ -17,7 +17,8 @@ final class AppleSessions {
     private final Map<MediaSession.Token, Track> alreadyPlaying = new HashMap<>();
     MediaController browserPlayer;
     private MediaController keyPlayer;
-    boolean access;
+    boolean access, remotePlayerPresent;
+    private long nextAccessCheck;
 
     AppleSessions(RingService service) { this.service = service; }
 
@@ -73,12 +74,21 @@ final class AppleSessions {
     }
 
     MediaController current(boolean requested, MediaController preferred) {
+        return current(requested,preferred,java.util.Collections.emptySet());
+    }
+
+    MediaController current(boolean requested, MediaController preferred, java.util.Set<MediaSession.Token> excluded) {
         ArrayList<MediaController> players = new ArrayList<>();
+        long now=SystemClock.elapsedRealtime();
+        if(!access && now>=nextAccessCheck){
+            access=WakeAudio.hasAccess(service);
+            nextAccessCheck=now+1000;
+        }
         if (access) {
             MediaSessionManager manager=service.getSystemService(MediaSessionManager.class);
             try {
                 players.addAll(manager.getActiveSessions(new ComponentName(service, PlaybackAccess.class)));
-            } catch (SecurityException denied) { access = false; }
+            } catch (SecurityException denied) { access=false;nextAccessCheck=now+1000; }
             catch (RuntimeException unavailable) { /* The media service can restart. Retry on the next sample. */ }
             if(access && browserPlayer==null && players.stream().noneMatch(p->AppleMusicRequest.PLAYER.equals(p.getPackageName()))){
                 try{
@@ -93,12 +103,19 @@ final class AppleSessions {
         if (browserPlayer != null) players.add(browserPlayer);
         MediaController notificationPlayer=PlaybackAccess.player();
         if(notificationPlayer!=null && WakeAudio.hasAccess(service))players.add(notificationPlayer);
+        remotePlayerPresent=false;
         int bestRank = -1;
         MediaController best = null;
         for (MediaController player : players) {
             try {
                 if (!AppleMusicRequest.PLAYER.equals(player.getPackageName())) continue;
+                MediaController.PlaybackInfo output=player.getPlaybackInfo();
+                if(output!=null && output.getPlaybackType()==MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE){
+                    remotePlayerPresent=true;
+                    continue;
+                }
                 MediaSession.Token token = player.getSessionToken();
+                if(excluded.contains(token))continue;
                 PlaybackState s = player.getPlaybackState();
                 int state = s == null ? PlaybackState.STATE_NONE : s.getState();
                 if (!requested && state == PlaybackState.STATE_PLAYING) {
