@@ -1,0 +1,16 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/lock_alarm_face"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:weightSum="1"
+    android:contentDescription="@string/lock_alarm_label"
+    android:importantForAccessibility="yes">
+    <ImageView android:id="@+id/lock_alarm_icon" style="@style/LockAlarmIcon"
+        android:layout_weight="0.6"/>
+    <FrameLayout android:id="@+id/lock_alarm_caption_area"
+        android:layout_width="match_parent" android:layout_height="14dp" android:layout_weight="0.4">
+        <ImageView android:id="@+id/lock_alarm_caption"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="center" android:scaleType="fitXY"
+            android:importantForAccessibility="no"/>
+    </FrameLayout>
+</LinearLayout>

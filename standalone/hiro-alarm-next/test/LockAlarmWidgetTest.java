@@ -8,7 +8,6 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.XmlResourceParser;
 import android.view.View;
-import android.widget.TextView;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -39,7 +38,7 @@ public class LockAlarmWidgetTest {
     }
 
     private int addTile() {
-        return Shadows.shadowOf(manager).createWidget(LockAlarmWidget.class,R.layout.widget_lock_alarm);
+        return Shadows.shadowOf(manager).createWidget(LockAlarmWidget.class,R.layout.widget_lock_alarm_v47);
     }
 
     private View tile(int widget) {
@@ -47,8 +46,10 @@ public class LockAlarmWidgetTest {
     }
 
     private String text(int widget) {
-        TextView time=tile(widget).findViewById(R.id.lock_alarm_time);
-        return time.getText().toString();
+        View face=tile(widget).findViewById(R.id.lock_alarm_face);
+        String description=face.getContentDescription().toString();
+        assertTrue(description.startsWith("アラーム、"));
+        return description.substring("アラーム、".length());
     }
 
     private String time(long when) {
