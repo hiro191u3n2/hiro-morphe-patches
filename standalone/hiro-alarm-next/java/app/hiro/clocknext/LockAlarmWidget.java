@@ -49,7 +49,7 @@ public final class LockAlarmWidget extends AppWidgetProvider {
             else if (waiting) label = "待機中";
             else label = context.getString(R.string.hiro_clock_off);
 
-            RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_lock_alarm);
+            RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_lock_alarm_v45);
             views.setTextViewText(R.id.lock_alarm_time, label);
             views.setContentDescription(R.id.lock_alarm_face, "アラーム、" + label);
             Intent open = Intent.makeMainActivity(new ComponentName(context, MainActivity.class));
