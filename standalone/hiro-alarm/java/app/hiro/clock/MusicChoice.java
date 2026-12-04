@@ -1,0 +1,73 @@
+package app.hiro.clock;
+
+import android.media.MediaDescription;
+import android.media.MediaMetadata;
+import android.media.browse.MediaBrowser.MediaItem;
+import android.media.session.MediaController;
+import android.media.session.PlaybackState;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.*;
+
+final class MusicChoice {
+    final String label, listId;
+    final List<Track> tracks;
+    MusicChoice(String label,String listId,List<Track> tracks){
+        this.label=label;this.listId=listId;this.tracks=new ArrayList<>(tracks);
+        if(label.trim().isEmpty() || tracks.isEmpty())throw new IllegalArgumentException("曲を選んでください");
+    }
+    static String text(CharSequence text){return text==null?"":text.toString().trim();}
+    static final class Track {
+        final String id,title,artist;
+        Track(String id,String title,String artist){this.id=text(id);this.title=text(title);this.artist=text(artist);}
+        static Track from(MediaItem item){
+            return from(item.getDescription());
+        }
+        static Track from(MediaDescription d){
+            android.os.Bundle extras=d.getExtras();
+            String artist=extras==null?"":text(extras.getCharSequence(MediaMetadata.METADATA_KEY_ARTIST));
+            if(artist.isEmpty())artist=text(d.getSubtitle());
+            return new Track(d.getMediaId(),text(d.getTitle()),artist);
+        }
+        static Track from(MediaMetadata m){
+            if(m==null)return new Track("","","");
+            return new Track(m.getString(MediaMetadata.METADATA_KEY_MEDIA_ID),
+                m.getString(MediaMetadata.METADATA_KEY_TITLE),m.getString(MediaMetadata.METADATA_KEY_ARTIST));
+        }
+        boolean matches(Track playing){
+            if(!id.isEmpty() && id.equals(playing.id))return true;
+            if(title.isEmpty() || !title.equalsIgnoreCase(playing.title))return false;
+            // Browser IDs may be contextual. Use title with artist when available.
+            return !artist.isEmpty() && artist.equalsIgnoreCase(playing.artist);
+        }
+    }
+    int index(MediaController c){
+        if(c==null)return -1;
+        try{
+            Track playing=Track.from(c.getMetadata());
+            for(int n=0;n<tracks.size();n++)if(tracks.get(n).matches(playing))return n;
+        }catch(RuntimeException ignored){}
+        return -1;
+    }
+    boolean sendId(MediaController player,int index,boolean useList){
+        if(player==null)return false;
+        String id=useList&&!listId.isEmpty()?listId:tracks.get(index).id;
+        if(id.isEmpty())return false;
+        try{
+            PlaybackState s=player.getPlaybackState();
+            if(s!=null && s.getActions()!=0 && (s.getActions() & PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)==0)return false;
+            player.getTransportControls().playFromMediaId(id,null);return true;
+        }catch(RuntimeException ignored){return false;}
+    }
+    JSONObject json() throws JSONException {
+        JSONArray rows=new JSONArray();
+        for(Track t:tracks)rows.put(new JSONArray().put(t.id).put(t.title).put(t.artist));
+        return new JSONObject().put("label",label).put("list",listId).put("tracks",rows);
+    }
+    static MusicChoice parse(JSONObject j) throws JSONException {
+        if(j==null)return null;
+        JSONArray rows=j.getJSONArray("tracks");List<Track> tracks=new ArrayList<>();
+        for(int n=0;n<rows.length();n++){JSONArray r=rows.getJSONArray(n);tracks.add(new Track(r.getString(0),r.getString(1),r.getString(2)));}
+        return tracks.isEmpty()?null:new MusicChoice(j.getString("label"),j.optString("list"),tracks);
+    }
+}

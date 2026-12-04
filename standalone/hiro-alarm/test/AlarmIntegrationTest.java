@@ -14,7 +14,7 @@ import android.media.session.*;
 import android.os.*;
 import java.time.*;
 
-@RunWith(RobolectricTestRunner.class) @Config(sdk=35,shadows={AlarmIntegrationTest.MockTransport.class})
+@RunWith(RobolectricTestRunner.class) @Config(sdk=35,shadows={AlarmIntegrationTest.MockTransport.class,AlarmIntegrationTest.MockController.class})
 public class AlarmIntegrationTest {
     Context c; RingService s;
     final long now=System.currentTimeMillis();
@@ -86,6 +86,7 @@ public class AlarmIntegrationTest {
         MediaSession session=new MediaSession(c,"external");
         MediaController controller=session.getController();
         Shadows.shadowOf(controller).setPackageName(AppleMusicRequest.PLAYER);
+        ((MockController)org.robolectric.shadow.api.Shadow.extract(controller)).queueTitle="朝";
         setState(controller,initial);
         Shadows.shadowOf(c.getSystemService(MediaSessionManager.class)).addController(controller);
         return controller;
@@ -103,11 +104,13 @@ public class AlarmIntegrationTest {
         assertEquals(WakeAudio.Result.ENDED,old.state);
         assertEquals(1,MockTransport.pauses);
     }
-    @Test public void silentMediaFallsBackWithinSevenSeconds(){
-        MediaController ctrl=apple(PlaybackState.STATE_PAUSED);
-        c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,0,0);
+    @Test public void zeroMediaPlaysAtMaximumAndSnoozeRestoresZero(){
+        MediaController ctrl=apple(PlaybackState.STATE_PAUSED);AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,0,0);
         start(alarm("朝"));advance(1200);setState(ctrl,PlaybackState.STATE_PLAYING);advance(6000);
-        assertEquals(WakeAudio.Result.TONE,s.sound.state);assertNotNull(s.sound.tone);assertTrue(MockTransport.pauses>=1);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        s.finishAlarm(true);assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
     }
     @Test public void unresponsiveAppleFallsBackAndStreamLossTriggersTone(){
         MediaController ctrl=apple(PlaybackState.STATE_PAUSED);start(alarm("朝"));advance(14000);
@@ -186,9 +189,118 @@ public class AlarmIntegrationTest {
         start(alarm("朝"));advance(1200);setState(player,PlaybackState.STATE_CONNECTING);advance(21500);
         assertEquals(WakeAudio.Result.TONE,s.sound.state);
     }
+    MusicChoice myList(){
+        return new MusicChoice("朝","list-exact",java.util.List.of(new MusicChoice.Track("track1","朝の曲","A"),
+            new MusicChoice.Track("track2","2曲目","B")));
+    }
+    Alarm pinned(){Alarm a=alarm("朝");a.choice=myList();Timetable.store(c,a);return a;}
+    void meta(MediaController ctrl,String id,String title,String artist){
+        Shadows.shadowOf(ctrl).setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_MEDIA_ID,id)
+            .putString(MediaMetadata.METADATA_KEY_TITLE,title).putString(MediaMetadata.METADATA_KEY_ARTIST,artist).build());
+    }
+    @Test public void exactPlaylistBeatsSameNamedSearchAndWrongArtistNeverTriggersMax(){
+        MediaController ctrl=apple(PlaybackState.STATE_PAUSED);AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,3,0);MockTransport.lastId=null;
+        start(pinned());assertEquals("list-exact",MockTransport.lastId);
+        meta(ctrl,"other","朝の曲","他の歌手");setState(ctrl,PlaybackState.STATE_PLAYING);advance(2600);
+        assertEquals("track1",MockTransport.lastId);assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        meta(ctrl,"track1","朝の曲","A");advance(1200);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        meta(ctrl,"track2","2曲目","B");advance(1500);assertEquals(1,s.sound.currentTrack);
+        s.finishAlarm(false);assertEquals(3,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+    }
+    @Test public void repeatedWrongTrackUsesFullAlarmToneAndRestoresBothStreams(){
+        MediaController ctrl=apple(PlaybackState.STATE_PAUSED);AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,1,0);audio.setStreamVolume(AudioManager.STREAM_ALARM,2,0);
+        start(pinned());meta(ctrl,"foreign","無関係","X");setState(ctrl,PlaybackState.STATE_PLAYING);advance(16000);
+        assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        assertEquals(1,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_ALARM),audio.getStreamVolume(AudioManager.STREAM_ALARM));
+        s.finishAlarm(false);assertEquals(2,audio.getStreamVolume(AudioManager.STREAM_ALARM));
+    }
+    @Test public void ignoringTrackIdRetriesUsingTitleAndArtistBeforeFallback(){
+        MediaController ctrl=apple(PlaybackState.STATE_PAUSED);
+        AudioManager audio=c.getSystemService(AudioManager.class);audio.setStreamVolume(AudioManager.STREAM_MUSIC,4,0);
+        start(pinned());meta(ctrl,"other","おすすめ曲","X");setState(ctrl,PlaybackState.STATE_PLAYING);advance(4100);
+        Intent request=Shadows.shadowOf(s).getNextStartedActivity();
+        assertNotNull(request);assertEquals("朝の曲",request.getStringExtra(android.provider.MediaStore.EXTRA_MEDIA_TITLE));
+        assertEquals("A",request.getStringExtra(android.provider.MediaStore.EXTRA_MEDIA_ARTIST));
+        assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        meta(ctrl,"different-context-id","朝の曲","A");advance(1000);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);s.finishAlarm(false);
+        assertEquals(4,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+    }
+    @Test public void clockToneIsMaxWithoutChangingMusicAndOrphanSnapshotCanRecover(){
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_ALARM,1,0);audio.setStreamVolume(AudioManager.STREAM_MUSIC,3,0);
+        start(alarm(""));assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_ALARM),audio.getStreamVolume(AudioManager.STREAM_ALARM));
+        assertEquals(3,audio.getStreamVolume(AudioManager.STREAM_MUSIC));s.finishAlarm(false);
+        assertEquals(1,audio.getStreamVolume(AudioManager.STREAM_ALARM));
+        new AlarmVolume(c).maximum(AudioManager.STREAM_MUSIC);new AlarmVolume(c).restore();
+        assertEquals(3,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+    }
+    @Test public void legacyNameAndPinnedSelectionsRoundTrip() throws Exception{
+        Alarm legacy=Alarm.decode("old","{\"h\":7,\"m\":5,\"enabled\":true,\"playlist\":\"朝\"}");assertNull(legacy.choice);
+        legacy.choice=myList();Alarm copy=Alarm.decode("old",legacy.encode());
+        assertEquals("list-exact",copy.choice.listId);assertEquals("B",copy.choice.tracks.get(1).artist);
+        assertEquals("vnd.android.cursor.item/playlist",AppleMusicRequest.playlist("朝").getStringExtra(android.provider.MediaStore.EXTRA_MEDIA_FOCUS));
+    }
+    @Test public void legacyNameDoesNotBoostUnrelatedAppleQueue(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        AudioManager audio=c.getSystemService(AudioManager.class);audio.setStreamVolume(AudioManager.STREAM_MUSIC,2,0);
+        start(alarm("別名"));advance(1200);
+        setState(player,PlaybackState.STATE_PLAYING);advance(5000);
+        assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        assertTrue(s.sound.fallbackReason.contains("リスト名"));assertEquals(2,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+    }
+    @Test public void currentTrackButtonCapturesTheActualPlayingArtistAndId(){
+        MediaController player=apple(PlaybackState.STATE_PLAYING);meta(player,"m12","月","夜");
+        Editor editor=Robolectric.buildActivity(Editor.class).setup().get();
+        MusicChoice chosen=MusicPicker.currentTrack(editor);assertNotNull(chosen);editor.selected(chosen);
+        assertEquals("m12",editor.choice.tracks.get(0).id);assertEquals("夜",editor.choice.tracks.get(0).artist);
+        editor.playlist.setText("別の名前");assertNull(editor.choice);
+    }
+    @Test public void queuePickerSavesOnlyTheTracksTheUserChecks(){
+        MediaController player=apple(PlaybackState.STATE_PLAYING);
+        MockController remote=org.robolectric.shadow.api.Shadow.extract(player);
+        remote.queue=java.util.List.of(queueItem("song1","朝の曲",1),queueItem("extra","おすすめ曲",2));
+        Editor editor=Robolectric.buildActivity(Editor.class).setup().get();
+        MusicPicker picker=new MusicPicker(editor);picker.open();
+        assertEquals(2,picker.dialog.getListView().getCount());
+        picker.dialog.getListView().performItemClick(null,0,0);
+        picker.dialog.getButton(-1).performClick();
+        assertEquals("朝",editor.choice.label);assertEquals(1,editor.choice.tracks.size());
+        assertEquals("song1",editor.choice.tracks.get(0).id);
+    }
+    MediaSession.QueueItem queueItem(String id,String title,long index){
+        return new MediaSession.QueueItem(new MediaDescription.Builder().setMediaId(id)
+            .setTitle(title).setSubtitle("歌手").build(),index);
+    }
+    @Test public void titleAloneCannotConfirmADifferentRecording(){
+        MusicChoice.Track chosen=new MusicChoice.Track("first","朝","");
+        assertFalse(chosen.matches(new MusicChoice.Track("","朝","")));
+        assertTrue(chosen.matches(new MusicChoice.Track("first","朝","")));
+    }
+    android.media.browse.MediaBrowser.MediaItem folder(String id,String name){
+        return new android.media.browse.MediaBrowser.MediaItem(new android.media.MediaDescription.Builder()
+            .setMediaId(id).setTitle(name).build(),android.media.browse.MediaBrowser.MediaItem.FLAG_BROWSABLE);
+    }
+    @Test public void oldNameMatchesOnlyOneExactLibraryPlaylist(){
+        var prefix=folder("other","朝のおすすめ");var wanted=folder("p3","朝");
+        assertSame(wanted,NamedPlaylist.unique(java.util.List.of(prefix,wanted),"朝"));
+        assertNull(NamedPlaylist.unique(java.util.List.of(wanted,folder("p4","朝")),"朝"));
+    }
+    @Implements(MediaController.class)
+    public static class MockController extends org.robolectric.shadows.ShadowMediaController {
+        CharSequence queueTitle;
+        java.util.List<MediaSession.QueueItem> queue;
+        @Implementation protected CharSequence getQueueTitle(){return queueTitle;}
+        @Implementation protected java.util.List<MediaSession.QueueItem> getQueue(){return queue;}
+    }
     @Implements(MediaController.TransportControls.class)
     public static class MockTransport {
-        static int pauses;
+        static int pauses; static String lastId;
+        @Implementation protected void playFromMediaId(String id,Bundle extras){lastId=id;}
         @Implementation protected void pause(){pauses++;}
     }
     @Test public void editorAndListOpen(){

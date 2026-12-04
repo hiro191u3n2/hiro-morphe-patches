@@ -21,7 +21,7 @@ public class AlarmCardTest {
         assertEquals(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH,i.getAction());
         assertEquals("朝の曲",i.getStringExtra("query"));
         assertEquals("朝の曲",i.getStringExtra("android.intent.extra.playlist"));
-        assertEquals("android.media.intent.focus.PLAYLIST",i.getStringExtra(MediaStore.EXTRA_MEDIA_FOCUS));
+        assertEquals("vnd.android.cursor.item/playlist",i.getStringExtra(MediaStore.EXTRA_MEDIA_FOCUS));
     }
     @Test(expected=IllegalArgumentException.class) public void blankPlaylistDoesNotPlayLastSong() {
         AppleMusicRequest.playlist("  ");

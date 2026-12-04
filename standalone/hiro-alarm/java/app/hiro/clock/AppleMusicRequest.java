@@ -9,6 +9,15 @@ public final class AppleMusicRequest {
     public static final String PLAYER = "com.apple.android.music";
 
     private AppleMusicRequest() {}
+    static Intent song(MusicChoice.Track track){
+        String query=(track.title+" "+track.artist).trim();
+        if(query.isEmpty())throw new IllegalArgumentException("曲名がありません");
+        return new Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).setPackage(PLAYER)
+            .putExtra(SearchManager.QUERY,query)
+            .putExtra(MediaStore.EXTRA_MEDIA_FOCUS,"vnd.android.cursor.item/audio")
+            .putExtra(MediaStore.EXTRA_MEDIA_TITLE,track.title)
+            .putExtra(MediaStore.EXTRA_MEDIA_ARTIST,track.artist);
+    }
 
     public static Intent playlist(String name) {
         String query = name == null ? "" : name.trim();
@@ -16,7 +25,7 @@ public final class AppleMusicRequest {
         return new Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
                 .setPackage(PLAYER)
                 .putExtra(SearchManager.QUERY, query)
-                .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "android.media.intent.focus.PLAYLIST")
-                .putExtra("android.intent.extra.playlist", query);
+                .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Playlists.ENTRY_CONTENT_TYPE)
+                .putExtra(MediaStore.EXTRA_MEDIA_PLAYLIST, query);
     }
 }

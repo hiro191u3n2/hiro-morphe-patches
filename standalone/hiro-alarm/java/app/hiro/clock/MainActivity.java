@@ -13,7 +13,7 @@ public final class MainActivity extends Page {
     boolean registered;
     final BroadcastReceiver updates=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){draw();}};
     @Override protected void onCreate(Bundle b){super.onCreate(b);}
-    @Override protected void onResume(){super.onResume();draw();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;}
+    @Override protected void onResume(){super.onResume();if(RingService.instance==null)new AlarmVolume(this).restore();draw();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;}
     @Override protected void onPause(){if(registered){unregisterReceiver(updates);registered=false;}super.onPause();}
     void draw(){
         page("Hiroアラーム");

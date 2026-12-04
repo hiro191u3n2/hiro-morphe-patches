@@ -17,7 +17,7 @@ public final class RingService extends Service {
     static boolean active(String id,long stamp){return instance!=null && instance.current!=null && id.equals(instance.current.id)&&stamp==instance.current.ringing;}
     @Override public IBinder onBind(Intent i){return null;}
     @Override public void onCreate(){
-        super.onCreate();instance=this;
+        super.onCreate();instance=this;new AlarmVolume(this).restore();
         NotificationChannel ch=new NotificationChannel(CHANNEL,"アラーム",NotificationManager.IMPORTANCE_HIGH);
         ch.setSound(null,null);ch.enableVibration(false);ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         getSystemService(NotificationManager.class).createNotificationChannel(ch);
@@ -49,7 +49,7 @@ public final class RingService extends Service {
         if(current==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return;}
         lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"HiroAlarm:Ringing");
         lock.acquire(Timetable.MAX_RING+2000);
-        sound=new WakeAudio(this,current.playlist);
+        sound=new WakeAudio(this,current);
         startForeground(NOTICE,notification(true));
         getSystemService(VibratorManager.class).getDefaultVibrator().vibrate(
             VibrationEffect.createWaveform(new long[]{0,350,300,350,2600},0),
