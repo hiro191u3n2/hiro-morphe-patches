@@ -18,10 +18,10 @@ public final class RingService extends Service {
     WakeAudio sound;
     PowerManager.WakeLock lock;
     final Handler handler=new Handler(Looper.getMainLooper());
-    private Runnable wakeCheck;
-    private final BroadcastReceiver screenOn=new BroadcastReceiver(){
-        @Override public void onReceive(Context context,Intent intent){cancelWakeCheck();}
-    };
+    static final int RETRIED_NOTICE=733;
+    private int timedNotice=NOTICE;
+    private boolean musicNoticePending;
+    private AlarmScreenWake screenWake;
     final Runnable expire=()->{if(current!=null)finishAlarm(false);};
     static boolean active(String id,long stamp){return instance!=null && instance.current!=null && id.equals(instance.current.id)&&stamp==instance.current.ringing;}
     @Override public IBinder onBind(Intent i){return null;}
@@ -70,9 +70,13 @@ public final class RingService extends Service {
         lock.acquire(Timetable.MAX_RING+2000);
         sound=new WakeAudio(this,current);
         boolean isTimer=Countdown.ID.equals(current.id);
-        boolean asleep=screenAsleep();
-        if(!isTimer && asleep && showOverApps(this))scheduleWakeCheck(current);
-        startForeground(isTimer?TimerNotifications.FINISHED_ID:NOTICE,notification(true));
+        boolean asleep=AlarmScreenWake.asleep(this);
+        timedNotice=NOTICE;
+        startForeground(isTimer?TimerNotifications.FINISHED_ID:timedNotice,notification(true));
+        if(!isTimer){
+            screenWake=new AlarmScreenWake(this,current);
+            screenWake.start(asleep || getSystemService(KeyguardManager.class).isKeyguardLocked());
+        }
         showWaitingTimer(timer);
         Page visible=Page.foreground();
         if(!isTimer && !asleep && visible!=null && (!(visible instanceof RingActivity) ||
@@ -90,36 +94,14 @@ public final class RingService extends Service {
         sound.start();
         handler.postDelayed(expire,Math.max(1000,Timetable.MAX_RING-(now-current.ringing)));
     }
-    private boolean screenAsleep(){
-        if(!getSystemService(PowerManager.class).isInteractive())return true;
-        android.view.Display display=getSystemService(android.hardware.display.DisplayManager.class).getDisplay(android.view.Display.DEFAULT_DISPLAY);
-        if(display==null)return false;
-        int state=display.getState();
-        return state==android.view.Display.STATE_OFF || state==android.view.Display.STATE_DOZE ||
-                state==android.view.Display.STATE_DOZE_SUSPEND;
+    void alarmWindowFocused(){
+        if(screenWake!=null)screenWake.confirmVisible();
     }
-    private void scheduleWakeCheck(Alarm alarm){
-        // A normal full-screen notification gets the first opportunity to wake the display.
-        registerReceiver(screenOn,new IntentFilter(Intent.ACTION_SCREEN_ON),RECEIVER_NOT_EXPORTED);
-        wakeCheck=()->{
-            cancelWakeCheck();
-            if(current!=alarm || !screenAsleep() || !showOverApps(this))return;
-            NotificationManager manager=getSystemService(NotificationManager.class);
-            NotificationChannel channel=manager.getNotificationChannel(CHANNEL);
-            if(!manager.areNotificationsEnabled() || (Build.VERSION.SDK_INT>=34 && !manager.canUseFullScreenIntent()) ||
-                    channel==null || channel.getImportance()<NotificationManager.IMPORTANCE_HIGH ||
-                    channel.getLockscreenVisibility()==Notification.VISIBILITY_SECRET ||
-                    manager.getCurrentInterruptionFilter()!=NotificationManager.INTERRUPTION_FILTER_ALL)return;
-            Alarm live=Timetable.occurrence(this,alarm.id);
-            if(live==null || live.ringing!=alarm.ringing)return;
-            try{startActivity(ringIntent(this,alarm));}catch(RuntimeException unavailable){/* The alarm remains in the notification shade. */}
-        };
-        handler.postDelayed(wakeCheck,1500);
-    }
-    private void cancelWakeCheck(){
-        if(wakeCheck==null)return;
-        handler.removeCallbacks(wakeCheck);wakeCheck=null;
-        unregisterReceiver(screenOn);
+    void repostAlarmScreen(){
+        startForeground(RETRIED_NOTICE,notification(true));
+        timedNotice=RETRIED_NOTICE;
+        musicNoticePending=false;
+        getSystemService(NotificationManager.class).cancel(NOTICE);
     }
     // The timer's Stop action must be available even while an earlier alarm owns the speaker.
     long waitingTimerStamp;
@@ -165,9 +147,16 @@ public final class RingService extends Service {
     }
     void refreshNotification(){
         if(current==null || Countdown.ID.equals(current.id))return;
-        getSystemService(NotificationManager.class).notify(NOTICE,notification(false));
+        // Let the full-screen request reach SystemUI before publishing silent status changes.
+        musicNoticePending=true;
+        if(screenWake==null || !screenWake.watching())flushMusicNotice();
         Page visible=Page.foreground();
         if(visible instanceof RingActivity)((RingActivity)visible).updateMusicStatus();
+    }
+    void flushMusicNotice(){
+        if(!musicNoticePending)return;
+        musicNoticePending=false;
+        getSystemService(NotificationManager.class).notify(timedNotice,notification(false));
     }
     void retryMusic(String id,long stamp){
         if(!active(id,stamp) || current.playlist.isEmpty() || sound==null)return;
@@ -181,7 +170,13 @@ public final class RingService extends Service {
         if(current!=null)Timetable.finish(this,current.id,current.ringing,snooze,System.currentTimeMillis());sync();
     }
     void clean(){
-        cancelWakeCheck();
+        musicNoticePending=false;
+        if(screenWake!=null){
+            screenWake.finish("停止画面の表示確認中にアラームが終了");
+            screenWake=null;
+        }
+        if(current!=null && !Countdown.ID.equals(current.id))
+            stopForeground(STOP_FOREGROUND_REMOVE);
         handler.removeCallbacks(expire);
         if(sound!=null){sound.end();sound=null;}
         if(current!=null)getSystemService(VibratorManager.class).getDefaultVibrator().cancel();

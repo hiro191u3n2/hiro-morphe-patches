@@ -81,9 +81,15 @@ public final class MainActivity extends Page {
                     launchSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));
             });
             body.addView(foreground,-1,-2);
-            note("音楽アラームの時刻に停止画面を開きます。画面オフのままのときも、この許可で停止画面の表示を再試行します。");
+            note("音楽アラームの時刻に、ホームや他のアプリの上に停止画面を開きます。");
         }
         space(16);countdown.attach();
+        if(Timetable.prefs(this).contains(AlarmScreenWake.RESULT)){
+            button("前回の画面点灯結果",false,()->new AlertDialog.Builder(this)
+                .setTitle("前回の画面点灯結果")
+                .setMessage(Timetable.prefs(this).getString(AlarmScreenWake.RESULT,""))
+                .setPositiveButton("閉じる",null).show());
+        }
         String failure=Timetable.prefs(this).getString("lastMusicFailure","");
         if(!failure.isEmpty()){
             button("前回のApple Music接続結果",false,()->new AlertDialog.Builder(this)

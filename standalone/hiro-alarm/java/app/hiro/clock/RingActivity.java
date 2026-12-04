@@ -13,7 +13,12 @@ public final class RingActivity extends Page {
     final BroadcastReceiver updates=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){check();}};
     @Override protected void onCreate(Bundle b){super.onCreate(b);draw();}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);draw();retryIfRequested();}
-    @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)retryIfRequested();}
+    @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);
+        if(focused){
+            RingService service=RingService.instance;
+            if(service!=null)service.alarmWindowFocused();
+            retryIfRequested();
+        }}
     private void retryIfRequested(){
         if(!RingService.RETRY_MUSIC.equals(getIntent().getAction()) || Page.foreground()!=this)return;
         getIntent().setAction("ring");
@@ -46,7 +51,8 @@ public final class RingActivity extends Page {
         }
         space(30);button("停止",true,()->act(Timetable.STOP));if(!timer)button("5分スヌーズ",false,()->act(Timetable.SNOOZE));
     }
-    @Override protected void onResume(){super.onResume();updateMusicStatus();}
+    @Override protected void onResume(){super.onResume();updateMusicStatus();
+        if(RingService.instance!=null)RingService.instance.alarmWindowFocused();}
     void updateMusicStatus(){
         if(musicStatus==null)return;
         RingService service=RingService.instance;

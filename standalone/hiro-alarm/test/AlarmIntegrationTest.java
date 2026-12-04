@@ -1333,7 +1333,7 @@ public class AlarmIntegrationTest {
         grantAlarmPresentation();MediaController player=apple(PlaybackState.STATE_PAUSED);start(pinned());
         WakeAudio sound=s.sound;Intent expected=Shadows.shadowOf(s.notification(true).fullScreenIntent).getSavedIntent();
         assertNull(Shadows.shadowOf(s).getNextStartedActivity());
-        advance(2200);Intent fallback=Shadows.shadowOf(s).getNextStartedActivity();
+        advance(3700);Intent fallback=Shadows.shadowOf(s).getNextStartedActivity();
         assertNotNull(fallback);assertTrue(expected.filterEquals(fallback));assertSame(sound,s.sound);
         meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);
         Shadows.shadowOf(c.getSystemService(AudioManager.class)).setIsMusicActive(true);
@@ -1341,21 +1341,25 @@ public class AlarmIntegrationTest {
         assertNull(Shadows.shadowOf(s).getNextStartedActivity());
     }
     @Test @Config(shadows=AlarmNotificationManager.class)
-    public void noSecondLaunchAfterScreenWakesOrAlarmStops(){
+    public void noSecondLaunchAfterUserTurnsScreenBackOffOrStopsAlarm(){
         grantAlarmPresentation();start(pinned());
         Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
         c.sendBroadcast(new Intent(Intent.ACTION_SCREEN_ON));advance(100);
-        screenOff();advance(2500);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
-        s.finishAlarm(false);start(pinned());s.finishAlarm(true);advance(2500);
+        screenOff();c.sendBroadcast(new Intent(Intent.ACTION_SCREEN_OFF));advance(8000);
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());assertNull(timerNotice(RingService.RETRIED_NOTICE));
+        s.finishAlarm(false);start(pinned());s.finishAlarm(true);advance(8000);
         assertNull(Shadows.shadowOf(s).getNextStartedActivity());
     }
     @Test @Config(shadows=AlarmNotificationManager.class)
     public void blockedFullscreenOrDisabledNotificationCannotLaunchOverLockscreen(){
         grantAlarmPresentation();AlarmNotificationManager.fullscreen=false;
-        start(pinned());advance(2300);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        start(pinned());advance(8000);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        assertNull(timerNotice(RingService.RETRIED_NOTICE));
+        assertTrue(wakeResult().contains("全画面通知が未許可"));
         s.finishAlarm(false);AlarmNotificationManager.fullscreen=true;
         Shadows.shadowOf(c.getSystemService(NotificationManager.class)).setNotificationsEnabled(false);
-        start(pinned());advance(2300);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        start(pinned());advance(8000);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        assertTrue(wakeResult().contains("アプリの通知がオフ"));
     }
     @Test public void fullscreenTokenIsImmutableAndScopedToOneRingingOccurrence(){
         screenOff();start(pinned());PendingIntent token=s.notification(true).fullScreenIntent;
@@ -1379,18 +1383,18 @@ public class AlarmIntegrationTest {
         android.view.Display display=c.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(android.view.Display.DEFAULT_DISPLAY);
         Shadows.shadowOf(display).setState(android.view.Display.STATE_DOZE);
         start(pinned());assertNull(Shadows.shadowOf(s).getNextStartedActivity());
-        advance(2300);assertNotNull(Shadows.shadowOf(s).getNextStartedActivity());
+        advance(4000);assertNotNull(Shadows.shadowOf(s).getNextStartedActivity());
         advance(3000);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
     }
     @Test @Config(shadows=AlarmNotificationManager.class)
     public void silentOrBlockedAlarmChannelLeavesLockScreenPresentationToSystem(){
         grantAlarmPresentation();NotificationManager manager=c.getSystemService(NotificationManager.class);
         manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE);
-        start(pinned());advance(2500);
+        start(pinned());advance(4000);
         assertNotNull(s.notification(true).fullScreenIntent);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
         s.finishAlarm(false);manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL);
         manager.createNotificationChannel(new NotificationChannel(RingService.CHANNEL,"アラーム",NotificationManager.IMPORTANCE_LOW));
-        start(pinned());advance(2500);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        start(pinned());advance(4000);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
         s.finishAlarm(false);
         var page=Robolectric.buildActivity(MainActivity.class).setup();
         editorButton(page.get(),"アラームの通知カテゴリ設定").performClick();
@@ -1398,5 +1402,85 @@ public class AlarmIntegrationTest {
         assertEquals(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS,settings.getAction());
         assertEquals(RingService.CHANNEL,settings.getStringExtra(android.provider.Settings.EXTRA_CHANNEL_ID));
         page.pause().stop().destroy();
+    }
+
+    private String wakeResult(){
+        return Timetable.prefs(c).getString(AlarmScreenWake.RESULT,"");
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void wakingToHomeDoesNotAcknowledgeAlarmScreen(){
+        grantAlarmPresentation();start(pinned());
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        Shadows.shadowOf(c.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
+        c.sendBroadcast(new Intent(Intent.ACTION_SCREEN_ON));
+        advance(4000);
+        assertNotNull(timerNotice(RingService.RETRIED_NOTICE));
+        Intent direct=Shadows.shadowOf(s).getNextStartedActivity();
+        assertNotNull(direct);assertEquals(s.current.id,direct.getStringExtra("id"));
+        advance(4000);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        assertTrue(wakeResult().contains("停止画面の表示を確認できず"));
+        assertTrue(wakeResult().contains("画面オン・ロック解除"));
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void fullScreenNotificationRetriesWithoutOverlayAndRetainsWorkingControls(){
+        grantAlarmPresentation();org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false);
+        start(pinned());WakeAudio original=s.sound;
+        Notification first=timerNotice(RingService.NOTICE);assertNotNull(first);
+        s.refreshNotification();
+        assertEquals(0,timerNotice(RingService.NOTICE).flags & Notification.FLAG_ONLY_ALERT_ONCE);
+        advance(1900);
+        Notification next=timerNotice(RingService.RETRIED_NOTICE);assertNotNull(next);
+        assertNull(timerNotice(RingService.NOTICE));
+        assertEquals(first.fullScreenIntent,next.fullScreenIntent);
+        assertEquals(0,next.flags & Notification.FLAG_ONLY_ALERT_ONCE);
+        assertSame(original,s.sound);
+        s.refreshNotification();assertNull(timerNotice(RingService.NOTICE));
+        assertNotNull(timerNotice(RingService.RETRIED_NOTICE));
+        advance(6000);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        assertTrue((timerNotice(RingService.RETRIED_NOTICE).flags & Notification.FLAG_ONLY_ALERT_ONCE)!=0);
+        assertTrue(wakeResult().contains("全画面通知を再送"));
+        s.onStartCommand(Shadows.shadowOf(next.actions[1].actionIntent).getSavedIntent(),0,2);
+        assertNull(s.current);assertNull(timerNotice(RingService.RETRIED_NOTICE));
+        var list=Robolectric.buildActivity(MainActivity.class).setup();
+        assertTrue(editorButton(list.get(),"前回の画面点灯結果").performClick());
+        assertTrue(org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().isShowing());
+        list.pause().stop().destroy();
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void actualFocusedControlsEndTheWakeCheckAndNextAlarmGetsFreshNotice(){
+        grantAlarmPresentation();Alarm first=pinned();start(first);
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        var controls=openRing();advance(8000);
+        assertTrue(wakeResult().contains("停止ボタンの表示を確認"));
+        assertNull(timerNotice(RingService.RETRIED_NOTICE));
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        controls.pause().stop().destroy();s.finishAlarm(false);
+        screenOff();Alarm second=alarm("");start(second);advance(2000);
+        Notification notice=timerNotice(RingService.RETRIED_NOTICE);assertNotNull(notice);
+        assertEquals(second.id,Shadows.shadowOf(notice.fullScreenIntent).getSavedIntent().getStringExtra("id"));
+        s.finishAlarm(true);advance(8000);
+        assertNull(timerNotice(RingService.RETRIED_NOTICE));assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void interactiveButLockedAndAlarmsOnlyStillUseSystemFullScreenPath(){
+        grantAlarmPresentation();
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        c.getSystemService(NotificationManager.class).setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALARMS);
+        start(alarm(""));advance(8100);
+        assertNotNull(timerNotice(RingService.RETRIED_NOTICE));assertTrue(wakeResult().contains("アラームのみ"));
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void alreadyUnlockedPhoneRecordsInitialStateWithoutWakeRetries(){
+        allowAlarmScreen();
+        start(alarm(""));advance(8100);
+        assertTrue(wakeResult().contains("点灯の再試行は対象外"));
+        assertNull(timerNotice(RingService.RETRIED_NOTICE));
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());
     }
 }
