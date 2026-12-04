@@ -55,7 +55,15 @@ public final class AlarmWidget extends AppWidgetProvider {
             PendingIntent old=PendingIntent.getBroadcast(c,0,tick,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_NO_CREATE);
             if(old!=null){alarms.cancel(old);old.cancel();}
         }else{
-            alarms.setExact(AlarmManager.RTC,next,PendingIntent.getBroadcast(c,0,tick,Timetable.FLAGS));
+            PendingIntent operation=PendingIntent.getBroadcast(c,0,tick,Timetable.FLAGS);
+            try{
+                alarms.setExact(AlarmManager.RTC,next,operation);
+            }catch(SecurityException | IllegalStateException exactUnavailable){
+                try{alarms.set(AlarmManager.RTC,next,operation);}
+                catch(SecurityException | IllegalStateException unavailable){
+                    android.util.Log.w("AlarmWidget","Minute update deferred",unavailable);
+                }
+            }
         }
     }
     @Override public void onUpdate(Context c,AppWidgetManager m,int[] ids){

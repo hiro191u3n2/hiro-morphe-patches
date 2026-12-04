@@ -162,20 +162,34 @@ public class AlarmReliabilityTest {
     }
 
     @Test public void randomizedCountdownSequencesMatchIndependentStateAndActualReservations() {
+        checkCountdownSequences(81011L,48,80,false);
+    }
+
+    @Test public void randomizedCountdownKeepsTheRightReservationAcrossFailedWrites() {
+        checkCountdownSequences(20261204L,64,160,true);
+    }
+
+    private void checkCountdownSequences(long seedBase,int trials,int steps,boolean interruptWrites) {
         AlarmManager manager=context.getSystemService(AlarmManager.class);
-        for(int seed=0;seed<48;seed++){
-            Random random=new Random(81011L+seed);
+        int failedStarts=0,failedRestarts=0,failedPauses=0,failedResets=0;
+        for(int seed=0;seed<trials;seed++){
+            Random random=new Random(seedBase+seed);
             SharedPreferences prefs=context.createDeviceProtectedStorageContext().getSharedPreferences("countdown",0);
             prefs.edit().clear().commit();
             int phase=Countdown.IDLE;
             long remaining=0,duration=0,token=0;
-            for(int step=0;step<80;step++){
+            for(int step=0;step<steps;step++){
                 Countdown app=Countdown.read(context);
                 String where="seed="+seed+" step="+step;
                 long ms=(1+random.nextInt(12))*1000;
+                boolean refuse=interruptWrites && random.nextInt(4)==0;
                 switch(random.nextInt(12)){
                     case 0: case 1:
                         boolean canStart=phase==Countdown.IDLE || phase==Countdown.PAUSED;
+                        if(canStart && refuse){
+                            assertThrows(where,IllegalStateException.class,()->app.start(refuseNextWrite("countdown"),ms));
+                            failedStarts++;break;
+                        }
                         assertEquals(where,canStart,app.start(context,ms));
                         if(canStart){
                             if(phase==Countdown.IDLE)remaining=duration=ms;
@@ -184,14 +198,24 @@ public class AlarmReliabilityTest {
                         break;
                     case 2:
                         boolean canRestart=phase==Countdown.RUNNING || phase==Countdown.PAUSED;
+                        if(canRestart && refuse){
+                            assertThrows(where,IllegalStateException.class,()->app.restart(refuseNextWrite("countdown"),ms));
+                            failedRestarts++;break;
+                        }
                         assertEquals(where,canRestart,app.restart(context,ms));
                         if(canRestart){phase=Countdown.RUNNING;remaining=duration=ms;token++;}
                         break;
                     case 3:
+                        if(refuse && phase==Countdown.RUNNING && remaining>0){
+                            assertFalse(where,app.pause(refuseNextWrite("countdown")));failedPauses++;break;
+                        }
                         app.pause(context);
                         if(phase==Countdown.RUNNING && remaining>0)phase=Countdown.PAUSED;
                         break;
                     case 4:
+                        if(refuse && phase!=Countdown.RINGING){
+                            assertFalse(where,app.reset(refuseNextWrite("countdown")));failedResets++;break;
+                        }
                         app.reset(context);
                         if(phase!=Countdown.RINGING){
                             if(phase==Countdown.IDLE)duration=0;
@@ -235,6 +259,7 @@ public class AlarmReliabilityTest {
             Countdown timer=Countdown.read(context);
             if(timer.phase==Countdown.RINGING)timer.dismiss(context,timer.ringing);else timer.reset(context);
         }
+        if(interruptWrites)assertTrue(failedStarts>0 && failedRestarts>0 && failedPauses>0 && failedResets>0);
     }
 
     private Context refuseNextWrite(String file) {
@@ -466,6 +491,74 @@ public class AlarmReliabilityTest {
             assertEquals("days="+days+" late="+late,expected,live.due);
             assertEquals(days!=0,live.enabled);assertEquals(0,live.snoozeNumber);
             Timetable.delete(context,live);
+        }
+    }
+
+    @Test public void failedPauseWhileRunningKeepsTheTimerAndItsAndroidReservation(){
+        assertRunningTimerSurvivesRejectedChange(true);
+    }
+
+    @Test public void failedResetWhileRunningKeepsTheTimerAndItsAndroidReservation(){
+        assertRunningTimerSurvivesRejectedChange(false);
+    }
+
+    private void assertRunningTimerSurvivesRejectedChange(boolean pause){
+        Countdown timer=Countdown.read(context);assertTrue(timer.start(context,60000));
+        Countdown action=Countdown.read(context);Context failing=refuseNextWrite("countdown");
+        if(pause)action.pause(failing);else action.reset(failing);
+        Countdown saved=Countdown.read(context);
+        assertEquals(Countdown.RUNNING,saved.phase);assertEquals(timer.deadline,saved.deadline);
+        var reservations=Shadows.shadowOf(context.getSystemService(AlarmManager.class)).getScheduledAlarms();
+        assertEquals(1,reservations.size());
+        assertEquals(timer.generation,Shadows.shadowOf(reservations.get(0).operation).getSavedIntent().getLongExtra("stamp",0));
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(1));
+        assertTrue(saved.fire(context,timer.generation,System.currentTimeMillis()));
+        assertTrue(Countdown.read(context).dismiss(context,timer.generation));
+    }
+
+    @Test public void firstDeliveryAndSnoozeWindowsAcrossDelayBoundaries(){
+        long[] delays={-1001,-1,0,1,999,179999,180000,180001,899999,900000,900001,1800000};
+        long slot=System.currentTimeMillis()/60000*60000;
+        int checked=0;
+        for(boolean awake:new boolean[]{true,false}){
+            Shadows.shadowOf(context.getSystemService(android.os.PowerManager.class)).setIsInteractive(awake);
+            for(int snooze:new int[]{0,1,9,10}){
+                for(long delay:delays){
+                    Alarm alarm=weekly("boundary",slot,127);
+                    alarm.snoozeNumber=snooze;Timetable.store(context,alarm);
+                    long arrival=slot+delay;
+                    boolean expected=delay>=-1000 && (snooze==0 || delay<Alarm.SNOOZE_RING);
+                    assertEquals("snooze="+snooze+", delay="+delay,expected,
+                        Timetable.fire(context,alarm.id,slot,arrival));
+                    Alarm saved=Timetable.load(context,alarm.id);
+                    if(expected){
+                        assertEquals(slot,saved.firedAt());
+                        assertEquals(snooze==0?arrival:slot,saved.soundSince);
+                        assertFalse(Timetable.fire(context,alarm.id,slot,arrival));
+                    }else assertEquals(0,saved.ringing);
+                    assertTrue(Timetable.delete(context,saved));
+                    checked++;
+                }
+            }
+        }
+        assertEquals(96,checked);
+    }
+
+    @Test public void countdownDeliveryBeforeAtAndAfterRecoveryLimit(){
+        long[] delays={-1,0,1,1000,179999,180000,899998,899999,900000,900001,1800000};
+        for(long delay:delays){
+            Countdown timer=Countdown.read(context);assertTrue(timer.start(context,1000));
+            ShadowSystemClock.advanceBy(Duration.ofMillis(1000+delay));
+            long now=System.currentTimeMillis();
+            boolean accepted=delay>=0 && delay<Timetable.MAX_RING;
+            assertEquals("delay="+delay,accepted,timer.fire(context,timer.generation,now));
+            if(accepted){
+                Countdown saved=Countdown.read(context);
+                assertEquals(now-delay,saved.ringingAlarm().firedAt());assertEquals(now,saved.soundSince);
+                assertFalse(saved.fire(context,timer.generation,now));assertTrue(saved.dismiss(context,timer.generation));
+            }else if(delay<0){
+                assertEquals(Countdown.RUNNING,Countdown.read(context).phase);timer.reset(context);
+            }else assertEquals(Countdown.IDLE,Countdown.read(context).phase);
         }
     }
 }

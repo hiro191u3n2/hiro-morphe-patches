@@ -151,7 +151,7 @@ final class Timetable {
         a.lastRingToken=a.ringing;
         Alarm speaker=RingService.speakerBeforeDelivery(c,now);
         a.soundSince=speaker!=null?Alarm.WAITING_FOR_SPEAKER:
-            (a.snoozeNumber==0 && now-stamp>=MAX_RING?now:stamp);
+            (a.snoozeNumber==0?now:stamp);
         a.rememberSoundClock(c,now,speaker);
         store(c,a);changed(c);return true;
     }

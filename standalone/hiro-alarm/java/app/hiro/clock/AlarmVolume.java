@@ -72,12 +72,13 @@ final class AlarmVolume {
             audio.adjustStreamVolume(stream,AudioManager.ADJUST_UNMUTE,QUIET_FLAGS);
     }
 
-    void maximum(int stream){
+    boolean maximum(int stream){
         try{
-            if(audio.isVolumeFixed())return;
-            if(!remember(stream))return;
+            if(audio.isVolumeFixed())return true;
+            if(!remember(stream))return false;
             setAudibleLevel(stream,audio.getStreamMaxVolume(stream));
-        }catch(RuntimeException unavailable){}
+            return audio.getStreamVolume(stream)>0 && !audio.isStreamMute(stream);
+        }catch(RuntimeException unavailable){return false;}
     }
 
     void restore(int stream){

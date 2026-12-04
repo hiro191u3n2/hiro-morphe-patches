@@ -148,26 +148,33 @@ final class Countdown {
         return true;
     }
 
-    void pause(Context c) {
-        if (phase != RUNNING) return;
+    boolean pause(Context c) {
+        if (phase != RUNNING) return false;
         long left = left();
-        if (left == 0) { requestExpiry(c); return; }
-        remaining = left;
-        phase = PAUSED;
-        save(c);
-        cancel(c, alarmIntent(c));
-        Timetable.notifyScreens(c,true);
+        if (left == 0) { requestExpiry(c); return true; }
+        return stopCounting(c, PAUSED, duration, left);
     }
 
-    void reset(Context c) {
-        if (phase == RINGING) return;
-        boolean scheduled = phase == RUNNING;
-        if (phase == IDLE) duration = 0;
-        phase = IDLE;
-        remaining = duration;
-        save(c);
-        if (scheduled) cancel(c, alarmIntent(c));
+    boolean reset(Context c) {
+        if (phase == RINGING) return false;
+        long restoredDuration = phase == IDLE ? 0 : duration;
+        return stopCounting(c, IDLE, restoredDuration, restoredDuration);
+    }
+
+    private boolean stopCounting(Context c, int newPhase, long newDuration, long newRemaining) {
+        SharedPreferences storage=prefs(c);
+        if (!storage.edit().putInt("phase",newPhase).putLong("duration",newDuration)
+                .putLong("remaining",newRemaining).commit()) {
+            // A failed commit may already have changed the in-process preferences.
+            storage.edit().putInt("phase",phase).putLong("duration",duration).putLong("remaining",remaining).commit();
+            return false;
+        }
+        boolean scheduled=phase==RUNNING;
+        phase=newPhase;duration=newDuration;remaining=newRemaining;
+        if (scheduled) cancel(c,alarmIntent(c));
+        CountdownOverlay.sync(c,this);
         Timetable.notifyScreens(c,true);
+        return true;
     }
 
     void requestExpiry(Context c) {
@@ -195,14 +202,17 @@ final class Countdown {
             return false;
         }
         long late = Math.max(0, SystemClock.elapsedRealtime() - deadline);
-        if (late >= Timetable.MAX_RING) { reset(c); return false; }
+        if (late >= Timetable.MAX_RING) {
+            if(!reset(c))Reconcile.retryLater(c);
+            return false;
+        }
         phase = RINGING;
         wakeScreen = AlarmScreenWake.asleep(c);
         remaining = 0;
         wallDeadline = now - late;
         ringing = generation;
         Alarm speaker=RingService.speakerBeforeDelivery(c,now);
-        soundSince = speaker!=null ? Alarm.WAITING_FOR_SPEAKER : wallDeadline;
+        soundSince = speaker!=null ? Alarm.WAITING_FOR_SPEAKER : now;
         Alarm occurrence=ringingAlarm();
         occurrence.rememberSoundClock(c,now,speaker);
         soundDeadline=occurrence.soundDeadline;waitUntil=occurrence.waitUntil;boot=occurrence.soundBoot;
@@ -270,7 +280,10 @@ final class Countdown {
                 (Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action) || Intent.ACTION_BOOT_COMPLETED.equals(action)));
             if (reboot) deadline = elapsed + Math.min(remaining, wallDeadline - now);
         } else return;
-        if (elapsed - deadline >= Timetable.MAX_RING) { reset(c); return; }
+        if (elapsed - deadline >= Timetable.MAX_RING) {
+            if(!reset(c))throw new IllegalStateException("期限切れのカウントダウンを保存できませんでした");
+            return;
+        }
         boot = bootCount(c);
         wallDeadline = now + (deadline - elapsed);
         remaining = Math.max(0,deadline-elapsed);

@@ -21,7 +21,7 @@ public final class TimerSettingsActivity extends Page {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         page("タイマー設定");
-        countdown = new CountdownPanel(this, state == null ? -1 : state.getLong("timerDraft", -1), true);
+        countdown = new CountdownPanel(this, state, true);
     }
 
     @Override protected void onResume() {
@@ -39,6 +39,6 @@ public final class TimerSettingsActivity extends Page {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
-        state.putLong("timerDraft", countdown.draft());
+        countdown.saveDraft(state);
     }
 }

@@ -18,10 +18,10 @@ public final class MainActivity extends Page {
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
         RingService.registerAlarmChannel(this);
-        countdown=new CountdownPanel(this,b==null?-1:b.getLong("timerDraft",-1),false);
+        countdown=new CountdownPanel(this,b,false);
     }
     @Override protected void onSaveInstanceState(Bundle b){
-        super.onSaveInstanceState(b);b.putLong("timerDraft",countdown.draft());
+        super.onSaveInstanceState(b);countdown.saveDraft(b);
     }
     @Override protected void onResume(){super.onResume();CountdownOverlay.sync(this,Countdown.read(this));draw();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;}
     @Override protected void onPause(){countdown.hide();if(registered){unregisterReceiver(updates);registered=false;}super.onPause();}

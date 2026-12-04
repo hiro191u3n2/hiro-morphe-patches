@@ -234,7 +234,7 @@ public class AlarmIntegrationTest {
         assertTrue(Timetable.fire(c,a.id,stamp,now));
         new Reconcile().onReceive(c,new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
         Alarm resumed=Timetable.load(c,a.id);
-        assertEquals(stamp,resumed.ringing);assertEquals(stamp,resumed.soundSince);
+        assertEquals(stamp,resumed.ringing);assertEquals(stamp,resumed.firedAt());assertEquals(now,resumed.soundSince);
         Intent recovery=onlyRecovery();
         s=Robolectric.buildService(RingService.class).create().get();
         s.onStartCommand(Timetable.identity(c,RingService.class,Timetable.STOP,a.id,stamp),0,1);
@@ -2623,5 +2623,134 @@ public class AlarmIntegrationTest {
         s.onStartCommand(new Intent(Reconcile.RESUME_RINGING),0,1);advance(7000);
         assertEquals(WakeAudio.Result.TONE,s.sound.state);assertTrue(s.sound.tone.isPlaying());
         s.finishAlarm(false);
+    }
+
+    @Test public void delayedFirstClockHasTimeToRingAndKeepsItsDeadlineAfterRestart(){
+        long arrived=System.currentTimeMillis();
+        Alarm a=alarm("");Timetable.cancel(c,a);a.due=arrived-Timetable.MAX_RING+1000;
+        Timetable.store(c,a);start(a);advance(2200);
+        assertNotNull("late first delivery timed out before it could wake anyone",s.current);
+        assertEquals(a.due,s.current.firedAt());
+        assertTrue(s.sound.tone.isPlaying());
+        long end=s.current.soundDeadline;
+        assertTrue(end-SystemClock.elapsedRealtime()>Timetable.MAX_RING-5000);
+        s.onDestroy();s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(new Intent(Reconcile.RESUME_RINGING),0,2);advance(200);
+        assertEquals(end,s.current.soundDeadline);assertTrue(s.sound.tone.isPlaying());
+        s.finishAlarm(false);assertEquals(1,Timetable.load(c,a.id).snoozeNumber);
+    }
+
+    @Test public void delayedCountdownHasTimeToRingAndKeepsItsOriginalExpiry(){
+        Countdown timer=Countdown.read(c);assertTrue(timer.start(c,1000));
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(Timetable.MAX_RING));
+        long scheduled=System.currentTimeMillis()-(SystemClock.elapsedRealtime()-timer.deadline);
+        s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(timer.alarmIntent(c),0,1);advance(2300);
+        assertNotNull("countdown fell silent almost immediately on its first delivery",s.current);
+        assertTrue(Math.abs(scheduled-s.current.firedAt())<=5);assertTrue(s.sound.tone.isPlaying());
+        s.finishAlarm(false);assertEquals(Countdown.IDLE,Countdown.read(c).phase);
+        s.onStartCommand(timer.alarmIntent(c),0,2);assertNull(s.current);
+    }
+
+    @Implements(AudioManager.class)
+    public static class RecoveringAlarmVolume extends org.robolectric.shadows.ShadowAudioManager {
+        static boolean temporarilyUnavailable;
+        @Implementation public boolean isVolumeFixed(){
+            if(temporarilyUnavailable)throw new IllegalStateException("route changing");
+            return false;
+        }
+    }
+
+    @Test @Config(shadows=RecoveringAlarmVolume.class)
+    public void silentAlarmStreamRecoversAfterTemporaryVolumeFailure(){
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_ALARM,0,0);
+        RecoveringAlarmVolume.temporarilyUnavailable=true;
+        try{start(alarm(""));}finally{RecoveringAlarmVolume.temporarilyUnavailable=false;}
+        assertTrue(s.sound.tone.isPlaying());assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_ALARM));
+        advance(3400);
+        assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_ALARM),audio.getStreamVolume(AudioManager.STREAM_ALARM));
+        assertFalse(audio.isStreamMute(AudioManager.STREAM_ALARM));assertTrue(s.sound.tone.isPlaying());
+        s.finishAlarm(false);advance(3200);assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_ALARM));
+    }
+
+    @Test public void interruptionNearEndOfSnoozeFallsBackBeforeTheRingExpires(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockTransport.onMediaId=()->{meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);};
+        Alarm a=pinned();Timetable.cancel(c,a);a.snoozeNumber=4;a.ringing=now-168000;
+        a.firedWall=a.ringing;a.due=0;a.soundSince=a.ringing;Timetable.store(c,a);
+        s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(new Intent(Reconcile.RESUME_RINGING),0,1);advance(6500);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        setState(player,PlaybackState.STATE_BUFFERING);advance(2200);
+        assertEquals(WakeAudio.Result.TONE,s.sound.state);assertTrue(s.sound.tone.isPlaying());
+        advance(4000);assertNull(s.current);assertEquals(5,Timetable.load(c,a.id).snoozeNumber);
+    }
+
+    @Test public void selectingAgainAfterAppleSwitchedSongsStillLeavesTimeForLocalTone(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockTransport.onMediaId=()->{meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);};
+        Alarm a=pinned();Timetable.cancel(c,a);a.snoozeNumber=4;a.ringing=now-164000;
+        a.firedWall=a.ringing;a.due=0;a.soundSince=a.ringing;Timetable.store(c,a);
+        s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(new Intent(Reconcile.RESUME_RINGING),0,1);advance(5200);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        MockTransport.onMediaId=null;meta(player,"another","別の曲","B");
+        advance(3000);assertEquals(WakeAudio.Result.WAITING,s.sound.state);
+        advance(4000);assertEquals(WakeAudio.Result.TONE,s.sound.state);assertTrue(s.sound.tone.isPlaying());
+        s.finishAlarm(false);assertEquals(5,Timetable.load(c,a.id).snoozeNumber);
+    }
+
+    @Implements(AlarmManager.class)
+    public static class RefusedWidgetTicks extends org.robolectric.shadows.ShadowAlarmManager {
+        static boolean refuseInexact;
+        @Implementation @Override protected void setExact(int type,long when,PendingIntent op){
+            if(type==AlarmManager.RTC)throw new SecurityException("exact widget updates unavailable");
+            super.setExact(type,when,op);
+        }
+        @Implementation @Override protected void set(int type,long when,PendingIntent op){
+            if(type==AlarmManager.RTC && refuseInexact)throw new IllegalStateException("alarm service unavailable");
+            super.set(type,when,op);
+        }
+    }
+
+    @Test @Config(shadows=RefusedWidgetTicks.class)
+    public void deniedWidgetRefreshCannotInterruptTheAlarmReservation(){
+        Alarm alarm=Alarm.fresh();alarm.due=now+125000;Timetable.install(c,alarm);
+        AppWidgetManager manager=AppWidgetManager.getInstance(c);
+        int id=Shadows.shadowOf(manager).createWidgets(AlarmWidget.class,R.layout.widget_empty,1)[0];
+        Timetable.prefs(c).edit().putString(AlarmWidget.key(id),alarm.id).commit();
+        Intent tick=new Intent(c,AlarmWidget.class).setAction(AlarmWidget.MINUTE);
+        AlarmManager bookings=c.getSystemService(AlarmManager.class);
+        new AlarmWidget().onReceive(c,tick);
+        var tasks=Shadows.shadowOf(bookings).getScheduledAlarms();
+        var next=tasks.stream().filter(t->t.getType()==AlarmManager.RTC).findFirst().get();
+        assertEquals(now+5000,next.getTriggerAtMs());assertFalse(next.isAllowWhileIdle());
+        bookings.cancel(next.operation);
+        RefusedWidgetTicks.refuseInexact=true;
+        try{new AlarmWidget().onReceive(c,tick);}finally{RefusedWidgetTicks.refuseInexact=false;}
+        assertEquals(alarm.due,bookings.getNextAlarmClock().getTriggerTime());
+        new AlarmWidget().onReceive(c,tick);
+        assertEquals(2,Shadows.shadowOf(bookings).getScheduledAlarms().size());
+    }
+
+    @Test public void restoredTimerEditorCannotApplyAnOldDraftToAReplacementRun(){
+        checkRestoredTimerDraft(true);
+    }
+
+    @Test public void restoredTimerEditorKeepsTheDraftForTheSameRun(){
+        checkRestoredTimerDraft(false);
+    }
+
+    private void checkRestoredTimerDraft(boolean replace){
+        Countdown timer=Countdown.read(c);assertTrue(timer.start(c,60000));
+        var first=Robolectric.buildActivity(TimerSettingsActivity.class).setup();
+        editorButton(first.get(),"10分").performClick();
+        Bundle state=new Bundle();first.pause().saveInstanceState(state).stop().destroy();
+        if(replace)assertTrue(Countdown.read(c).restart(c,23000));
+        var restored=Robolectric.buildActivity(TimerSettingsActivity.class).create(state).start().resume().visible();
+        editorButton(restored.get(),"この時間で再スタート").performClick();
+        assertEquals(replace?23000:600000,Countdown.read(c).duration);
+        restored.pause().stop().destroy();
     }
 }

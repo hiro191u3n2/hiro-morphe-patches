@@ -1,6 +1,7 @@
 package app.hiro.clock;
 
 import android.graphics.Typeface;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
@@ -22,14 +23,14 @@ final class CountdownPanel {
     NumberPicker hours, minutes, seconds;
     private TextView remaining;
     private android.widget.Switch overlayToggle, vibrationToggle;
-    private long draft;
+    private Bundle restoredState;
     private boolean visible, requestedFire;
     private final Runnable tick = this::tick;
 
-    CountdownPanel(Page page, long draft, boolean settingsScreen) {
+    CountdownPanel(Page page, Bundle restoredState, boolean settingsScreen) {
         this.page = page;
         this.settingsScreen = settingsScreen;
-        this.draft = draft;
+        this.restoredState = restoredState;
         card = new LinearLayout(page);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(page.bg(Page.DARK, 18));
@@ -56,6 +57,14 @@ final class CountdownPanel {
         return ((hours.getValue() * 60L + minutes.getValue()) * 60 + seconds.getValue()) * 1000;
     }
 
+    void saveDraft(Bundle state) {
+        if (hours == null || timer == null) return;
+        state.putLong("timerDraft",draft());
+        state.putLong("timerDraftGeneration",timer.generation);
+        state.putInt("timerDraftPhase",timer.phase);
+        state.putLong("timerDraftDuration",timer.duration);
+    }
+
     void refresh(boolean force) {
         Countdown next = Countdown.read(page);
         if (!force && timer != null && next.phase == timer.phase && next.generation == timer.generation &&
@@ -65,6 +74,13 @@ final class CountdownPanel {
             if (next.phase == Countdown.RUNNING) tick();
             return;
         }
+        long draft = -1;
+        if (restoredState != null && restoredState.getLong("timerDraftGeneration",-1) == next.generation &&
+                restoredState.getInt("timerDraftPhase",-1) == next.phase &&
+                restoredState.getLong("timerDraftDuration",-1) == next.duration) {
+            draft = restoredState.getLong("timerDraft",-1);
+        }
+        restoredState = null;
         timer = next;
         requestedFire = false;
         handler.removeCallbacks(tick);
@@ -119,7 +135,7 @@ final class CountdownPanel {
         } else {
             addButton(actions, "リセット", false, () -> {
                 Countdown active=Countdown.read(page);
-                if(matches(active,next))active.reset(page);
+                if(matches(active,next) && !active.reset(page))page.message("リセットを保存できませんでした");
                 refresh(true);
             });
             String title = timer.phase == Countdown.RUNNING ? "一時停止" :
@@ -130,7 +146,6 @@ final class CountdownPanel {
             showPicker(draft >= 0 ? draft : timer.duration);
             card.addView(page.actionButton("この時間で再スタート", true, () -> restart(next)), -1, -2);
         }
-        draft = -1;
         if (timer.phase == Countdown.RUNNING) tick();
     }
 
@@ -216,8 +231,9 @@ final class CountdownPanel {
     private void startOrPause(Countdown shown) {
         Countdown active = Countdown.read(page);
         if (!matches(active,shown)) { refresh(true); return; }
-        if (active.phase == Countdown.RUNNING) active.pause(page);
-        else {
+        if (active.phase == Countdown.RUNNING) {
+            if(!active.pause(page))page.message("一時停止を保存できませんでした");
+        } else {
             try {
                 if (!active.start(page, active.phase == Countdown.PAUSED ? active.remaining : draft())) {
                     page.message("1秒以上の時間を指定してください");

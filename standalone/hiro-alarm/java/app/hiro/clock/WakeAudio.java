@@ -46,6 +46,7 @@ final class WakeAudio {
     MediaPlayer tone;
     Ringtone systemTone;
     private final Runnable checkTone=this::checkToneOutput;
+    private boolean retryToneVolume;
     final boolean preferBundledTone;
     private final long ringEndElapsed;
     private static final long TONE_RESERVE_MS=5000;
@@ -484,6 +485,11 @@ final class WakeAudio {
         if(active && requestSent && choice!=null && matched>=0)
             sessions.acceptSelection(controller);
         boolean playing=active && sessions.attributable(controller);
+        // Once the song has started, an interruption near timeout must still leave time for a local alarm.
+        if(state==Result.MUSIC && ringEndElapsed-now<=TONE_RESERVE_MS &&
+                (!playing || matched<0 || musicMuted() || !hasLocalOutput())){
+            fallback("鳴動終了前にApple Musicの音声出力が止まりました");return;
+        }
         boolean wrong=requestSent && playing && matched==MusicChoice.DIFFERENT;
         if(state!=Result.TONE && wrong){
             intro.reset();volume.silenceUnverifiedMusic();
@@ -507,6 +513,10 @@ final class WakeAudio {
                 // A stale queue or autoplay may still point at a different track.
                 pause(controller);
                 requestedTrack=(currentTrack+1)%choice.tracks.size();
+                if(state==Result.MUSIC){
+                    long budget=Math.min(LOAD_TIMEOUT+START_TIMEOUT,ringEndElapsed-now-TONE_RESERVE_MS);
+                    h.postDelayed(outputDeadline,Math.max(0,budget));
+                }
                 corrected=true;sentId=false;state=Result.WAITING;requestSent=false;
                 owned=null;started=now;lostAt=0;loading=false;mismatchAt=-1;
                 playFromSession();
@@ -594,7 +604,7 @@ final class WakeAudio {
         cancelWake();
         if(requestSent && sessions.attributable(controller) && isPlaying(controller))pause(controller);
         volume.restore(AudioManager.STREAM_MUSIC);
-        volume.maximum(AudioManager.STREAM_ALARM);
+        retryToneVolume=!volume.maximum(AudioManager.STREAM_ALARM);
         fallbackReason=reason;
         state=Result.TONE;owner.refreshNotification();
         AudioAttributes attrs=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
@@ -637,6 +647,7 @@ final class WakeAudio {
     }
     private void checkToneOutput(){
         if(state!=Result.TONE)return;
+        if(retryToneVolume)retryToneVolume=!volume.maximum(AudioManager.STREAM_ALARM);
         try{
             if((tone!=null && tone.isPlaying()) || (systemTone!=null && systemTone.isPlaying())){
                 scheduleToneCheck(3000);return;
