@@ -262,6 +262,7 @@ public final class RingService extends Service {
     private void notifyClockControls(){
         // Promotion after a timer stop and sticky service recovery can happen without a clock edit.
         sendBroadcast(new Intent("app.hiro.clocknext.CHANGED").setPackage(getPackageName()));
+        LockAlarmWidget.refresh(this);
     }
     private void setVibrating(boolean enabled){
         if(vibrating==enabled)return;

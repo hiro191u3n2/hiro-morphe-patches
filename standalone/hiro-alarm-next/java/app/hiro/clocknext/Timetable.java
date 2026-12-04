@@ -388,6 +388,7 @@ final class Timetable {
         notifyScreens(c,false);
         try{AlarmWidget.refresh(c);}
         catch(RuntimeException hostError){android.util.Log.w("Timetable","Widget update deferred",hostError);}
+        LockAlarmWidget.refresh(c);
     }
     static void notifyScreens(Context c,boolean countdownOnly) {
         RingService.postSync();
