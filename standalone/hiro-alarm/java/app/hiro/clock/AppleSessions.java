@@ -1,0 +1,102 @@
+package app.hiro.clock;
+
+import android.content.ComponentName;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSession;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+import android.os.SystemClock;
+
+/** Locate the session actually producing Apple Music playback across a player handoff. */
+final class AppleSessions {
+    private final RingService service;
+    private final Map<MediaSession.Token, Track> alreadyPlaying = new HashMap<>();
+    MediaController browserPlayer;
+    boolean access;
+
+    AppleSessions(RingService service) { this.service = service; }
+
+    private static final class Track {
+        final String id;
+        final String title;
+        final String artist;
+        final long queueItem, position, updateTime;
+        final float speed;
+
+        Track(MediaController player, PlaybackState state) {
+            MediaMetadata m = player.getMetadata();
+            id = m == null ? null : m.getString(MediaMetadata.METADATA_KEY_MEDIA_ID);
+            title = m == null ? null : m.getString(MediaMetadata.METADATA_KEY_TITLE);
+            artist = m == null ? null : m.getString(MediaMetadata.METADATA_KEY_ARTIST);
+            queueItem = state.getActiveQueueItemId();
+            position = state.getPosition();
+            updateTime = state.getLastPositionUpdateTime();
+            speed = state.getPlaybackSpeed();
+        }
+
+        boolean changed(Track next) {
+            long now = SystemClock.elapsedRealtime();
+            return changed(id, next.id) || changed(title, next.title) || changed(artist, next.artist)
+                || (queueItem >= 0 && next.queueItem >= 0 && queueItem != next.queueItem)
+                || (next.position >= 0 && position >= 0 && positionAt(now) - next.positionAt(now) > 1500);
+        }
+        private long positionAt(long now) {
+            return updateTime > 0 ? position + (long)(Math.max(0, now - updateTime) * speed) : position;
+        }
+        private static boolean changed(String a, String b) { return a != null && b != null && !a.equals(b); }
+    }
+
+    static boolean transitioning(int state) {
+        return state == PlaybackState.STATE_BUFFERING || state == PlaybackState.STATE_CONNECTING
+            || state == PlaybackState.STATE_SKIPPING_TO_NEXT || state == PlaybackState.STATE_SKIPPING_TO_PREVIOUS
+            || state == PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM;
+    }
+
+    static int state(MediaController c) {
+        try {
+            PlaybackState s = c == null ? null : c.getPlaybackState();
+            return s == null ? PlaybackState.STATE_NONE : s.getState();
+        } catch (RuntimeException e) { return PlaybackState.STATE_NONE; }
+    }
+
+    boolean attributable(MediaController c) {
+        return c != null && !alreadyPlaying.containsKey(c.getSessionToken());
+    }
+
+    MediaController current(boolean requested, MediaController preferred) {
+        ArrayList<MediaController> players = new ArrayList<>();
+        if (access) {
+            try {
+                players.addAll(service.getSystemService(MediaSessionManager.class)
+                    .getActiveSessions(new ComponentName(service, PlaybackAccess.class)));
+            } catch (SecurityException denied) { access = false; }
+        }
+        if (browserPlayer != null) players.add(browserPlayer);
+        int bestRank = -1;
+        MediaController best = null;
+        for (MediaController player : players) {
+            try {
+                if (!AppleMusicRequest.PLAYER.equals(player.getPackageName())) continue;
+                MediaSession.Token token = player.getSessionToken();
+                PlaybackState s = player.getPlaybackState();
+                int state = s == null ? PlaybackState.STATE_NONE : s.getState();
+                if (!requested && state == PlaybackState.STATE_PLAYING) {
+                    alreadyPlaying.put(token, new Track(player, s));
+                } else if (alreadyPlaying.containsKey(token) && s != null) {
+                    if (state != PlaybackState.STATE_PLAYING || alreadyPlaying.get(token).changed(new Track(player, s)))
+                        alreadyPlaying.remove(token);
+                }
+                int rank = 0;
+                if (state == PlaybackState.STATE_PLAYING) rank = attributable(player) ? 6 : 2;
+                else if (transitioning(state)) rank = 4;
+                if (preferred != null && token.equals(preferred.getSessionToken())) rank++;
+                if (rank > bestRank) { bestRank = rank; best = player; }
+            } catch (RuntimeException disconnected) { /* Another active session may already be available. */ }
+        }
+        return best;
+    }
+}

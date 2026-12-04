@@ -110,16 +110,81 @@ public class AlarmIntegrationTest {
         assertEquals(WakeAudio.Result.TONE,s.sound.state);assertNotNull(s.sound.tone);assertTrue(MockTransport.pauses>=1);
     }
     @Test public void unresponsiveAppleFallsBackAndStreamLossTriggersTone(){
-        MediaController ctrl=apple(PlaybackState.STATE_PAUSED);start(alarm("朝"));advance(7400);
+        MediaController ctrl=apple(PlaybackState.STATE_PAUSED);start(alarm("朝"));advance(14000);
         assertEquals(WakeAudio.Result.TONE,s.sound.state);s.finishAlarm(false);
         c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
         start(alarm("朝"));advance(1200);setState(ctrl,PlaybackState.STATE_PLAYING);advance(600);
-        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);setState(ctrl,PlaybackState.STATE_PAUSED);advance(4000);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);setState(ctrl,PlaybackState.STATE_PAUSED);advance(9800);
         assertEquals(WakeAudio.Result.TONE,s.sound.state);
     }
     @Test public void stopPreservesAlreadyPlayingMusic(){
-        apple(PlaybackState.STATE_PLAYING);start(alarm("朝"));assertFalse(s.sound.requestSent);
+        apple(PlaybackState.STATE_PLAYING);start(alarm("朝"));advance(1200);assertTrue(s.sound.requestSent);advance(13000);
         assertEquals(WakeAudio.Result.TONE,s.sound.state);s.finishAlarm(false);assertEquals(0,MockTransport.pauses);
+    }
+    @Test public void bufferingDuringFirstTrackDoesNotSwitchToAlarmTone(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
+        start(alarm("朝"));advance(1200);setState(player,PlaybackState.STATE_PLAYING);advance(600);
+        setState(player,PlaybackState.STATE_BUFFERING);advance(7000);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertEquals(0,MockTransport.pauses);
+        setState(player,PlaybackState.STATE_PLAYING);advance(1000);assertSame(player,s.sound.owned);
+    }
+    @Test public void latePlayingStateAfterConnectionDoesNotStopSong(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
+        start(alarm("朝"));advance(1200);setState(player,PlaybackState.STATE_CONNECTING);advance(9500);
+        setState(player,PlaybackState.STATE_PLAYING);advance(900);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertEquals(0,MockTransport.pauses);
+    }
+    @Test public void handoffTracksPlayingSessionEvenWhenOldSessionRemains(){
+        MediaController old=apple(PlaybackState.STATE_PAUSED);
+        c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
+        start(alarm("朝"));advance(1200);setState(old,PlaybackState.STATE_PLAYING);advance(900);
+        MediaController next=apple(PlaybackState.STATE_PLAYING);
+        setState(old,PlaybackState.STATE_PAUSED);advance(9000);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertSame(next,s.sound.owned);
+        s.finishAlarm(true);assertEquals(1,MockTransport.pauses);
+    }
+    @Test public void alreadyPlayingPreviewCanSwitchToAlarmPlaylist(){
+        MediaController player=apple(PlaybackState.STATE_PLAYING);
+        Shadows.shadowOf(player).setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,"試聴中").build());
+        c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
+        start(alarm("朝"));advance(1200);assertTrue(s.sound.requestSent);
+        Shadows.shadowOf(player).setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,"朝の曲").build());
+        advance(900);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertSame(player,s.sound.owned);
+        s.finishAlarm(false);assertEquals(1,MockTransport.pauses);
+    }
+    @Test public void reselectingSameTrackRecognizesPositionReset(){
+        MediaController player=apple(PlaybackState.STATE_PLAYING);
+        c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
+        advance(4000);start(alarm("朝"));advance(1200);
+        // Same track and reported position, but the new position anchor restarts playback.
+        setState(player,PlaybackState.STATE_PLAYING);advance(600);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertSame(player,s.sound.owned);
+    }
+    @Test public void foregroundDoesNotRepeatSearchDuringStartup(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
+        start(alarm("朝"));advance(1200);assertTrue(s.sound.requestSent);
+        Activity screen=Robolectric.buildActivity(Activity.class).setup().get();
+        assertNotNull(Shadows.shadowOf(s).getNextStartedActivity());
+        s.sound.launch(screen,true);
+        assertNull(Shadows.shadowOf(screen).getNextStartedActivity());
+        setState(player,PlaybackState.STATE_BUFFERING);advance(5200);
+        s.sound.launch(screen,true);assertNull(Shadows.shadowOf(screen).getNextStartedActivity());
+    }
+    @Test public void stuckBufferingStillUsesAlarmTone(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
+        start(alarm("朝"));advance(1200);setState(player,PlaybackState.STATE_PLAYING);advance(500);
+        setState(player,PlaybackState.STATE_BUFFERING);advance(22300);
+        assertEquals(WakeAudio.Result.TONE,s.sound.state);assertNotNull(s.sound.tone);
+    }
+    @Test public void startupWaitIsBoundedEvenWhileConnecting(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
+        start(alarm("朝"));advance(1200);setState(player,PlaybackState.STATE_CONNECTING);advance(21500);
+        assertEquals(WakeAudio.Result.TONE,s.sound.state);
     }
     @Implements(MediaController.TransportControls.class)
     public static class MockTransport {

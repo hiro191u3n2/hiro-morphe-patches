@@ -63,7 +63,7 @@ public final class RingService extends Service {
     Notification notification(boolean show){
         PendingIntent open=PendingIntent.getActivity(this,0,Timetable.identity(this,RingActivity.class,"ring",current.id,current.ringing),Timetable.FLAGS);
         String message=current.playlist.isEmpty()?"アラーム":sound!=null && sound.state==WakeAudio.Result.TONE?
-            "通常のアラーム音でお知らせしています":"Apple Music  ·  "+current.playlist;
+            "通常音 · "+sound.fallbackReason:"Apple Music  ·  "+current.playlist;
         Notification.Builder n=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.mark)
             .setContentTitle(current.time()+"  アラーム").setContentText(message).setContentIntent(open)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
