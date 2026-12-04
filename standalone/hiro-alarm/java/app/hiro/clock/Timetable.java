@@ -67,17 +67,8 @@ final class Timetable {
         Alarm a=load(c,id);
         if(a==null||!a.enabled||stamp<=0||a.due!=stamp||a.ringing!=0)return false;
         if(now+1000<stamp){install(c,a);return false;}
+        a.wakeScreen=AlarmScreenWake.asleep(c);
         a.due=0;a.ringing=stamp;a.snoozeMinutes=Alarm.DEFAULT_SNOOZE;store(c,a);changed(c);return true;
-    }
-    static boolean selectSnooze(Context c,String id,long stamp,int minutes){
-        Alarm a=load(c,id);
-        if(minutes<1 || minutes>Alarm.MAX_SNOOZE || stamp<=0 || a==null || a.ringing!=stamp)return false;
-        if(a.snoozeMinutes!=minutes){
-            a.snoozeMinutes=minutes;
-            store(c,a);
-            notifyScreens(c,false);
-        }
-        return true;
     }
     static boolean finish(Context c,String id,long stamp,boolean snooze,long now){
         if(Countdown.ID.equals(id))return !snooze && Countdown.read(c).dismiss(c,stamp);

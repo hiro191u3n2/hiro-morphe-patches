@@ -13,6 +13,8 @@ import android.text.TextUtils;
 import android.text.style.RelativeSizeSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -24,7 +26,6 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
-import java.util.function.Consumer;
 
 /** The same timed-alarm controls are used in the activity and its screen-off fallback. */
 final class WakeFace extends ScrollView {
@@ -32,11 +33,10 @@ final class WakeFace extends ScrollView {
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("M月d日（E）", Locale.JAPANESE);
     private final Alarm alarm;
-    private final Button minus, snooze, plus, retry;
+    private final Button retry;
     private final TextView musicStatus;
-    private int minutes;
 
-    WakeFace(Context context, Alarm alarm, Consumer<Boolean> finish, Runnable retryMusic) {
+    WakeFace(Context context, Alarm alarm, Runnable onStop, Runnable retryMusic) {
         super(context);
         this.alarm = alarm;
         setFillViewport(true);
@@ -99,9 +99,12 @@ final class WakeFace extends ScrollView {
         glow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
         glow.setGradientRadius(dp(54));
         halo.setBackground(glow);
-        actions.addView(halo, dp(110), dp(110));
-        Button stop = button("停止", 13, WHITE, () -> finish.accept(false));
-        SpannableString mark = new SpannableString("×\n停止");
+        // Reserve the button's whole upward travel, including on short or scrollable screens.
+        FrameLayout track = new FrameLayout(context);
+        actions.addView(track, dp(110), dp(174));
+        track.addView(halo, new FrameLayout.LayoutParams(dp(110), dp(110), Gravity.BOTTOM));
+        Button stop = button("停止", 13, WHITE, onStop);
+        SpannableString mark = new SpannableString("↑\n停止");
         mark.setSpan(new RelativeSizeSpan(2.35f), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         stop.setText(mark);
         stop.setContentDescription("アラームを停止");
@@ -111,39 +114,62 @@ final class WakeFace extends ScrollView {
         stop.setBackground(ripple(disc));
         halo.addView(stop, new FrameLayout.LayoutParams(dp(80), dp(80), Gravity.CENTER));
 
-        LinearLayout row = new LinearLayout(context);
-        row.setGravity(Gravity.CENTER);
-        row.setPadding(dp(3), dp(3), dp(3), dp(3));
-        GradientDrawable pill = shape(0xff594566, 32);
-        pill.setStroke(dp(1), 0xff826d90);
-        row.setBackground(pill);
-        LinearLayout.LayoutParams pillSize = new LinearLayout.LayoutParams(-2, -2);
-        pillSize.topMargin = dp(wide ? 4 : 18);
-        actions.addView(row, pillSize);
-        minus = button("−", 24, LILAC, () -> changeMinutes(-1));
-        plus = button("＋", 22, LILAC, () -> changeMinutes(1));
-        minus.setContentDescription("スヌーズを1分短く"); plus.setContentDescription("スヌーズを1分長く");
-        snooze = button("", 16, WHITE, () -> finish.accept(true));
-        snooze.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        row.addView(minus, dp(48), -2);
-        row.addView(snooze, new LinearLayout.LayoutParams(0, -2, 1));
-        row.addView(plus, dp(48), -2);
-        row.setMinimumWidth(dp(242));
-        setMinutes(alarm.snoozeMinutes);
+        TextView hint = text("上にスワイプして停止", 15, LILAC);
+        hint.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        actions.addView(hint);
+        enableStopSwipe(stop, halo, hint);
     }
 
-    private void changeMinutes(int delta) {
-        int next = Math.max(1, Math.min(Alarm.MAX_SNOOZE, minutes + delta));
-        if (Timetable.selectSnooze(getContext(), alarm.id, alarm.ringing, next)) setMinutes(next);
-    }
+    private void enableStopSwipe(Button stop, View halo, TextView hint) {
+        final int threshold = dp(56), travel = dp(64);
+        // Touch requires a swipe. The native button click remains available to TalkBack and keyboards.
+        stop.setOnTouchListener(new View.OnTouchListener() {
+            private float downX, downY;
+            private boolean tracking;
 
-    void setMinutes(int value) {
-        minutes = value;
-        snooze.setText("スヌーズ " + minutes + "分");
-        minus.setEnabled(minutes > 1);
-        plus.setEnabled(minutes < Alarm.MAX_SNOOZE);
-        minus.setAlpha(minus.isEnabled() ? 1f : 0.35f);
-        plus.setAlpha(plus.isEnabled() ? 1f : 0.35f);
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        halo.animate().cancel();
+                        halo.setTranslationY(0);
+                        downX = event.getRawX();
+                        downY = event.getRawY();
+                        float x = event.getX() - stop.getWidth() / 2f;
+                        float y = event.getY() - stop.getHeight() / 2f;
+                        tracking = Math.hypot(x, y) <= Math.min(stop.getWidth(), stop.getHeight()) / 2f;
+                        stop.setPressed(tracking);
+                        if (tracking) stop.getParent().requestDisallowInterceptTouchEvent(true);
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                    case MotionEvent.ACTION_UP:
+                        if (!tracking) break;
+                        float rise = downY - event.getRawY();
+                        float sideways = Math.abs(event.getRawX() - downX);
+                        boolean ready = rise >= threshold && rise > sideways * 1.25f;
+                        if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                            reset();
+                            if (ready) stop.performClick();
+                        } else {
+                            halo.setTranslationY(-Math.min(travel, Math.max(0, rise)));
+                            hint.setText(ready ? "指を離して停止" : "上にスワイプして停止");
+                        }
+                        break;
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                    case MotionEvent.ACTION_CANCEL:
+                        reset();
+                        break;
+                }
+                return true;
+            }
+
+            private void reset() {
+                tracking = false;
+                stop.setPressed(false);
+                stop.getParent().requestDisallowInterceptTouchEvent(false);
+                halo.animate().translationY(0).setDuration(120).start();
+                hint.setText("上にスワイプして停止");
+            }
+        });
     }
 
     void setMusicFailure(String reason) {

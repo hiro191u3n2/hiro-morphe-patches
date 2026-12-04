@@ -49,12 +49,12 @@ abstract class Page extends Activity {
         b.setTextColor(primary?0xff052420:WHITE);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(primary?MINT:DARK));
         b.setMinHeight(dp(50));b.setOnClickListener(v->r.run());return b;
     }
-    NumberPicker timeWheel(String label,int max,int value){
+    NumberPicker timeWheel(String label,int max,int value,int textSizeSp){
         NumberPicker wheel=new NumberPicker(this);
         wheel.setMinValue(0);wheel.setMaxValue(max);wheel.setWrapSelectorWheel(true);
         wheel.setFormatter(n->String.format(java.util.Locale.ROOT,"%02d",n));
         wheel.setValue(value);wheel.setContentDescription(label);
-        float size=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,36,getResources().getDisplayMetrics());
+        float size=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,textSizeSp,getResources().getDisplayMetrics());
         wheel.setTextSize(size);wheel.setTextColor(WHITE);return wheel;
     }
     Switch vibrationSwitch(boolean checked){

@@ -11,7 +11,8 @@ public final class RingService extends Service {
     static final int NOTICE=730;
     static final String WAKE_PANEL="screenOffAlarmControls";
     static final String OVER_APPS="musicAlarmScreenOverApps";
-    static boolean showOverApps(Context c){
+    // Existing installations may have enabled this second attempt for a sleeping screen.
+    static boolean legacyWakeRetry(Context c){
         return Timetable.prefs(c).getBoolean(OVER_APPS,false) && android.provider.Settings.canDrawOverlays(c);
     }
     static boolean useWakePanel(Context c){
@@ -46,6 +47,8 @@ public final class RingService extends Service {
             boolean accepted=Timetable.fire(this,i.getStringExtra("id"),i.getLongExtra("stamp",0),System.currentTimeMillis());
             if(!accepted && current==null)startForeground(NOTICE,new Notification.Builder(this,CHANNEL)
                 .setSmallIcon(R.drawable.mark).setContentTitle("アラーム").build());
+        }else if(RETRY_MUSIC.equals(action)){
+            retryMusic(i.getStringExtra("id"),i.getLongExtra("stamp",0));
         }else if(i!=null && (Timetable.STOP.equals(action)||Timetable.SNOOZE.equals(action))){
             Timetable.finish(this,i.getStringExtra("id"),i.getLongExtra("stamp",0),Timetable.SNOOZE.equals(action),System.currentTimeMillis());
         }
@@ -59,10 +62,6 @@ public final class RingService extends Service {
         Alarm timer=Countdown.read(this).ringingAlarm();
         Alarm live=current==null?null:Timetable.occurrence(this,current.id);
         if(live!=null && live.ringing==current.ringing){
-            if(current.snoozeMinutes!=live.snoozeMinutes){
-                current.snoozeMinutes=live.snoozeMinutes;
-                refreshNotification();
-            }
             current.vibrate=live.vibrate;
             setVibrating(current.vibrate);
             showWaitingTimer(timer);
@@ -82,24 +81,13 @@ public final class RingService extends Service {
         lock.acquire(Timetable.MAX_RING+2000);
         sound=new WakeAudio(this,current);
         boolean isTimer=Countdown.ID.equals(current.id);
-        boolean asleep=AlarmScreenWake.asleep(this);
         timedNotice=NOTICE;
         startForeground(isTimer?TimerNotifications.FINISHED_ID:timedNotice,notification(true));
-        if(!isTimer){
+        if(!isTimer && current.wakeScreen){
             screenWake=new AlarmScreenWake(this,current);
-            screenWake.start(asleep || getSystemService(KeyguardManager.class).isKeyguardLocked());
+            screenWake.start();
         }
         showWaitingTimer(timer);
-        Page visible=Page.foreground();
-        if(!isTimer && !asleep && visible!=null && (!(visible instanceof RingActivity) ||
-            !((RingActivity)visible).shows(current.id,current.ringing))){
-            try{visible.startActivity(ringIntent(this,current));}catch(RuntimeException unavailable){/* Notification is already posted. */}
-        }
-        else if(!isTimer && !asleep && visible==null && !current.playlist.isEmpty() && showOverApps(this)
-                && !TimerNotifications.lockedOrAsleep(this)){
-            // The user enabled the visible ringing screen for music alarms while another app is open.
-            try{startActivity(ringIntent(this,current));}catch(RuntimeException unavailable){/* The alarm notification remains actionable. */}
-        }
         setVibrating(current.vibrate);
         sound.start();
         handler.postDelayed(expire,Math.max(1000,Timetable.MAX_RING-(now-current.ringing)));
@@ -148,14 +136,22 @@ public final class RingService extends Service {
     }
     Notification notification(boolean show){
         if(Countdown.ID.equals(current.id))return TimerNotifications.finished(this,current);
-        PendingIntent open=PendingIntent.getActivity(this,0,ringIntent(this,current),Timetable.FLAGS);
         String message=current.playlist.isEmpty()?"アラーム":sound!=null && sound.state==WakeAudio.Result.TONE?
             "通常音 · "+sound.fallbackReason:"Apple Music  ·  "+current.playlist;
         Notification.Builder n=new Notification.Builder(this,alarmChannel()).setSmallIcon(R.drawable.mark)
-            .setContentTitle(current.time()+"  アラーム").setContentText(message).setContentIntent(open)
+            .setContentTitle(current.time()+"  アラーム").setContentText(message)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true)
             .setOnlyAlertOnce(!show);
+        if(!current.wakeScreen){
+            n.setStyle(new Notification.BigTextStyle().bigText(message));
+            n.addAction(new Notification.Action.Builder(null,"停止",action(Timetable.STOP)).build());
+            if(!current.playlist.isEmpty() && sound!=null && sound.state==WakeAudio.Result.TONE){
+                n.addAction(new Notification.Action.Builder(null,"登録曲を再生",action(RETRY_MUSIC)).build());
+            }
+            return n.build();
+        }
+        n.setContentIntent(PendingIntent.getActivity(this,0,ringIntent(this,current),Timetable.FLAGS));
         n.addAction(new Notification.Action.Builder(null,current.snoozeMinutes+"分スヌーズ",action(Timetable.SNOOZE)).build());
         n.addAction(new Notification.Action.Builder(null,"停止",action(Timetable.STOP)).build());
         if(!current.playlist.isEmpty() && sound!=null && (sound.state==WakeAudio.Result.TONE ||
@@ -172,7 +168,7 @@ public final class RingService extends Service {
         return n.build();
     }
     void refreshNotification(){
-        if(current==null || Countdown.ID.equals(current.id))return;
+        if(current==null || Countdown.ID.equals(current.id) || current.playlist.isEmpty())return;
         // Let the full-screen request reach SystemUI before publishing silent status changes.
         musicNoticePending=true;
         if(screenWake!=null)screenWake.refreshPanel();

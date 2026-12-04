@@ -181,7 +181,7 @@ final class CountdownPanel {
         TextView caption = page.label(unit, 13, Page.GRAY);
         caption.setGravity(Gravity.CENTER);
         column.addView(caption);
-        NumberPicker picker = page.timeWheel(unit, max, value);
+        NumberPicker picker = page.timeWheel(unit, max, value, 36);
         picker.setTextColor(Page.MINT);
         picker.setSelectionDividerHeight(0);
         column.addView(picker, -1, page.dp(122));

@@ -10,6 +10,7 @@ final class Alarm {
     int snoozeMinutes = DEFAULT_SNOOZE;
     int hour, minute, days;
     boolean enabled = true, vibrate = true, snoozed;
+    boolean wakeScreen; // Captured once when this occurrence fires.
     long due, ringing;
     String playlist = "";
     MusicChoice choice;
@@ -44,13 +45,14 @@ final class Alarm {
     }
     String encode() {
         try { return new JSONObject().put("h",hour).put("m",minute).put("days",days)
-            .put("vibrate",vibrate).put("enabled",enabled).put("due",due).put("ringing",ringing).put("snoozed",snoozed).put("snoozeMinutes",snoozeMinutes)
+            .put("vibrate",vibrate).put("enabled",enabled).put("due",due).put("ringing",ringing).put("wakeScreen",wakeScreen).put("snoozed",snoozed).put("snoozeMinutes",snoozeMinutes)
             .put("playlist",playlist).put("choice",choice==null?null:choice.json()).toString(); }
         catch(JSONException e){ throw new IllegalStateException(e); }
     }
     static Alarm decode(String id,String value) throws JSONException {
         JSONObject j=new JSONObject(value);
         Alarm a=new Alarm(id); a.hour=j.getInt("h"); a.minute=j.getInt("m"); a.days=j.optInt("days");
+        a.wakeScreen=j.optBoolean("wakeScreen",false);
         a.snoozeMinutes=Math.max(1,Math.min(MAX_SNOOZE,j.optInt("snoozeMinutes",DEFAULT_SNOOZE)));
         a.vibrate=j.optBoolean("vibrate",true);
         a.enabled=j.getBoolean("enabled");a.due=j.optLong("due");a.ringing=j.optLong("ringing");

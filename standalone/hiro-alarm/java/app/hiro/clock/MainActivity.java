@@ -28,7 +28,7 @@ public final class MainActivity extends Page {
     void draw(){
         page(getString(R.string.app_name));
         if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){
-            note("アラームの停止・スヌーズを通知に表示します。");
+            note("アラームの通知に停止ボタンを表示します。");
             button("アラーム通知を許可",false,()->{
                 if(checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED &&
                     (!getPreferences(0).getBoolean("asked",false)||shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))){
@@ -76,19 +76,6 @@ public final class MainActivity extends Page {
         });
         body.addView(wakePanel,-1,-2);
         note("全画面通知で画面が点かないときに「他のアプリの上に表示」の許可で停止ボタンを出します。");
-        if(alarms.stream().anyMatch(a->!a.playlist.isEmpty())){
-            Switch foreground=new Switch(this);
-            foreground.setText("他のアプリ使用中もアラーム画面を開く");
-            foreground.setTextColor(WHITE);foreground.setMinHeight(dp(48));
-            foreground.setChecked(RingService.showOverApps(this));
-            foreground.setOnCheckedChangeListener((v,on)->{
-                Timetable.prefs(this).edit().putBoolean(RingService.OVER_APPS,on).apply();
-                if(on && !Settings.canDrawOverlays(this))
-                    launchSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));
-            });
-            body.addView(foreground,-1,-2);
-            note("音楽アラームの時刻に、ホームや他のアプリの上に停止画面を開きます。");
-        }
         space(16);countdown.attach();
         String failure=Timetable.prefs(this).getString("lastMusicFailure","");
         if(!failure.isEmpty()){

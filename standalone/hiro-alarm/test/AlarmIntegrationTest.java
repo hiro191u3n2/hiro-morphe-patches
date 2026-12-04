@@ -62,40 +62,67 @@ public class AlarmIntegrationTest {
         assertTrue(saved.due>=before+300000 && saved.due<=System.currentTimeMillis()+300000);
         assertFalse(Timetable.finish(c,a.id,stamp,false,before));assertTrue(Timetable.load(c,a.id).snoozed);
     }
-    @Test public void wakeScreenAdjustsOnlyThisOccurrenceAndSchedulesItsDisplayedSnooze(){
-        screenOff();Alarm a=alarm("");start(a);var screen=openRing();
-        assertEquals("スヌーズ 5分",editorButton(screen.get(),"スヌーズ 5分").getText().toString());
-        editorButton(screen.get(),"＋").performClick();editorButton(screen.get(),"＋").performClick();
-        screen.recreate();
-        assertEquals(7,Timetable.load(c,a.id).snoozeMinutes);
-        editorButton(screen.get(),"−").performClick();advance(100);
-        assertEquals("6分スヌーズ",s.notification(false).actions[0].title);
-        assertFalse(Timetable.selectSnooze(c,a.id,now-1,3));
-        assertFalse(Timetable.selectSnooze(c,a.id,now,31));
-        assertFalse(Timetable.selectSnooze(c,a.id,now,0));
-        long before=System.currentTimeMillis();
-        editorButton(screen.get(),"スヌーズ 6分").performClick();
+    private android.view.View ringFace(RingActivity page) {
+        return ((android.view.ViewGroup)page.findViewById(android.R.id.content)).getChildAt(0);
+    }
+
+    private void assertNoSnooze(android.view.View face) {
+        var matches=new java.util.ArrayList<android.view.View>();
+        face.findViewsWithText(matches,"スヌーズ",android.view.View.FIND_VIEWS_WITH_TEXT);
+        assertTrue(matches.isEmpty());
+    }
+
+    // Send the finger path through the actual parent ScrollView, including motion outside the button.
+    private void dragStop(android.view.View face,int xOffset,int dx,int dy,boolean cancel) {
+        advance(180);
+        float d=face.getResources().getDisplayMetrics().density;
+        int width=Math.round(360*d),height=Math.round(740*d);
+        face.measure(android.view.View.MeasureSpec.makeMeasureSpec(width,android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(height,android.view.View.MeasureSpec.EXACTLY));
+        face.layout(0,0,width,height);
+        var matches=new java.util.ArrayList<android.view.View>();
+        face.findViewsWithText(matches,"アラームを停止",android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        assertEquals(1,matches.size());
+        android.view.View stop=matches.get(0);
+        int[] pos=new int[2],origin=new int[2];
+        stop.getLocationOnScreen(pos);face.getLocationOnScreen(origin);
+        float x=pos[0]-origin[0]+stop.getWidth()/2f+xOffset*d;
+        float y=pos[1]-origin[1]+stop.getHeight()/2f;
+        long t=SystemClock.uptimeMillis();
+        int[] actions={android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_MOVE,
+                cancel?android.view.MotionEvent.ACTION_CANCEL:android.view.MotionEvent.ACTION_UP};
+        for(int i=0;i<actions.length;i++){
+            var event=android.view.MotionEvent.obtain(t,t+i*20,actions[i],x+(i==0?0:dx*d),y+(i==0?0:dy*d),0);
+            face.dispatchTouchEvent(event);event.recycle();
+        }
+    }
+
+    @Test public void wakeScreenRequiresUpwardSwipeStartingOnStopAndKeepsNotificationSnooze() {
+        screenOff();start(alarm(""));var screen=openRing();
+        android.view.View face=ringFace(screen.get());
+        assertNoSnooze(face);
+        assertEquals("5分スヌーズ",s.notification(true).actions[0].title);
+        dragStop(face,0,0,0,false);          // Tap
+        dragStop(face,0,0,-20,false);        // Short rise
+        dragStop(face,0,0,65,false);         // Down
+        dragStop(face,0,90,-65,false);       // Predominantly sideways
+        dragStop(face,-85,0,-90,false);      // Started on background
+        dragStop(face,0,0,-80,true);         // Cancelled by the system
+        assertFalse(screen.get().isFinishing());assertNotNull(s.current);
+        dragStop(face,0,9,-75,false);
+        assertTrue(screen.get().isFinishing());
         Intent action=Shadows.shadowOf(screen.get()).getNextStartedService();
-        s.onStartCommand(action,0,2);
-        Alarm next=Timetable.load(c,a.id);
-        assertTrue(next.snoozed);assertTrue(next.due>=before+360000 && next.due<=System.currentTimeMillis()+360000);
-        assertTrue(Timetable.fire(c,next.id,next.due,next.due));
-        assertEquals(5,Timetable.load(c,a.id).snoozeMinutes);
-        assertFalse(Timetable.finish(c,a.id,action.getLongExtra("stamp",0),false,next.due));
+        assertEquals(Timetable.STOP,action.getAction());
+        s.onStartCommand(action,0,2);assertNull(s.current);
         screen.pause().stop().destroy();
     }
 
     @Test @Config(shadows=AlarmNotificationManager.class)
-    public void wakePanelSnoozeFollowsIntoFullScreenAndUnlockClearsTheOverlay(){
+    public void bothWakeSurfacesHideSnoozeAndUnlockClearsTheOverlay(){
         grantAlarmPresentation();start(alarm(""));advance(1900);
-        android.view.View panel=wakePanel();assertNotNull(panel);
-        java.util.ArrayList<android.view.View> matches=new java.util.ArrayList<>();
-        panel.findViewsWithText(matches,"＋",android.view.View.FIND_VIEWS_WITH_TEXT);
-        assertTrue(matches.stream().anyMatch(v->v instanceof android.widget.Button && v.performClick()));
-        assertEquals(6,Timetable.load(c,s.current.id).snoozeMinutes);
+        assertNoSnooze(wakePanel());
         Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
-        var screen=openRing();assertNull(wakePanel());
-        assertNotNull(editorButton(screen.get(),"スヌーズ 6分"));
+        var screen=openRing();assertNull(wakePanel());assertNoSnooze(ringFace(screen.get()));
         screen.pause().stop().destroy();s.finishAlarm(false);
         screenOff();start(alarm(""));advance(1900);assertNotNull(wakePanel());
         c.sendBroadcast(new Intent(Intent.ACTION_USER_PRESENT));advance(100);
@@ -214,21 +241,45 @@ public class AlarmIntegrationTest {
         apple(PlaybackState.STATE_PAUSED);
         start(alarm("朝"));advance(9500);
         assertNull(Shadows.shadowOf(s).getNextStartedActivity());
-        assertEquals(RingActivity.class.getName(),Shadows.shadowOf(s.notification(true).fullScreenIntent)
-            .getSavedIntent().getComponent().getClassName());
+        assertNull(s.notification(true).fullScreenIntent);assertNull(s.notification(true).contentIntent);
     }
-    @Test public void foregroundEditorGoesStraightToRingingControls(){
-        var editor=Robolectric.buildActivity(Editor.class).setup();
-        editor.windowFocusChanged(true);start(alarm(""));
-        Intent shown=Shadows.shadowOf(editor.get()).getNextStartedActivity();
-        assertNotNull(shown);assertEquals(RingActivity.class.getName(),shown.getComponent().getClassName());
-        assertEquals(s.current.id,shown.getStringExtra("id"));assertEquals(s.current.ringing,shown.getLongExtra("stamp",0));
+    @Test public void pendingAlarmKeepsItsOriginalScreenModeWhenItBecomesAudible(){
+        screenOff();Alarm first=alarm("");start(first);
+        allowAlarmScreen();Alarm second=alarm("");start(second);
+        assertTrue(Timetable.load(c,first.id).wakeScreen);assertFalse(Timetable.load(c,second.id).wakeScreen);
+        screenOff();s.finishAlarm(false);
+        assertEquals(second.id,s.current.id);
+        assertNull(timerNotice(RingService.NOTICE).fullScreenIntent);assertNull(wakePanel());
+        Notification popup=timerNotice(RingService.NOTICE);
+        assertEquals("停止",popup.actions[0].title);
+        s.onDestroy();s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(null,0,3);
+        assertEquals(second.id,s.current.id);assertNull(s.notification(true).fullScreenIntent);
+        assertEquals(popup.actions[0].actionIntent,s.notification(true).actions[0].actionIntent);
+    }
+    @Test public void awakeEditorAndHomeKeepFocusWithDirectPopupStop(){
+        allowAlarmScreen();var editor=Robolectric.buildActivity(Editor.class).setup();
+        editor.windowFocusChanged(true);Alarm a=alarm("");start(a);advance(2000);
+        Notification n=timerNotice(RingService.NOTICE);assertNotNull(n);
+        assertNull(n.fullScreenIntent);assertNull(n.contentIntent);
+        assertEquals("android.app.Notification$BigTextStyle",n.extras.getString(Notification.EXTRA_TEMPLATE));
+        assertEquals(NotificationManager.IMPORTANCE_HIGH,c.getSystemService(NotificationManager.class)
+                .getNotificationChannel(n.getChannelId()).getImportance());
+        assertEquals(1,n.actions.length);assertEquals("停止",n.actions[0].title);
+        assertNull(Shadows.shadowOf(editor.get()).getNextStartedActivity());
+        // Turning the screen off after the alarm started cannot convert the popup into a wake screen.
+        screenOff();s.refreshNotification();advance(7800);
+        assertNull(s.notification(false).fullScreenIntent);assertNull(wakePanel());
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        Intent stop=Shadows.shadowOf(n.actions[0].actionIntent).getSavedIntent();
+        assertEquals(Timetable.STOP,stop.getAction());assertEquals(a.id,stop.getStringExtra("id"));
+        s.onStartCommand(stop,0,2);assertNull(s.current);assertNull(timerNotice(RingService.NOTICE));
         editor.pause().stop().destroy();
     }
     @Test public void foregroundDoesNotRepeatSearchDuringStartup(){
         MediaController player=apple(PlaybackState.STATE_PAUSED);
         c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
-        start(alarm("朝"));advance(1200);assertTrue(s.sound.requestSent);
+        startFromAod(alarm("朝"));advance(1200);assertTrue(s.sound.requestSent);
         var screen=openRing();
         assertNull(Shadows.shadowOf(s).getNextStartedActivity());
         screen.windowFocusChanged(true);
@@ -237,6 +288,12 @@ public class AlarmIntegrationTest {
         assertEquals(1,MockTransport.searches);
         assertNull(Shadows.shadowOf(screen.get()).getNextStartedActivity());
         screen.pause().stop().destroy();
+    }
+    private void startFromAod(Alarm a){
+        var display=c.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(android.view.Display.DEFAULT_DISPLAY);
+        Shadows.shadowOf(display).setState(android.view.Display.STATE_DOZE);
+        start(a);
+        Shadows.shadowOf(display).setState(android.view.Display.STATE_ON);
     }
     private org.robolectric.android.controller.ActivityController<RingActivity> openRing(){
         var screen=Robolectric.buildActivity(RingActivity.class,
@@ -255,7 +312,7 @@ public class AlarmIntegrationTest {
     }
     @Test public void compatibilityLaunchReturnsOnlyTheAlarmTaskToFrontOnce(){
         MediaController player=apple(PlaybackState.STATE_PAUSED);
-        start(pinned());var screen=openRing();RingActivity ring=screen.get();
+        startFromAod(pinned());var screen=openRing();RingActivity ring=screen.get();
         var own=org.robolectric.shadows.ShadowAppTask.newInstance();
         var other=org.robolectric.shadows.ShadowAppTask.newInstance();
         var ownInfo=new ActivityManager.RecentTaskInfo();ownInfo.taskId=ring.getTaskId();
@@ -272,7 +329,7 @@ public class AlarmIntegrationTest {
         screen.pause().stop().destroy();
     }
     @Test public void missingTaskInfoStillReturnsToSameRingingOccurrence(){
-        apple(PlaybackState.STATE_PAUSED);start(pinned());var screen=openRing();RingActivity ring=screen.get();
+        apple(PlaybackState.STATE_PAUSED);startFromAod(pinned());var screen=openRing();RingActivity ring=screen.get();
         Shadows.shadowOf(ring.getSystemService(ActivityManager.class)).setAppTasks(java.util.List.of());
         advance(6500);
         // Started activities are recorded newest first.
@@ -283,19 +340,17 @@ public class AlarmIntegrationTest {
         screen.pause().stop().destroy();
     }
     @Test public void stoppingFromTheVisibleAlarmEndsTheBackgroundSong(){
-        MediaController player=apple(PlaybackState.STATE_PAUSED);start(pinned());var screen=openRing();
+        MediaController player=apple(PlaybackState.STATE_PAUSED);startFromAod(pinned());var screen=openRing();
         meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);advance(2300);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
-        java.util.ArrayList<android.view.View> matches=new java.util.ArrayList<>();
-        screen.get().getWindow().getDecorView().findViewsWithText(matches,"停止",android.view.View.FIND_VIEWS_WITH_TEXT);
-        assertTrue(matches.stream().anyMatch(v->v instanceof android.widget.Button && v.performClick()));
+        dragStop(ringFace(screen.get()),0,0,-74,false);
         Intent stop=Shadows.shadowOf(screen.get()).getNextStartedService();
         assertNotNull(stop);assertEquals(Timetable.STOP,stop.getAction());
         s.onStartCommand(stop,0,2);assertNull(s.current);assertEquals(1,MockTransport.pauses);
         screen.pause().stop().destroy();
     }
     @Test public void leavingOrStoppingRingControlsCancelsAnyScreenHandoff(){
-        apple(PlaybackState.STATE_PAUSED);start(pinned());var screen=openRing();
+        apple(PlaybackState.STATE_PAUSED);startFromAod(pinned());var screen=openRing();
         screen.windowFocusChanged(false);screen.pause().stop();advance(7000);
         assertNull(Shadows.shadowOf(s).getNextStartedActivity());
         s.finishAlarm(false);advance(7000);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
@@ -741,7 +796,7 @@ public class AlarmIntegrationTest {
     @Test public void noSessionAtTimeoutCanLaunchSelectedSongFromRetryNotification(){
         MediaController player=apple(PlaybackState.STATE_PAUSED);
         var manager=Shadows.shadowOf(c.getSystemService(MediaSessionManager.class));manager.clearControllers();
-        start(pinned());advance(13500);
+        startFromAod(pinned());advance(13500);
         assertEquals("Apple Musicのプレーヤーに接続できませんでした",s.sound.fallbackReason);
         Notification n=s.notification(false);Intent retry=Shadows.shadowOf(n.actions[n.actions.length-1].actionIntent).getSavedIntent();
         var screen=Robolectric.buildActivity(RingActivity.class,retry).setup();screen.windowFocusChanged(true);advance(400);
@@ -794,10 +849,10 @@ public class AlarmIntegrationTest {
         WakeAudio first=s.sound;Notification notice=s.notification(false);
         Notification.Action retry=notice.actions[notice.actions.length-1];assertEquals("登録曲を再生",retry.title);
         MockTransport.onMediaId=()->{meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);};
-        var screen=Robolectric.buildActivity(RingActivity.class,Shadows.shadowOf(retry.actionIntent).getSavedIntent()).setup();
-        screen.windowFocusChanged(true);advance(3500);
+        assertNull(notice.fullScreenIntent);assertTrue(retry.actionIntent.isService());
+        s.onStartCommand(Shadows.shadowOf(retry.actionIntent).getSavedIntent(),0,2);advance(3500);
         assertEquals(WakeAudio.Result.ENDED,first.state);assertNull(first.tone);
-        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);screen.pause().stop().destroy();
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
     }
     @Implements(MediaSessionManager.class)
     public static class MockSessions extends org.robolectric.shadows.ShadowMediaSessionManager{
@@ -1310,23 +1365,17 @@ public class AlarmIntegrationTest {
         Shadows.shadowOf(c.getPackageManager()).addResolveInfoForIntent(main,info);
         assertNotNull(c.getPackageManager().getLaunchIntentForPackage(AppleMusicRequest.PLAYER));
     }
-    @Test public void otherAppVisibleColdMusicAlarmOpensControlsAndSelectsSongAfterAppleStarts(){
-        allowAlarmScreen();
-        MediaController player=apple(PlaybackState.STATE_PAUSED);appleLauncher();
+    @Test public void awakeMusicAlarmUsesPopupAndConnectsWithoutOpeningEitherApp(){
+        allowAlarmScreen();MediaController player=apple(PlaybackState.STATE_PAUSED);
         var sessions=Shadows.shadowOf(c.getSystemService(MediaSessionManager.class));sessions.clearControllers();
-        start(pinned());
-        Intent open=Shadows.shadowOf(s).getNextStartedActivity();
-        assertNotNull(open);assertEquals(RingActivity.class.getName(),open.getComponent().getClassName());
-        var screen=Robolectric.buildActivity(RingActivity.class,open).setup();screen.windowFocusChanged(true);
-        advance(9800);assertTrue(s.sound.searchActivityStarted);assertTrue(s.sound.launcherAt>=0);
-        assertFalse(s.sound.requestSent);assertNull(MockTransport.lastId);
-        assertEquals(0,c.getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_MUSIC));
+        start(pinned());advance(3500);
+        assertNull(s.notification(true).fullScreenIntent);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
         MockTransport.onMediaId=()->{meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);};
         sessions.addController(player);advance(2800);
-        assertEquals("list-exact",MockTransport.lastId);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
-        assertNull(s.sound.tone);screen.pause().stop().destroy();
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertNull(s.sound.tone);
+        assertFalse(s.sound.searchActivityStarted);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
     }
-    @Test public void optionalScreenRequiresBothUserPreferenceAndPermission(){
+    @Test public void oldOverlayPreferenceCannotLaunchAnAwakeAlarm(){
         allowAlarmScreen();org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false);
         start(pinned());assertNull(Shadows.shadowOf(s).getNextStartedActivity());s.finishAlarm(false);
         allowAlarmScreen();Timetable.prefs(c).edit().putBoolean(RingService.OVER_APPS,false).commit();
@@ -1382,7 +1431,7 @@ public class AlarmIntegrationTest {
     }
     @Test public void connectionDetailsRemainAvailableAfterDismissingAlarm(){
         apple(PlaybackState.STATE_PAUSED);Shadows.shadowOf(c.getSystemService(MediaSessionManager.class)).clearControllers();
-        start(pinned());advance(13000);assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        startFromAod(pinned());advance(13000);assertEquals(WakeAudio.Result.TONE,s.sound.state);
         var ring=openRing();
         assertEquals(android.view.View.VISIBLE,editorButton(ring.get(),"登録曲を再生").getVisibility());
         s.finishAlarm(false);ring.pause().stop().destroy();
@@ -1392,10 +1441,10 @@ public class AlarmIntegrationTest {
         assertNotNull(dialog);assertTrue(Shadows.shadowOf(dialog).getMessage().toString().contains("停止画面が前面に来ず"));
         list.pause().stop().destroy();
     }
-    @Test public void headsUpActionOpensControlsAndRequestsMusicBeforeTimeout(){
+    @Test public void screenOffNotificationActionOpensControlsAndRequestsMusicBeforeTimeout(){
         MediaController player=apple(PlaybackState.STATE_PAUSED);
         var sessions=Shadows.shadowOf(c.getSystemService(MediaSessionManager.class));sessions.clearControllers();
-        start(pinned());WakeAudio waiting=s.sound;assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        startFromAod(pinned());WakeAudio waiting=s.sound;assertNull(Shadows.shadowOf(s).getNextStartedActivity());
         Notification n=s.notification(false);Notification.Action play=n.actions[n.actions.length-1];
         assertEquals("登録曲を再生",play.title);
         var page=Robolectric.buildActivity(RingActivity.class,Shadows.shadowOf(play.actionIntent).getSavedIntent()).setup();
@@ -1546,12 +1595,13 @@ public class AlarmIntegrationTest {
     }
 
     @Test @Config(shadows=AlarmNotificationManager.class)
-    public void interactiveButLockedAndAlarmsOnlyStillUseSystemFullScreenPath(){
+    public void alreadyLitLockScreenUsesOnlyPopupEvenInAlarmsOnlyMode(){
         grantAlarmPresentation();
         Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
         c.getSystemService(NotificationManager.class).setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALARMS);
         start(alarm(""));advance(8100);
-        assertNotNull(timerNotice(RingService.RETRIED_NOTICE));
+        assertNull(timerNotice(RingService.RETRIED_NOTICE));assertNull(s.notification(true).fullScreenIntent);
+        assertEquals("停止",s.notification(true).actions[0].title);
         assertNull(Shadows.shadowOf(s).getNextStartedActivity());
     }
 
@@ -1583,10 +1633,9 @@ public class AlarmIntegrationTest {
         assertTrue((params.flags & android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)!=0);
         assertTrue((params.flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)!=0);
         assertTrue((params.flags & android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)!=0);
-        java.util.ArrayList<android.view.View> matches=new java.util.ArrayList<>();
-        controls.findViewsWithText(matches,"スヌーズ 5分",android.view.View.FIND_VIEWS_WITH_TEXT);
-        assertTrue(matches.stream().anyMatch(v->v instanceof android.widget.Button && v.performClick()));
-        assertNull(wakePanel());assertNull(s.current);assertTrue(Timetable.load(c,a.id).snoozed);
+        dragStop(controls,0,0,0,false);assertSame(playing,s.sound);
+        dragStop(controls,0,0,-76,false);
+        assertNull(wakePanel());assertNull(s.current);assertFalse(Timetable.load(c,a.id).snoozed);
         advance(8100);assertNull(Shadows.shadowOf(s).getNextStartedActivity());assertNull(wakePanel());
     }
 
@@ -1626,7 +1675,7 @@ public class AlarmIntegrationTest {
         assertEquals(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Shadows.shadowOf(list.get()).getNextStartedActivity().getAction());
         org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true);
-        assertTrue(RingService.useWakePanel(c));assertFalse(RingService.showOverApps(c));
+        assertTrue(RingService.useWakePanel(c));assertFalse(RingService.legacyWakeRetry(c));
         toggle.setChecked(false);assertFalse(RingService.useWakePanel(c));
         list.pause().stop().destroy();
     }

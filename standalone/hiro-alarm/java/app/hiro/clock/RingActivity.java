@@ -29,6 +29,7 @@ public final class RingActivity extends Page {
         id=getIntent().getStringExtra("id");stamp=getIntent().getLongExtra("stamp",0);
         Alarm a=Timetable.occurrence(this,id);if(a==null||a.ringing!=stamp||stamp==0){finish();return;}
         boolean timer=Countdown.ID.equals(id);
+        if(!timer && !a.wakeScreen){finish();return;}
         if(!timer && (!id.equals(previousId) || stamp!=previousStamp)){
             setShowWhenLocked(true);setTurnScreenOn(true);
             getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON |
@@ -43,7 +44,7 @@ public final class RingActivity extends Page {
             body.addView(label(Countdown.format(Countdown.read(this).duration),48,WHITE));
             space(30);button("停止",true,()->act(a,Timetable.STOP));
         }else{
-            wake=new WakeFace(this,a,snooze->act(a,snooze?Timetable.SNOOZE:Timetable.STOP),()->{
+            wake=new WakeFace(this,a,()->act(a,Timetable.STOP),()->{
                 RingService service=RingService.instance;
                 if(service!=null)service.retryMusic(a.id,a.ringing);
             });
@@ -63,7 +64,6 @@ public final class RingActivity extends Page {
     void check(){
         Alarm a=Timetable.occurrence(this,id);
         if(a==null||a.ringing!=stamp){finish();return;}
-        if(wake!=null)wake.setMinutes(a.snoozeMinutes);
     }
     private void act(Alarm a,String action){
         if(!shows(a.id,a.ringing))return;

@@ -53,8 +53,7 @@ final class AlarmScreenWake {
         }
     };
 
-    void start(boolean checkLockScreen) {
-        if (!checkLockScreen) return;
+    void start() {
         watching = true;
         sawScreenOn = !asleep(service);
         IntentFilter changes = new IntentFilter(Intent.ACTION_SCREEN_ON);
@@ -69,7 +68,7 @@ final class AlarmScreenWake {
     boolean watching() { return watching; }
 
     void refreshPanel() {
-        if (panel != null) panel.refresh(alarm, service.sound);
+        if (panel != null) panel.refresh(service.sound);
     }
 
     boolean confirmVisible() {
@@ -118,15 +117,15 @@ final class AlarmScreenWake {
         } catch (RuntimeException unavailable) { /* The original alarm notification remains active. */ }
         if (asleep(service) && RingService.useWakePanel(service) && visualAlertAllowed()) {
             try {
-                panel = AlarmWakePanel.show(service, alarm, this::onPanelAction);
+                panel = AlarmWakePanel.show(service, alarm, this::onPanelStop);
             } catch (RuntimeException unavailable) { /* Continue with the scheduled activity retry. */ }
         }
     }
 
-    private void onPanelAction(boolean snooze) {
+    private void onPanelStop() {
         if (!watching || !RingService.active(alarm.id, alarm.ringing)) return;
         finish();
-        service.finishAlarm(snooze);
+        service.finishAlarm(false);
     }
 
     private final Runnable retryActivity = this::requestActivity;
@@ -134,7 +133,7 @@ final class AlarmScreenWake {
         if (!needsRetry() || !visualAlertAllowed()) return;
         boolean locked = service.getSystemService(KeyguardManager.class).isKeyguardLocked();
         boolean canUsePanel = panel != null && RingService.useWakePanel(service) && (asleep(service) || locked);
-        if (!RingService.showOverApps(service) && !canUsePanel) return;
+        if (!RingService.legacyWakeRetry(service) && !canUsePanel) return;
         try {
             service.startActivity(RingService.ringIntent(service, alarm));
         } catch (RuntimeException unavailable) { /* The original alarm notification remains active. */ }
