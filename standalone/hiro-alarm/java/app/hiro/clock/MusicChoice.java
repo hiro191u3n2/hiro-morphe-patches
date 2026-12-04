@@ -56,14 +56,17 @@ final class MusicChoice {
             return incomplete?PENDING:DIFFERENT;
         }catch(RuntimeException disconnected){return PENDING;}
     }
-    boolean sendId(MediaController player,int index,boolean useList,Runnable beforePlay){
+    String requestedId(int index,boolean useList){
+        return useList&&!listId.isEmpty()?listId:tracks.get(index).id;
+    }
+    boolean sendId(MediaController player,int index,boolean useList,java.util.function.BooleanSupplier beforePlay){
         if(player==null)return false;
-        String id=useList&&!listId.isEmpty()?listId:tracks.get(index).id;
+        String id=requestedId(index,useList);
         if(id.isEmpty())return false;
         try{
             PlaybackState s=player.getPlaybackState();
             if(s!=null && s.getActions()!=0 && (s.getActions() & PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)==0)return false;
-            beforePlay.run();
+            if(!beforePlay.getAsBoolean())return false;
             player.getTransportControls().playFromMediaId(id,null);return true;
         }catch(RuntimeException ignored){return false;}
     }

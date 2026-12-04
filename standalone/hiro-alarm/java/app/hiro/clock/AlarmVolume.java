@@ -35,13 +35,14 @@ final class AlarmVolume {
         }catch(SecurityException denied){}
     }
 
-    void silenceWrongMusic(){
+    boolean silenceUnverifiedMusic(){
         musicStep=0;
-        if(audio.isVolumeFixed())return;
         try{
-            if(remember(MUSIC) && audio.getStreamVolume(MUSIC)>0)
-                audio.setStreamVolume(MUSIC,0,QUIET_FLAGS);
-        }catch(SecurityException denied){}
+            if(audio.getStreamVolume(MUSIC)==0 || audio.isStreamMute(MUSIC))return true;
+            if(audio.isVolumeFixed() || !remember(MUSIC))return false;
+            audio.setStreamVolume(MUSIC,0,QUIET_FLAGS);
+            return audio.getStreamVolume(MUSIC)==0 || audio.isStreamMute(MUSIC);
+        }catch(SecurityException denied){return false;}
     }
 
     /** Advance on a verified playback sample. Missing samples leave the last audible level intact. */

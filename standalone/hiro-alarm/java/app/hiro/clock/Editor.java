@@ -75,7 +75,7 @@ public final class Editor extends Page {
                 if(choice!=null && WakeAudio.hasAccess(this)){
                     for(android.media.session.MediaController player:getSystemService(android.media.session.MediaSessionManager.class)
                        .getActiveSessions(new ComponentName(this,PlaybackAccess.class))){
-                        if(AppleMusicRequest.PLAYER.equals(player.getPackageName()) && choice.sendId(player,0,true,()->{}))return;
+                        if(AppleMusicRequest.PLAYER.equals(player.getPackageName()) && choice.sendId(player,0,true,()->true))return;
                     }
                 }
                 startActivity(choice==null?AppleMusicRequest.playlist(name):AppleMusicRequest.song(choice.tracks.get(0)));

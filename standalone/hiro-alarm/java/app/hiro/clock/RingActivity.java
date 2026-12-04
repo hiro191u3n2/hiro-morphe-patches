@@ -24,7 +24,7 @@ public final class RingActivity extends Page {
     @Override protected void onStart(){super.onStart();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;check();}
     @Override protected void onStop(){if(registered){unregisterReceiver(updates);registered=false;}super.onStop();}
     boolean shows(String alarmId,long occurrence){return alarmId.equals(id) && occurrence==stamp;}
-    boolean requestApplePlayback(Intent request,Runnable prepareVolume){
+    boolean requestApplePlayback(Intent request,java.util.function.BooleanSupplier prepareVolume){
         if(Page.foreground()!=this || !RingService.active(id,stamp))return false;
         // Only this visible alarm may hand off playback. Keep Apple outside the alarm task.
         ActivityManager.AppTask ownTask=null;
@@ -32,7 +32,7 @@ public final class RingActivity extends Page {
             ActivityManager.RecentTaskInfo info=task.getTaskInfo();
             if(info!=null && info.taskId==getTaskId()){ownTask=task;break;}
         }
-        prepareVolume.run();
+        if(!prepareVolume.getAsBoolean())return false;
         startActivity(request.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_NO_ANIMATION),
             ActivityOptions.makeCustomAnimation(this,0,0).toBundle());
         // Restore only this alarm, synchronously. Never take focus back later from another app.
