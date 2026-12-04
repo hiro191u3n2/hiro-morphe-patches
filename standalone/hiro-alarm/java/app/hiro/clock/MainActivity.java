@@ -50,7 +50,10 @@ public final class MainActivity extends Page {
         }
         java.util.List<Alarm> alarms=Timetable.all(this);
         for(Alarm ringing:alarms)if(RingService.active(ringing.id,ringing.ringing)){
-            button(ringing.time()+" のアラームを停止",true,()->startService(Timetable.identity(this,RingService.class,Timetable.STOP,ringing.id,ringing.ringing)));
+            // Sound edits apply to the next ring unless this occurrence explicitly retries.
+            String playingList=RingService.instance.current.playlist;
+            String stopLabel=ringing.time()+" のアラームを停止"+(playingList.isEmpty()?"":"（"+playingList+"）");
+            button(stopLabel,true,()->startService(Timetable.identity(this,RingService.class,Timetable.STOP,ringing.id,ringing.ringing)));
             if(ringing.snoozeNumber<Alarm.SNOOZE_LIMIT)button(Alarm.SNOOZE_MINUTES+"分スヌーズ",false,()->startService(Timetable.identity(this,RingService.class,Timetable.SNOOZE,ringing.id,ringing.ringing)));
         }
         if(alarms.isEmpty())note("最初のアラームを追加してください。");
@@ -59,9 +62,13 @@ public final class MainActivity extends Page {
             row.setPadding(dp(16),dp(8),dp(8),dp(8));body.addView(row,-1,-2);
             LinearLayout info=new LinearLayout(this);info.setOrientation(LinearLayout.VERTICAL);
             row.addView(info,new LinearLayout.LayoutParams(0,-2,1));info.addView(label(a.time(),32,a.enabled?WHITE:GRAY));
-            info.addView(label(a.pattern()+(a.playlist.isEmpty()?"":"  ·  "+a.playlist)+(a.snoozeNumber>0?"  ·  スヌーズ "+a.snoozeNumber+"/"+Alarm.SNOOZE_LIMIT:""),14,GRAY));
+            String details=a.pattern()+(a.playlist.isEmpty()?"":"  ·  "+a.playlist)+
+                (a.snoozeNumber>0?"  ·  スヌーズ "+a.snoozeNumber+"/"+Alarm.SNOOZE_LIMIT:"");
+            if(RingService.active(a.id,a.ringing))details+="  ·  鳴動中";
+            else if(a.ringing!=0 && a.soundSince==Alarm.WAITING_FOR_SPEAKER)details+="  ·  順番待ち";
+            info.addView(label(details,14,GRAY));
             row.setOnClickListener(v->startActivity(new Intent(this,Editor.class).putExtra("id",a.id)));
-            Switch sw=new Switch(this);sw.setContentDescription(a.time()+"のアラーム");sw.setChecked(a.enabled);
+            Switch sw=new Switch(this);sw.setContentDescription(a.time()+"のアラーム、"+details);sw.setChecked(a.enabled);
             sw.setMinHeight(dp(48));sw.setOnCheckedChangeListener((v,on)->{
                 Alarm latest=Timetable.load(this,a.id);
                 if(latest==null || latest.switchRevision!=a.switchRevision){draw();return;}

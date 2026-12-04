@@ -23,28 +23,20 @@ final class Alarm {
     int snoozeBoot=-1;
     // Keep the occurrence token stable while another alarm owns the speaker.
     static final long WAITING_FOR_SPEAKER = -1;
-    long soundSince, soundDeadline, waitUntil;
+    long soundSince, soundDeadline, waitUntil, waitWindow;
     int soundBoot=-1;
     // An action identifies a single occurrence even if the user sets the wall clock back.
     long firedWall;
     long firedAt(){return firedWall>0?firedWall:ringing;}
     long soundStart(){return soundSince>0?soundSince:firedAt();}
-    void rememberSoundClock(android.content.Context c,long now,Alarm speaker){
+    void rememberSoundClock(android.content.Context c,long now){
         soundBoot=Countdown.bootCount(c);
-        long elapsed=android.os.SystemClock.elapsedRealtime();
-        if(soundSince==WAITING_FOR_SPEAKER){
-            // Allow the pending alarm a recovery window after the current speaker's turn.
-            long remaining=speaker==null?0:Math.max(0,speaker.ringDuration()-speaker.soundAge(c,now));
-            long window=remaining+Timetable.MAX_RING;
-            waitUntil=now+window;
-            soundDeadline=elapsed+window;
-        }else{
-            waitUntil=0;
-            soundDeadline=elapsed+ringDuration()-Math.max(0,now-soundStart());
-        }
+        waitUntil=0;waitWindow=0;
+        soundDeadline=android.os.SystemClock.elapsedRealtime()+ringDuration()-Math.max(0,now-soundStart());
     }
     private long maximumSoundWindow(){
-        return soundSince==WAITING_FOR_SPEAKER?2*Timetable.MAX_RING:ringDuration();
+        if(soundSince!=WAITING_FOR_SPEAKER)return ringDuration();
+        return waitWindow>0?waitWindow:2*Timetable.MAX_RING;
     }
     private boolean sameSoundClock(int currentBoot,long elapsed,boolean bootBroadcast){
         if(soundDeadline<=0)return false;
@@ -125,7 +117,7 @@ final class Alarm {
     }
     String encode() {
         try { return new JSONObject().put("h",hour).put("m",minute).put("days",days)
-            .put("bookedDay",bookedDay).put("waitUntil",waitUntil).put("switchRevision",switchRevision).put("lastRingToken",lastRingToken).put("firedWall",firedWall).put("lastRegularSlot",lastRegularSlot)
+            .put("bookedDay",bookedDay).put("waitUntil",waitUntil).put("waitWindow",waitWindow).put("switchRevision",switchRevision).put("lastRingToken",lastRingToken).put("firedWall",firedWall).put("lastRegularSlot",lastRegularSlot)
             .put("vibrate",vibrate).put("enabled",enabled).put("due",due).put("ringing",ringing).put("soundSince",soundSince).put("soundDeadline",soundDeadline).put("soundBoot",soundBoot).put("wakeScreen",wakeScreen).put("snoozed",snoozeNumber>0).put("snoozeNumber",snoozeNumber).put("snoozeDeadline",snoozeDeadline).put("snoozeBoot",snoozeBoot)
             .put("playlist",playlist).put("choice",choice==null?null:choice.json()).toString(); }
         catch(JSONException e){ throw new IllegalStateException(e); }
@@ -136,7 +128,7 @@ final class Alarm {
         if(a.hour<0 || a.hour>23 || a.minute<0 || a.minute>59)throw new JSONException("Invalid alarm time");
         a.snoozeDeadline=j.optLong("snoozeDeadline");a.snoozeBoot=j.optInt("snoozeBoot",-1);
         a.soundDeadline=j.optLong("soundDeadline");a.soundBoot=j.optInt("soundBoot",-1);
-        a.waitUntil=j.optLong("waitUntil");a.bookedDay=j.optLong("bookedDay",Long.MIN_VALUE);
+        a.waitUntil=j.optLong("waitUntil");a.waitWindow=j.optLong("waitWindow");a.bookedDay=j.optLong("bookedDay",Long.MIN_VALUE);
         a.wakeScreen=j.optBoolean("wakeScreen",false);
         a.snoozeNumber=Math.max(0,Math.min(SNOOZE_LIMIT,j.optInt("snoozeNumber",j.optBoolean("snoozed")?1:0)));
         a.vibrate=j.optBoolean("vibrate",true);

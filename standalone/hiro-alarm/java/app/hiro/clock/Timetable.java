@@ -161,10 +161,7 @@ final class Timetable {
         a.due=0;a.firedWall=stamp;
         a.ringing=Math.max(stamp,a.lastRingToken+1);
         a.lastRingToken=a.ringing;
-        Alarm speaker=RingService.speakerBeforeDelivery(c,now);
-        a.soundSince=speaker!=null?Alarm.WAITING_FOR_SPEAKER:
-            (a.snoozeNumber==0?now:stamp);
-        a.rememberSoundClock(c,now,speaker);
+        RingService.prepareDelivery(c,a,now,a.snoozeNumber==0?now:stamp);
         store(c,a);changed(c);return true;
     }
     static boolean finish(Context c,String id,long stamp,boolean snooze,long now){

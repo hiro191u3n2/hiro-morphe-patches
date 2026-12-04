@@ -9,9 +9,11 @@ public final class RingService extends Service {
     static final String CHANNEL="wake_v1";
     static final String RETRY_MUSIC="app.hiro.clock.RETRY_MUSIC";
     static final int NOTICE=730;
+    private static final java.util.Comparator<Alarm> QUEUE_ORDER=java.util.Comparator
+        .comparingLong(Alarm::firedAt).thenComparing(a->Countdown.ID.equals(a.id)).thenComparing(a->a.id);
     private static final java.util.Comparator<Alarm> PLAY_ORDER=java.util.Comparator
         .comparing((Alarm a)->a.soundSince==Alarm.WAITING_FOR_SPEAKER)
-        .thenComparingLong(Alarm::firedAt);
+        .thenComparing(QUEUE_ORDER);
     static final String WAKE_PANEL="screenOffAlarmControls";
     static final String OVER_APPS="musicAlarmScreenOverApps";
     // Existing installations may have enabled this second attempt for a sleeping screen.
@@ -51,10 +53,76 @@ public final class RingService extends Service {
         }
         return owner;
     }
+    static void migrateLegacyQueue(Context c){
+        List<Alarm> waiting=Timetable.all(c);
+        Alarm timer=Countdown.read(c).ringingAlarm();
+        if(timer!=null)waiting.add(timer);
+        waiting.removeIf(a->a.ringing<=0 || a.soundSince!=Alarm.WAITING_FOR_SPEAKER ||
+            a.waitWindow>0 || a.waitUntil<=0 || a.soundDeadline<=0);
+        waiting.sort(QUEUE_ORDER);
+        // Old releases gave all waiters behind the same speaker its single recovery deadline.
+        // Work backwards so even an interrupted upgrade preserves earlier positions.
+        for(int i=waiting.size()-1;i>=0;i--){
+            Alarm a=waiting.get(i);
+            long preceding=0;
+            for(int j=0;j<i;j++){
+                Alarm other=waiting.get(j);
+                if(other.soundBoot==a.soundBoot && Math.abs(other.soundDeadline-a.soundDeadline)<1000 &&
+                        Math.abs(other.waitUntil-a.waitUntil)<1000)preceding+=other.ringDuration();
+            }
+            a.waitWindow=2*Timetable.MAX_RING+preceding;
+            a.waitUntil+=preceding;
+            a.soundDeadline+=preceding;
+            storeWaiting(c,a);
+        }
+    }
+    private static void storeWaiting(Context c,Alarm a){
+        if(Countdown.ID.equals(a.id))Countdown.updateWait(c,a);else Timetable.store(c,a);
+    }
+    static void prepareDelivery(Context c,Alarm incoming,long now,long soundStart){
+        Alarm speaker=speakerBeforeDelivery(c,now);
+        if(speaker==null){
+            incoming.soundSince=soundStart;
+            incoming.rememberSoundClock(c,now);
+            return;
+        }
+        List<Alarm> queue=waitingBehind(c,speaker,now);
+        queue.add(incoming);
+        assignWaits(c,speaker,now,queue,incoming);
+    }
+
+    private static List<Alarm> waitingBehind(Context c,Alarm speaker,long now){
+        List<Alarm> queue=Timetable.all(c);
+        Alarm timer=Countdown.read(c).ringingAlarm();
+        if(timer!=null)queue.add(timer);
+        queue.removeIf(a->a.id.equals(speaker.id) || a.ringing<=0 ||
+            a.soundSince!=Alarm.WAITING_FOR_SPEAKER || !Timetable.canResumeSound(c,a,now));
+        return queue;
+    }
+
+    private static void assignWaits(Context c,Alarm speaker,long now,List<Alarm> queue,Alarm incoming){
+        if(queue.isEmpty())return;
+        queue.sort(QUEUE_ORDER);
+        long elapsed=SystemClock.elapsedRealtime();
+        int boot=Countdown.bootCount(c);
+        long remaining=Math.max(0,speaker.ringDuration()-speaker.soundAge(c,now));
+        for(Alarm a:queue){
+            // Each pending occurrence gets its recovery window after every preceding turn.
+            long window=remaining+Timetable.MAX_RING;
+            remaining+=a.ringDuration();
+            if(a!=incoming && a.soundSince==Alarm.WAITING_FOR_SPEAKER && a.waitWindow>0 &&
+                    a.soundBoot==boot && Math.abs(a.soundDeadline-(elapsed+window))<1000)continue;
+            a.soundSince=Alarm.WAITING_FOR_SPEAKER;
+            a.waitWindow=window;a.waitUntil=now+window;a.soundDeadline=elapsed+window;a.soundBoot=boot;
+            if(a!=incoming)storeWaiting(c,a);
+        }
+    }
+
     static boolean active(String id,long stamp){return instance!=null && instance.current!=null && id.equals(instance.current.id)&&stamp==instance.current.ringing;}
     @Override public IBinder onBind(Intent i){return null;}
     @Override public void onCreate(){
         super.onCreate();instance=this;new AlarmVolume(this).restore();
+        migrateLegacyQueue(this);
         registerAlarmChannel(this);
     }
     static void registerAlarmChannel(Context c){
@@ -86,6 +154,7 @@ public final class RingService extends Service {
         if(live!=null && live.ringing==current.ringing && Timetable.canResumeSound(this,live,now)){
             current.vibrate=live.vibrate;
             setVibrating(current.vibrate);
+            assignWaits(this,live,now,waitingBehind(this,live,now),null);
             showWaitingTimer(timer);
             return;
         }
@@ -110,16 +179,11 @@ public final class RingService extends Service {
         boolean isTimer=Countdown.ID.equals(current.id);
         if(current.soundSince==Alarm.WAITING_FOR_SPEAKER){
             current.soundSince=now;
-            current.rememberSoundClock(this,now,null);
+            current.rememberSoundClock(this,now);
             if(isTimer)countdown.beginQueuedSound(this,now);else Timetable.store(this,current);
         }
-        // A second or third speaker can extend the wait beyond the first alarm's deadline.
-        for(Alarm waiting:alarms){
-            if(waiting==current)continue;
-            waiting.soundSince=Alarm.WAITING_FOR_SPEAKER;
-            waiting.rememberSoundClock(this,now,current);
-            if(Countdown.ID.equals(waiting.id))Countdown.updateWait(this,waiting);else Timetable.store(this,waiting);
-        }
+        alarms.remove(current);
+        assignWaits(this,current,now,alarms,null);
         // Promotion or service recovery can occur long after the screen-off delivery.
         // Keep previously issued user controls valid, but do not automatically reopen
         // the lockscreen UI over an already unlocked foreground app.
@@ -138,7 +202,12 @@ public final class RingService extends Service {
         showWaitingTimer(timer);
         setVibrating(current.vibrate);
         sound.start();
+        if(!isTimer)notifyClockControls();
         handler.postDelayed(expire,Math.max(1000,current.ringDuration()-current.soundAge(this,now)));
+    }
+    private void notifyClockControls(){
+        // Promotion after a timer stop and sticky service recovery can happen without a clock edit.
+        sendBroadcast(new Intent("app.hiro.clock.CHANGED").setPackage(getPackageName()));
     }
     private void setVibrating(boolean enabled){
         if(vibrating==enabled)return;
@@ -247,7 +316,9 @@ public final class RingService extends Service {
         if(sound.state==WakeAudio.Result.WAITING){sound.requestFromControls();return;}
         if(sound.state!=WakeAudio.Result.TONE)return;
         sound.end();
+        boolean changedSelection=!current.playlist.equals(saved.playlist);
         current.playlist=saved.playlist;current.choice=saved.choice;
+        if(changedSelection)notifyClockControls();
         sound=new WakeAudio(this,current);
         refreshNotification();sound.start(true);
     }

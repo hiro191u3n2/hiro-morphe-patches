@@ -6,6 +6,7 @@ import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.SparseArray;
+import android.util.SparseIntArray;
 
 /** Keep the pre-alarm volume across retries and process restarts. */
 final class AlarmVolume {
@@ -16,6 +17,7 @@ final class AlarmVolume {
     private static final SparseArray<Runnable> pendingRestores=new SparseArray<>(2);
     private final SharedPreferences prefs;
     private final AudioManager audio;
+    private final SparseIntArray partialMaximumWrites=new SparseIntArray(2);
     private int musicStep;
 
     AlarmVolume(Context c){
@@ -43,6 +45,7 @@ final class AlarmVolume {
 
     void prepareMusic(){
         musicStep=0;
+        partialMaximumWrites.delete(MUSIC);
         try{
             if(audio.isVolumeFixed())return;
             if(!remember(MUSIC))return;
@@ -53,6 +56,7 @@ final class AlarmVolume {
 
     boolean silenceUnverifiedMusic(){
         musicStep=0;
+        partialMaximumWrites.delete(MUSIC);
         try{
             boolean muted=audio.isStreamMute(MUSIC);
             int level=audio.getStreamVolume(MUSIC);
@@ -73,10 +77,15 @@ final class AlarmVolume {
             if(musicStep==FADE_STEPS && audio.getStreamVolume(MUSIC)>0 && !audio.isStreamMute(MUSIC))return false;
             int next=Math.min(FADE_STEPS,musicStep+1);
             int max=audio.getStreamMaxVolume(MUSIC);
+            if(next==FADE_STEPS){
+                if(applyMaximum(MUSIC,max))musicStep=next;
+                else musicStep=FADE_STEPS-1;
+                return false;
+            }
             int level=Math.max(1,Math.round(max*(next/(float)FADE_STEPS)));
             setAudibleLevel(MUSIC,level);
             musicStep=next;
-            return musicStep<FADE_STEPS;
+            return true;
         }catch(RuntimeException unavailable){return false;}
     }
 
@@ -91,12 +100,24 @@ final class AlarmVolume {
         catch(RuntimeException unavailable){return false;}
     }
 
+    private boolean applyMaximum(int stream,int max){
+        setAudibleLevel(stream,max);
+        int level=audio.getStreamVolume(stream);
+        if(level<=0 || audio.isStreamMute(stream))return false;
+        // A route change can discard a write. Give a persistent hardware ceiling precedence.
+        if(level>=max || partialMaximumWrites.get(stream)>=3){
+            partialMaximumWrites.delete(stream);
+            return true;
+        }
+        partialMaximumWrites.put(stream,partialMaximumWrites.get(stream)+1);
+        return false;
+    }
+
     boolean maximum(int stream){
         try{
             if(audio.isVolumeFixed())return true;
             if(!remember(stream))return false;
-            setAudibleLevel(stream,audio.getStreamMaxVolume(stream));
-            return audible(stream);
+            return applyMaximum(stream,audio.getStreamMaxVolume(stream));
         }catch(RuntimeException unavailable){return false;}
     }
 

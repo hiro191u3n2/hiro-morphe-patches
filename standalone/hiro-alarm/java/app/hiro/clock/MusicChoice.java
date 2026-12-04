@@ -42,6 +42,7 @@ final class MusicChoice {
             return new Track(m.getString(MediaMetadata.METADATA_KEY_MEDIA_ID),title,
                 text(m.getText(MediaMetadata.METADATA_KEY_ARTIST)));
         }
+        String displayLabel(){return artist.isEmpty()?title:title+" · "+artist;}
         boolean matches(Track playing){
             if(!id.isEmpty() && id.equals(playing.id)){
                 if(!title.isEmpty() && !sameLabel(title,playing.title))return false;
@@ -55,33 +56,66 @@ final class MusicChoice {
     static final int DIFFERENT=-1, PENDING=-2;
     int index(MediaController c){
         if(c==null)return PENDING;
-        try{
-            Track playing=Track.from(c.getMetadata());
-            boolean incomplete=playing.title.isEmpty();
-            for(int n=0;n<tracks.size();n++){
-                Track candidate=tracks.get(n);
-                if(candidate.matches(playing))return n;
-                if(sameLabel(candidate.title,playing.title) && playing.artist.isEmpty())
-                    incomplete=true;
+        try{return index(Track.from(c.getMetadata()));}
+        catch(RuntimeException disconnected){return PENDING;}
+    }
+    private boolean hasTrackId(String id){
+        if(!id.isEmpty())for(Track track:tracks)if(id.equals(track.id))return true;
+        return false;
+    }
+    private int index(Track playing){
+        boolean incomplete=playing.title.isEmpty(), familiarId=false, ambiguous=false;
+        int byLabel=DIFFERENT;
+        for(int n=0;n<tracks.size();n++){
+            Track candidate=tracks.get(n);
+            boolean exact=!playing.id.isEmpty() && playing.id.equals(candidate.id);
+            if(candidate.matches(playing)){
+                if(exact)return n;
+                if(byLabel<0)byLabel=n;
+                else if(!tracks.get(byLabel).id.equals(candidate.id))ambiguous=true;
             }
-            return incomplete?PENDING:DIFFERENT;
-        }catch(RuntimeException disconnected){return PENDING;}
+            if(exact)familiarId=true;
+            if(sameLabel(candidate.title,playing.title) && playing.artist.isEmpty())incomplete=true;
+        }
+        if(byLabel>=0)return ambiguous || familiarId?PENDING:byLabel;
+        return incomplete?PENDING:DIFFERENT;
     }
     int startIndex(MediaController player,MusicStartGate gate){
-        int matched=index(player);
-        if(matched<0)return matched;
+        if(player==null)return PENDING;
         try{
+            Track playing=Track.from(player.getMetadata());
+            int matched=index(playing);
+            if(matched==DIFFERENT)return DIFFERENT;
             PlaybackState state=player.getPlaybackState();
             if(state==null || state.getActiveQueueItemId()==QueueItem.UNKNOWN_ID)return matched;
             long activeItem=state.getActiveQueueItemId();
             android.media.session.MediaSession.Token token=player.getSessionToken();
-            if(gate!=null && gate.sameVerifiedQueue(player,activeItem,matched))return matched;
+            if(matched>=0 && gate!=null && gate.sameVerifiedQueue(player,activeItem,matched))return matched;
             List<QueueItem> queue=player.getQueue();
             if(queue!=null)for(QueueItem item:queue){
                 if(item==null || item.getQueueId()!=activeItem)continue;
                 MediaDescription description=item.getDescription();
                 Track queued=Track.from(description);
+                if(matched==PENDING && !queued.id.isEmpty()){
+                    // A contextual playback ID can leave two registered versions tied.
+                    if(hasTrackId(playing.id))return PENDING;
+                    for(int n=0;n<tracks.size();n++){
+                        Track candidate=tracks.get(n);
+                        if(queued.id.equals(candidate.id) && candidate.matches(playing)){matched=n;break;}
+                    }
+                }
+                if(matched<0)return matched;
                 Track selected=tracks.get(matched);
+                if(selected.id.isEmpty() || !selected.id.equals(queued.id)){
+                    if(hasTrackId(queued.id))return PENDING;
+                    for(QueueItem other:queue){
+                        if(other==null || other.getQueueId()==activeItem)continue;
+                        MediaDescription alternative=other.getDescription();
+                        if(!selected.id.isEmpty() && selected.id.equals(alternative.getMediaId()))return PENDING;
+                        if((queued.id.isEmpty() || !queued.id.equals(alternative.getMediaId())) &&
+                                selected.matches(Track.from(alternative)))return PENDING;
+                    }
+                }
                 if(!queued.title.isEmpty() && !sameLabel(selected.title,queued.title))return PENDING;
                 // A subtitle can be an album. Prefer an explicit artist when the item has the same ID.
                 android.os.Bundle extras=description.getExtras();
@@ -89,7 +123,13 @@ final class MusicChoice {
                 if(artist.isEmpty() && (selected.id.isEmpty() || !selected.id.equals(queued.id)))artist=queued.artist;
                 if(!artist.isEmpty() && !selected.artist.isEmpty() && !sameLabel(selected.artist,artist))return PENDING;
                 if(gate!=null)gate.rememberVerifiedQueue(token,activeItem,matched);
-                break;
+                return matched;
+            }
+            if(queue!=null && matched>=0){
+                String expected=tracks.get(matched).id;
+                if(!expected.isEmpty())for(QueueItem item:queue){
+                    if(item!=null && expected.equals(item.getDescription().getMediaId()))return PENDING;
+                }
             }
             return matched;
         }catch(RuntimeException disconnected){return PENDING;}
@@ -100,9 +140,24 @@ final class MusicChoice {
     long queueId(MediaController player,int index){
         try{
             List<QueueItem> queue=player.getQueue();
+            Track selected=tracks.get(index);
+            long fallback=QueueItem.UNKNOWN_ID;
+            String fallbackId="";
+            boolean ambiguous=false;
             if(queue!=null)for(QueueItem item:queue){
-                if(item!=null && tracks.get(index).matches(Track.from(item.getDescription())))return item.getQueueId();
+                if(item==null)continue;
+                Track queued=Track.from(item.getDescription());
+                boolean exact=!selected.id.isEmpty() && selected.id.equals(queued.id);
+                if(!selected.matches(queued)){
+                    if(exact)ambiguous=true;
+                    continue;
+                }
+                if(exact)return item.getQueueId();
+                if(hasTrackId(queued.id))continue;
+                if(fallback==QueueItem.UNKNOWN_ID){fallback=item.getQueueId();fallbackId=queued.id;}
+                else if(queued.id.isEmpty() || !fallbackId.equals(queued.id))ambiguous=true;
             }
+            if(!ambiguous)return fallback;
         }catch(RuntimeException unavailable){/* The queue can disappear when the player reconnects. */}
         return QueueItem.UNKNOWN_ID;
     }

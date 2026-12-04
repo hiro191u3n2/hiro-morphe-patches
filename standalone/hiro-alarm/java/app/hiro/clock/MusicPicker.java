@@ -80,8 +80,7 @@ final class MusicPicker {
     void unavailable(){
         if(closed)return;
         handler.removeCallbacksAndMessages(null);
-        MediaController player=playingApple(editor);
-        if(player!=null && offerQueue(player))return;
+        for(MediaController player:applePlayers(editor,true))if(offerQueue(player))return;
         replace(new AlertDialog.Builder(editor).setTitle("Apple Musicのリストを取得できません")
             .setMessage("Apple Musicで使いたい曲を再生し、編集画面の「再生中の曲を登録」を押してください。")
             .setPositiveButton("閉じる",null).create());
@@ -98,7 +97,7 @@ final class MusicPicker {
             if(item==null)continue;
             MusicChoice.Track t=MusicChoice.Track.from(item.getDescription());
             if(t.title.isEmpty() || (t.id.isEmpty() && t.artist.isEmpty()))continue;
-            tracks.add(t);labels.add(t.artist.isEmpty()?t.title:t.title+" · "+t.artist);
+            tracks.add(t);labels.add(t.displayLabel());
         }
         if(tracks.isEmpty())return false;
         String savedName=name.isEmpty()?"Apple Musicの選択曲":name;
@@ -138,8 +137,12 @@ final class MusicPicker {
         List<MusicChoice.Track> songs=new ArrayList<>();
         for(MediaItem item:items){
             if(item==null || item.getMediaId()==null || MusicChoice.text(item.getDescription().getTitle()).isEmpty() || (!item.isBrowsable()&&!item.isPlayable()))continue;
-            choices.add(item);labels.add(item.getDescription().getTitle().toString()+(item.isBrowsable()?"  ›":""));
-            if(item.isPlayable()&&!item.isBrowsable())songs.add(MusicChoice.Track.from(item));
+            choices.add(item);
+            if(item.isBrowsable())labels.add(item.getDescription().getTitle()+"  ›");
+            else{
+                MusicChoice.Track track=MusicChoice.Track.from(item);
+                songs.add(track);labels.add(track.displayLabel());
+            }
         }
         if(choices.isEmpty() && path.isEmpty()){
             tryNextService();
@@ -156,7 +159,7 @@ final class MusicPicker {
         if(next.getListView()!=null)next.getListView().setOnItemClickListener((parent,view,pos,row)->{
             MediaItem item=choices.get(pos);
             if(item.isBrowsable()){path.add(item);load();}
-            else {MusicChoice.Track t=MusicChoice.Track.from(item);choose(new MusicChoice(t.title,"",List.of(t)));}
+            else {MusicChoice.Track t=MusicChoice.Track.from(item);choose(new MusicChoice(t.displayLabel(),"",List.of(t)));}
         });
         if(current!=null)next.getButton(-3).setOnClickListener(v->{path.remove(path.size()-1);load();});
         if(current!=null&&!songs.isEmpty())next.getButton(-1).setOnClickListener(v->
@@ -168,29 +171,36 @@ final class MusicPicker {
         if(dialog!=null){dialog.setOnDismissListener(null);dialog.dismiss();}
         disconnect();
     }
-    static MediaController playingApple(Context c){
-        if(!WakeAudio.hasAccess(c))return null;
+    private static List<MediaController> applePlayers(Context c,boolean allowPausedQueue){
+        if(!WakeAudio.hasAccess(c))return Collections.emptyList();
         List<MediaController> players=new ArrayList<>();
         try{
             players.addAll(c.getSystemService(MediaSessionManager.class).getActiveSessions(new ComponentName(c,PlaybackAccess.class)));
         }catch(RuntimeException disconnected){/* A notification can still expose the handset player. */}
         players.addAll(PlaybackAccess.players());
-        MediaController cast=null;
+        List<MediaController> local=new ArrayList<>(),paused=new ArrayList<>(),cast=new ArrayList<>();
         for(MediaController player:players){
             try{
-                if(!AppleMusicRequest.PLAYER.equals(player.getPackageName()) || AppleSessions.state(player)!=PlaybackState.STATE_PLAYING)continue;
-                if(!AppleSessions.remote(player))return player;
-                if(cast==null)cast=player;
+                if(!AppleMusicRequest.PLAYER.equals(player.getPackageName()))continue;
+                int state=AppleSessions.state(player);
+                if(state==PlaybackState.STATE_PLAYING){
+                    if(AppleSessions.remote(player))cast.add(player);else local.add(player);
+                }else if(allowPausedQueue && state==PlaybackState.STATE_PAUSED && !AppleSessions.remote(player))paused.add(player);
             }catch(RuntimeException disconnected){/* The next session may still be connected. */}
         }
-        return cast;
+        local.addAll(paused);local.addAll(cast);
+        return local;
+    }
+    static MediaController playingApple(Context c){
+        List<MediaController> players=applePlayers(c,false);
+        return players.isEmpty()?null:players.get(0);
     }
     static MusicChoice currentTrack(Context c){
         MediaController player=playingApple(c);
         if(player!=null)try{
             MusicChoice.Track track=MusicChoice.Track.from(player.getMetadata());
             if(!track.title.isEmpty() && (!track.artist.isEmpty()||!track.id.isEmpty())){
-                MusicChoice song=new MusicChoice(track.title+(track.artist.isEmpty()?"":" · "+track.artist),"",List.of(track));
+                MusicChoice song=new MusicChoice(track.displayLabel(),"",List.of(track));
                 if(song.startIndex(player,null)==0 && AppleSessions.state(player)==PlaybackState.STATE_PLAYING)return song;
             }
         }catch(RuntimeException disconnected){}

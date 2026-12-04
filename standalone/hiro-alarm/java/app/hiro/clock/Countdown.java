@@ -15,9 +15,10 @@ final class Countdown {
     static final long MAX_DURATION = (100L * 3600 - 1) * 1000;
     static final int IDLE = 0, RUNNING = 1, PAUSED = 2, RINGING = 3;
     private static boolean retryOccurrenceWrite;
+    boolean bootConversionPending;
     boolean vibrate, wakeScreen;
     int phase, boot;
-    long duration, remaining, deadline, wallDeadline, generation, ringing, soundSince, soundDeadline, waitUntil;
+    long duration, remaining, deadline, wallDeadline, generation, ringing, soundSince, soundDeadline, waitUntil, waitWindow;
 
     private static SharedPreferences prefs(Context c) {
         return c.createDeviceProtectedStorageContext().getSharedPreferences("countdown", Context.MODE_PRIVATE);
@@ -51,6 +52,7 @@ final class Countdown {
         t.ringing=number(values,"ringing",0);
         t.soundSince=number(values,"soundSince",0);
         t.waitUntil=number(values,"waitUntil",0);
+        t.waitWindow=number(values,"waitWindow",0);
         t.soundDeadline=number(values,"soundDeadline",0);
         t.boot=(int)number(values,"boot",-1);
         if(t.phase==RINGING && t.ringing<=0){
@@ -73,7 +75,7 @@ final class Countdown {
         return prefs(c).edit().putInt("phase", phase).putBoolean("wakeScreen",wakeScreen).putLong("duration", duration)
             .putLong("remaining", remaining).putLong("deadline", deadline)
             .putLong("wallDeadline", wallDeadline).putLong("generation", generation)
-            .putLong("ringing", ringing).putLong("waitUntil",waitUntil).putLong("soundSince", soundSince).putLong("soundDeadline", soundDeadline).putInt("boot", boot).commit();
+            .putLong("ringing", ringing).putLong("waitUntil",waitUntil).putLong("waitWindow",waitWindow).putLong("soundSince", soundSince).putLong("soundDeadline", soundDeadline).putInt("boot", boot).commit();
     }
 
     private boolean saveOccurrence(Context c) {
@@ -221,10 +223,9 @@ final class Countdown {
         remaining = 0;
         wallDeadline = now - late;
         ringing = generation;
-        Alarm speaker=RingService.speakerBeforeDelivery(c,now);
-        soundSince = speaker!=null ? Alarm.WAITING_FOR_SPEAKER : now;
         Alarm occurrence=ringingAlarm();
-        occurrence.rememberSoundClock(c,now,speaker);
+        RingService.prepareDelivery(c,occurrence,now,now);
+        soundSince=occurrence.soundSince;waitWindow=occurrence.waitWindow;
         soundDeadline=occurrence.soundDeadline;waitUntil=occurrence.waitUntil;boot=occurrence.soundBoot;
         if (!saveOccurrence(c)) return false;
         cancel(c, alarmIntent(c));
@@ -239,6 +240,7 @@ final class Countdown {
         // Older releases used the wall-clock time as the stop token.
         a.firedWall = ringing == generation ? wallDeadline : ringing;
         a.waitUntil = waitUntil;
+        a.waitWindow = waitWindow;
         a.soundSince = soundSince;
         a.soundDeadline = soundDeadline;
         a.soundBoot = boot;
@@ -248,7 +250,7 @@ final class Countdown {
     }
 
     static void updateWait(Context c,Alarm timer){
-        prefs(c).edit().putLong("soundSince",timer.soundSince).putLong("waitUntil",timer.waitUntil).putLong("soundDeadline",timer.soundDeadline)
+        prefs(c).edit().putLong("soundSince",timer.soundSince).putLong("waitUntil",timer.waitUntil).putLong("waitWindow",timer.waitWindow).putLong("soundDeadline",timer.soundDeadline)
             .putInt("boot",timer.soundBoot).commit();
     }
 
@@ -256,8 +258,8 @@ final class Countdown {
         soundSince = now;
         soundDeadline = SystemClock.elapsedRealtime() + Timetable.MAX_RING;
         boot = bootCount(c);
-        waitUntil=0;
-        prefs(c).edit().putLong("waitUntil",0).putLong("soundSince", now).putLong("soundDeadline", soundDeadline).putInt("boot", boot).commit();
+        waitUntil=0;waitWindow=0;
+        prefs(c).edit().putLong("waitUntil",0).putLong("waitWindow",0).putLong("soundSince", now).putLong("soundDeadline", soundDeadline).putInt("boot", boot).commit();
     }
 
     boolean dismiss(Context c, long stamp) {
@@ -272,6 +274,8 @@ final class Countdown {
     }
 
     void reconcile(Context c, String action) {
+        boolean bootBroadcast=Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action) || Intent.ACTION_BOOT_COMPLETED.equals(action);
+        bootConversionPending=phase==RUNNING && bootBroadcast;
         if (retryOccurrenceWrite) {
             // Persist the current state, including any replacement started before the retry.
             if (!read(c).write(c)) throw new IllegalStateException("カウントダウンの保存を再試行します");
@@ -295,8 +299,7 @@ final class Countdown {
             // A missing boot counter alone isn't a restart. A clock adjustment must not
             // discard elapsed time when the settings provider is temporarily unavailable.
             boolean reboot = boot >= 0 && currentBoot >= 0 ? boot != currentBoot :
-                    Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action) || Intent.ACTION_BOOT_COMPLETED.equals(action)
-                    || elapsed < deadline - remaining;
+                    bootBroadcast || elapsed < deadline - remaining;
             if (reboot) deadline = elapsed + Math.min(remaining, wallDeadline - now);
             if (reboot || currentBoot >= 0) boot = currentBoot;
         } else return;
@@ -306,8 +309,11 @@ final class Countdown {
         }
         wallDeadline = now + (deadline - elapsed);
         remaining = Math.max(0,deadline-elapsed);
-        schedule(c);
+        // Keep this boot's elapsed deadline even if Android temporarily refuses the
+        // reservation and the wall clock changes again before the next attempt.
         if (!write(c) && !write(c)) throw new IllegalStateException("カウントダウンの復元を保存できませんでした");
+        bootConversionPending=false;
+        schedule(c);
         CountdownOverlay.sync(c,this);
     }
 }

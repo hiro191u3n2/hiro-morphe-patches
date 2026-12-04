@@ -8,6 +8,7 @@ public final class Reconcile extends BroadcastReceiver {
 
     private static Context restoredApplication;
     private static final String RETRY_ACTION="retryAlarmRestoreAction";
+    private static final String RETRY_TIMER_STATE="retryCountdownState";
     private static final String SYSTEM_RETRY="app.hiro.clock.RETRY_RESERVATIONS";
     private static long systemRetryAt;
     static final String RESUME_RINGING="app.hiro.clock.RESUME_RINGING";
@@ -46,15 +47,28 @@ public final class Reconcile extends BroadcastReceiver {
     }
     static void onOpen(Context c){
         if(RingService.instance==null)new AlarmVolume(c).restore();
-        if(restoredApplication!=c.getApplicationContext())restore(c,Timetable.string(c,RETRY_ACTION,null));
+        if(restoredApplication!=c.getApplicationContext())restore(c,null);
     }
     private static void restore(Context c,String action){
         android.content.SharedPreferences prefs=Timetable.prefs(c);
         if(prefs.contains("lastMusicFailure"))prefs.edit().remove("lastMusicFailure").apply();
+        RingService.migrateLegacyQueue(c);
+        Countdown timer=Countdown.read(c);
+        String timerState=timer.generation+"/"+timer.phase+"/"+timer.deadline;
+        // Only the same countdown whose boot conversion could not be written can
+        // need the original broadcast again. Other alarms already have current state.
+        String timerAction=action;
+        if(action==null && timerState.equals(Timetable.string(c,RETRY_TIMER_STATE,null)))
+            timerAction=Timetable.string(c,RETRY_ACTION,null);
         boolean timerReady=true;
-        try{Countdown.read(c).reconcile(c,action);}
+        try{timer.reconcile(c,timerAction);}
         catch(SecurityException | IllegalStateException refused){
             timerReady=false;android.util.Log.w("Reconcile","Countdown re-registration deferred",refused);
+        }
+        if(!timerReady && timer.bootConversionPending){
+            prefs.edit().putString(RETRY_ACTION,timerAction).putString(RETRY_TIMER_STATE,timerState).apply();
+        }else if(prefs.contains(RETRY_ACTION) || prefs.contains(RETRY_TIMER_STATE)){
+            prefs.edit().remove(RETRY_ACTION).remove(RETRY_TIMER_STATE).apply();
         }
         boolean restored=Timetable.reconcile(c,action) && timerReady;
         restoredApplication=restored?c.getApplicationContext():null;
@@ -64,11 +78,7 @@ public final class Reconcile extends BroadcastReceiver {
             systemRetryAt=0;
             PendingIntent retry=systemRetry(c,PendingIntent.FLAG_NO_CREATE|PendingIntent.FLAG_IMMUTABLE);
             if(retry!=null){c.getSystemService(AlarmManager.class).cancel(retry);retry.cancel();}
-            if(prefs.contains(RETRY_ACTION))prefs.edit().remove(RETRY_ACTION).apply();
-        }else{
-            if(action!=null)prefs.edit().putString(RETRY_ACTION,action).apply();
-            retryLater(c);
-        }
+        }else retryLater(c);
     }
 
     @Override public void onReceive(Context c,Intent i){

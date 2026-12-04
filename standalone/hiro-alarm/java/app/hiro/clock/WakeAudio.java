@@ -30,6 +30,9 @@ final class WakeAudio {
     MediaSession.Token preparingSession;
     long prepareDeadline, firstCommandAt;
     long mismatchAt=-1;
+    private long conflictSince=-1;
+    private MediaSession.Token pausedConflict;
+    private final java.util.Set<MediaSession.Token> manualPeers=new java.util.HashSet<>();
     final Handler h=new Handler(Looper.getMainLooper());
     final AudioManager audio;
     private static final long START_TIMEOUT = 12_000, LOAD_TIMEOUT = 20_000, STOP_TIMEOUT = 8_000;
@@ -51,7 +54,7 @@ final class WakeAudio {
     final boolean preferBundledTone;
     private final long ringEndElapsed;
     private static final long TONE_RESERVE_MS=5000;
-    boolean retriedSilentPlayer;
+    boolean retriedSilentPlayer, retriedInterruptedOutput;
     long noOutputSince=-1;
     final Runnable outputDeadline=this::finishStalledStart;
     AudioFocusRequest toneFocus;
@@ -126,8 +129,8 @@ final class WakeAudio {
             }
         }
     }
-    private void retryConnection(long now){
-        if(retriedConnection || now-started<(browser==null?3500:6500))return;
+    private void retryConnection(){
+        if(retriedConnection)return;
         retriedConnection=true;
         if(services.isEmpty())findBrowserServices();
         connectNext();
@@ -138,6 +141,7 @@ final class WakeAudio {
         if(old!=null)try{old.disconnect();}catch(RuntimeException unavailable){}
     }
     private void connectNext(){
+        if(browser!=null)sessions.browserPlayer=null;
         disconnectBrowser();
         while(!services.isEmpty()){
             BrowserConnection callback=new BrowserConnection();
@@ -159,10 +163,10 @@ final class WakeAudio {
                     if(resolver!=null)resolver.close();
                     resolver=new NamedPlaylist(client,playlist,found->{
                         if(browser!=client || state!=Result.WAITING)return;
-                        resolving=false;
                         if(found==null && !services.isEmpty()){
                             connectNext();return;
                         }
+                        resolving=false;
                         if(found!=null){
                             choice=found;
                             if(requestSent && !(isPlaying(controller) && selection(controller)>=0)){
@@ -321,8 +325,12 @@ final class WakeAudio {
     private void reconnectPlayer(long now){
         if(state!=Result.WAITING && state!=Result.MUSIC)return;
         if(controller==null){
-            if(state==Result.MUSIC)return;
-            retryConnection(now);
+            if(state==Result.MUSIC){
+                // Give Android a chance to reconnect a suspended browser before replacing it.
+                if(lostAt>0 && now-lostAt>=1500)retryConnection();
+                return;
+            }
+            if(browser==null?now-started>=3500:now-browserStarted>=6500)retryConnection();
             if(sessions.remotePlayerPresent){
                 if(now-started>=SCREEN_RETRY_DELAY)fallback("Apple Musicが外部機器で再生中です");
                 return;
@@ -494,9 +502,15 @@ final class WakeAudio {
         long now=SystemClock.elapsedRealtime();
         MediaController preferred=owned!=null?owned:(requestSent?controller:null);
         controller=state==Result.TONE?playerForStop(preferred):sessions.current(requestSent,preferred);
-        if(state==Result.WAITING && choice==null && browser!=null && !services.isEmpty() &&
-                now-browserStarted>=5000 && !(isPlaying(controller) && selection(controller)>=0)){
-            connectNext();
+        if(state==Result.WAITING && browser!=null && !services.isEmpty()){
+            long window=5000;
+            if(choice!=null)window=AppleSessions.transitioning(AppleSessions.state(controller))?LOAD_TIMEOUT:7000;
+            if(now-browserStarted>=window && !(isPlaying(controller) && selection(controller)>=0))connectNext();
+        }
+        if(state!=Result.TONE && choice!=null && requestSent && isPlaying(controller)){
+            MediaController selected=sessions.otherPlaying(controller,p->sessions.attributable(p) &&
+                choice.startIndex(p,null)>=0 && selection(controller)==MusicChoice.DIFFERENT);
+            if(selected!=null)controller=selected;
         }
         reconnectPlayer(now);
         if(controller==null && preparingSession!=null && now>=prepareDeadline)preparingSession=null;
@@ -505,6 +519,25 @@ final class WakeAudio {
         playFromSession();
         int playerState=AppleSessions.state(controller);
         int matched=controller==null?MusicChoice.PENDING:selection(controller);
+        if(state!=Result.TONE && requestSent && choice!=null && matched>=0){
+            MediaController other=sessions.otherPlaying(controller,p->sessions.startedOrAdvanced(p,started) &&
+                choice.startIndex(p,null)==MusicChoice.DIFFERENT);
+            if(other!=null){
+                // Both players share the handset media stream. Wait for the competing renderer to stop.
+                intro.reset();volume.silenceUnverifiedMusic();
+                if(conflictSince<0)conflictSince=now;
+                MediaSession.Token token=other.getSessionToken();
+                if(sessions.wasPlayingBeforeRequest(other))manualPeers.add(token);
+                else if(!token.equals(pausedConflict) && commandedSessions.contains(token)){
+                    pausedConflict=token;pause(other);
+                }
+                if(now-conflictSince>=3000 || ringEndElapsed-now<=TONE_RESERVE_MS){
+                    fallback("Apple Musicで別の曲も再生中です");return;
+                }
+                h.removeCallbacks(poll);h.postDelayed(poll,150);return;
+            }
+        }
+        conflictSince=-1;pausedConflict=null;
         if(state==Result.WAITING && requestSent){
             intro.observe(controller,matched,playerState,now);
             if(choice!=null && intro.needsAudibleStart(controller,now)){
@@ -580,7 +613,7 @@ final class WakeAudio {
         boolean fading=canOutput && volume.raiseSelectedMusic();
         boolean muted=musicMuted();
         if(state==Result.TONE){
-            if(now-started>LOAD_TIMEOUT+STOP_TIMEOUT)return;
+            if(now-Math.max(started,sentAt)>LOAD_TIMEOUT+STOP_TIMEOUT)return;
             if(requestSent && playing){pause(controller);return;}
         }else{
             if(!muted || !canOutput)mutedAt=-1;
@@ -591,13 +624,26 @@ final class WakeAudio {
             boolean missingOutput=shouldBeAudible && !hasLocalOutput();
             if(missingOutput){
                 if(noOutputSince<0)noOutputSince=now;
-                if(state==Result.WAITING && !retriedSilentPlayer && choice!=null && now-noOutputSince>=2500){
+                boolean canRetry=state==Result.MUSIC ? !retriedInterruptedOutput : !retriedSilentPlayer;
+                if(canRetry && choice!=null && now-noOutputSince>=(state==Result.MUSIC?1200:2500)){
+                    if(state==Result.MUSIC){
+                        // A route restart can leave the verified player in PLAYING with no local sound.
+                        // The preceding audio poll can be 700 ms old. Keep the local alarm
+                        // within five seconds of lost output, even when the retry is ignored.
+                        long deadline=Math.min(noOutputSince+4250,ringEndElapsed-TONE_RESERVE_MS);
+                        if(deadline<=now){fallback("Apple Musicの音声出力が止まりました");return;}
+                        retriedInterruptedOutput=true;owned=null;state=Result.WAITING;
+                        sentAt=firstCommandAt=now;resumeTried=false;loading=false;lostAt=0;
+                        h.postDelayed(outputDeadline,deadline-now);
+                        owner.refreshNotification();
+                    }
                     retrySilentSong(matched);
                 }else if((state==Result.MUSIC || retriedSilentPlayer || choice==null) && now-noOutputSince>=3500){
                     fallback("Apple Musicの音声出力が止まりました");return;
                 }
             }else noOutputSince=-1;
             if(shouldBeAudible && !missingOutput){
+                retriedConnection=false;
                 h.removeCallbacks(outputDeadline);
                 sessions.alternateSelection=null;
                 wokePlayer=false;coldWakeAt=-1;
@@ -661,7 +707,7 @@ final class WakeAudio {
 
     private MediaController playerForStop(MediaController preferred){
         return sessions.current(true,preferred,p->sessions.attributable(p) &&
-            (commandedSessions.contains(p.getSessionToken()) ||
+            ((commandedSessions.contains(p.getSessionToken()) && !manualPeers.contains(p.getSessionToken())) ||
              (owned!=null && owned.getSessionToken().equals(p.getSessionToken())) ||
              (isPlaying(p) && registeredSelection(p))));
     }

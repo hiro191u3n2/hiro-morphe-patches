@@ -7,7 +7,11 @@ import android.media.session.MediaSession;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import android.os.SystemClock;
 
@@ -15,6 +19,8 @@ import android.os.SystemClock;
 final class AppleSessions {
     private final RingService service;
     private final Map<MediaSession.Token, Track> alreadyPlaying = new HashMap<>();
+    private final Set<MediaSession.Token> playingBeforeRequest=new HashSet<>();
+    private List<MediaController> lastPlayers=Collections.emptyList();
     MediaController browserPlayer;
     MediaSession.Token alternateSelection;
     private MediaController keyPlayer;
@@ -79,6 +85,25 @@ final class AppleSessions {
         alreadyPlaying.remove(player.getSessionToken());
     }
 
+    MediaController otherPlaying(MediaController selected,java.util.function.Predicate<MediaController> eligible){
+        for(MediaController player:lastPlayers)try{
+            if(!selected.getSessionToken().equals(player.getSessionToken()) && AppleMusicRequest.PLAYER.equals(player.getPackageName()) &&
+                    !remote(player) && state(player)==PlaybackState.STATE_PLAYING && eligible.test(player))return player;
+        }catch(RuntimeException disconnected){/* Continue with the remaining local sessions. */}
+        return null;
+    }
+
+    boolean startedOrAdvanced(MediaController player,long since){
+        Track before=alreadyPlaying.get(player.getSessionToken());
+        if(before==null)return true;
+        PlaybackState s=player.getPlaybackState();
+        // An unchanged pre-alarm PLAYING snapshot does not establish a second live renderer.
+        return s!=null && before.position>=0 && s.getPosition()-before.position>=250 &&
+            s.getLastPositionUpdateTime()>before.updateTime && s.getLastPositionUpdateTime()>=since;
+    }
+
+    boolean wasPlayingBeforeRequest(MediaController player){return playingBeforeRequest.contains(player.getSessionToken());}
+
     MediaController current(boolean requested, MediaController preferred) {
         return current(requested,preferred,null);
     }
@@ -110,6 +135,7 @@ final class AppleSessions {
         // A playing cast notification and a paused handset can coexist when active sessions are unavailable.
         java.util.List<MediaController> posted=PlaybackAccess.players();
         if(!posted.isEmpty() && WakeAudio.hasAccess(service))players.addAll(posted);
+        if(eligible==null)lastPlayers=players;
         remotePlayerPresent=false;
         int bestRank = -1;
         MediaController best = null;
@@ -125,6 +151,7 @@ final class AppleSessions {
                 int state = s == null ? PlaybackState.STATE_NONE : s.getState();
                 if (!requested && state == PlaybackState.STATE_PLAYING) {
                     alreadyPlaying.put(token, new Track(player, s));
+                    playingBeforeRequest.add(token);
                 } else if (alreadyPlaying.containsKey(token) && s != null) {
                     if (state != PlaybackState.STATE_PLAYING || alreadyPlaying.get(token).changed(new Track(player, s)))
                         alreadyPlaying.remove(token);

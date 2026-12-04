@@ -1091,4 +1091,202 @@ public class AlarmReliabilityTest {
         receiver.onReceive(context,consumeTimerReservation(context,"app.hiro.clock.RETRY_RESERVATIONS"));
     }
 
+    @Test @Config(shadows=AlarmIntegrationTest.RejectingAlarmManager.class)
+    public void anotherAlarmsRetryMustNotReplayBootAgainstANewSnooze(){
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);
+        long now=System.currentTimeMillis(), slot=now/60000*60000;
+        Alarm blocked=weekly("blocked-booking",slot+7200000,127);
+        Alarm next=weekly("other-booking",slot,0);
+        Timetable.install(context,blocked);Timetable.install(context,next);
+        Timetable.cancel(context,blocked);
+        AlarmIntegrationTest.RejectingAlarmManager.refusedId=blocked.id;
+        try{new Reconcile().onReceive(context,new Intent(Intent.ACTION_LOCKED_BOOT_COMPLETED));}
+        finally{AlarmIntegrationTest.RejectingAlarmManager.refusedId=null;}
+        Timetable.cancel(context,next);
+        assertTrue(Timetable.fire(context,next.id,slot,now));
+        assertTrue(Timetable.finish(context,next.id,Timetable.load(context,next.id).ringing,false,now));
+        Alarm snooze=Timetable.load(context,next.id);Timetable.cancel(context,snooze);
+        long elapsed=android.os.SystemClock.elapsedRealtime();
+        // The wall clock advances an hour before TIME_SET arrives; 90 elapsed seconds remain.
+        snooze.snoozeDeadline=elapsed+90000;snooze.due=now+90000-3600000;
+        Timetable.install(context,snooze);
+        new Reconcile().onReceive(context,consumeTimerReservation(context,"app.hiro.clock.RETRY_RESERVATIONS"));
+        Alarm retried=Timetable.load(context,next.id);
+        assertTrue("an unrelated failed booking disabled the snoozing alarm",retried.enabled);
+        assertEquals(1,retried.snoozeNumber);assertEquals(snooze.snoozeDeadline,retried.snoozeDeadline);
+        assertTrue("snooze should retain its elapsed 90 seconds",Math.abs(retried.due-(now+90000))<1500);
+        assertEquals(blocked.due,Timetable.load(context,blocked.id).due);
+        assertEquals(2,Shadows.shadowOf(context.getSystemService(AlarmManager.class)).getScheduledAlarms().size());
+    }
+
+    @Test @Config(shadows=AlarmIntegrationTest.RejectingAlarmManager.class)
+    public void anAlarmBookingRetryMustNotReplayOldBootAgainstTheCurrentCountdown(){
+        checkCountdownAtSharedRetry(false,false);
+    }
+    @Test @Config(shadows=AlarmIntegrationTest.RejectingAlarmManager.class)
+    public void blockedCountdownCanStillRecoverItsOwnBootAction(){
+        checkCountdownAtSharedRetry(true,false);
+    }
+    @Test @Config(shadows=AlarmIntegrationTest.RejectingAlarmManager.class)
+    public void aReplacementCountdownMustNotInheritItsPredecessorsBootRetry(){
+        checkCountdownAtSharedRetry(true,true);
+    }
+
+    private void checkCountdownAtSharedRetry(boolean blockTimer,boolean replaceTimer){
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);
+        long now=System.currentTimeMillis(),elapsed=android.os.SystemClock.elapsedRealtime();
+        Alarm clock=weekly("independent-booking",now/60000*60000+7200000,127);Timetable.install(context,clock);
+        Countdown original=Countdown.read(context);assertTrue(original.start(context,300000));
+        SharedPreferences settings=context.createDeviceProtectedStorageContext().getSharedPreferences("countdown",0);
+        settings.edit().putLong("deadline",elapsed+270000).putLong("wallDeadline",now+90000).commit();
+        AlarmIntegrationTest.RejectingAlarmManager.refusedId=blockTimer?Countdown.ID:clock.id;
+        try{new Reconcile().onReceive(context,new Intent(Intent.ACTION_BOOT_COMPLETED));}
+        finally{AlarmIntegrationTest.RejectingAlarmManager.refusedId=null;}
+        long token=original.generation;
+        if(replaceTimer){
+            Countdown replacement=Countdown.read(context);assertTrue(replacement.restart(context,90000));
+            token=replacement.generation;
+        }
+        if(!blockTimer || replaceTimer){
+            // This timer has a deadline on the current boot. Only its previous wall estimate is stale.
+            settings.edit().putLong("wallDeadline",now+90000-3600000).commit();
+        }
+        new Reconcile().onReceive(context,consumeTimerReservation(context,"app.hiro.clock.RETRY_RESERVATIONS"));
+        Countdown restored=Countdown.read(context);
+        assertEquals("the shared retry must retain the current countdown",Countdown.RUNNING,restored.phase);
+        assertEquals(token,restored.generation);
+        assertTrue("the original boot conversion is applied once, or the replacement keeps its own deadline",
+            Math.abs(restored.left()-90000)<1500);
+        assertEquals(2,Shadows.shadowOf(context.getSystemService(AlarmManager.class)).getScheduledAlarms().size());
+    }
+
+    @Test @Config(shadows=AlarmIntegrationTest.RejectingAlarmManager.class)
+    public void fourSameMinuteBookingsRemainIndependentAcrossEditsStopsAndRetries(){
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,7);
+        String[] ids={"multi-Aa","multi-BB","multi-C","multi-D"};
+        AlarmManager manager=context.getSystemService(AlarmManager.class);
+        long slot=(System.currentTimeMillis()/60000+4)*60000;
+        ZonedDateTime local=Instant.ofEpochMilli(slot).atZone(ZoneId.systemDefault());
+        int day=1<<(local.getDayOfWeek().getValue()-1);
+        int[] masks={0,127,day,day | (1<<(local.plusDays(2).getDayOfWeek().getValue()-1))};
+        int traces=0;
+        for(int removed=0;removed<4;removed++)for(int edited=0;edited<4;edited++){
+            if(edited==removed)continue;
+            for(boolean delete:new boolean[]{false,true}){
+                Map<String,Long> expected=new HashMap<>();
+                List<String> speakers=new ArrayList<>();
+                for(int i=0;i<4;i++){
+                    Alarm a=weekly(ids[i],slot,masks[i]);
+                    assertTrue(Timetable.save(context,a));expected.put(a.id,slot);
+                    if(i!=removed && i!=edited)speakers.add(a.id);
+                }
+                Map<String,android.app.PendingIntent> original=checkClockBookings(expected);
+                Intent cancelled=Shadows.shadowOf(original.get(ids[removed])).getSavedIntent();
+                Intent superseded=Shadows.shadowOf(original.get(ids[edited])).getSavedIntent();
+                Alarm gone=Timetable.load(context,ids[removed]);
+                if(delete)assertTrue(Timetable.delete(context,gone));
+                else{gone.enabled=false;assertTrue(Timetable.save(context,gone));}
+                expected.remove(gone.id);checkClockBookings(expected);
+                Alarm changed=Timetable.load(context,ids[edited]);
+                ZonedDateTime later=local.plusMinutes(3);
+                changed.hour=later.getHour();changed.minute=later.getMinute();
+                changed.days=127;
+                assertTrue(Timetable.save(context,changed));expected.put(changed.id,slot+180000);
+                checkClockBookings(expected);
+                for(Intent stale:new Intent[]{cancelled,superseded})
+                    assertFalse(Timetable.fire(context,stale.getStringExtra("id"),stale.getLongExtra("stamp",0),slot));
+                if(delete)Collections.reverse(speakers);
+                for(String id:speakers){
+                    android.app.PendingIntent op=original.get(id);
+                    manager.cancel(op);
+                    Intent delivery=Shadows.shadowOf(op).getSavedIntent();
+                    assertTrue(Timetable.fire(context,delivery.getStringExtra("id"),delivery.getLongExtra("stamp",0),slot));
+                    expected.remove(id);checkClockBookings(expected);
+                }
+                String first=speakers.get(0),second=speakers.get(1);
+                Alarm owner=Timetable.load(context,first),waiting=Timetable.load(context,second);
+                assertEquals(Alarm.WAITING_FOR_SPEAKER,waiting.soundSince);
+                AlarmIntegrationTest.RejectingAlarmManager.refusedId=first;
+                try{assertTrue(Timetable.finish(context,first,owner.ringing,delete,slot));}
+                finally{AlarmIntegrationTest.RejectingAlarmManager.refusedId=null;}
+                assertEquals(waiting.encode(),Timetable.load(context,second).encode());
+                checkClockBookings(expected);
+                assertFalse(Timetable.finish(context,first,owner.ringing,!delete,slot));
+                assertTrue(Timetable.finish(context,second,waiting.ringing,!delete,slot));
+                expected.put(second,slot+300000);checkClockBookings(expected);
+                new Reconcile().onReceive(context,consumeTimerReservation(context,"app.hiro.clock.RETRY_RESERVATIONS"));
+                expected.put(first,slot+300000);checkClockBookings(expected);
+                for(String id:speakers){
+                    assertEquals(1,Timetable.load(context,id).snoozeNumber);
+                    assertFalse(Timetable.fire(context,id,slot,slot+300000));
+                }
+                for(Alarm a:Timetable.all(context))assertTrue(Timetable.delete(context,a));
+                assertTrue(Shadows.shadowOf(manager).getScheduledAlarms().isEmpty());
+                traces++;
+            }
+        }
+        assertEquals(24,traces);
+    }
+
+    private Map<String,android.app.PendingIntent> checkClockBookings(Map<String,Long> expected){
+        Map<String,android.app.PendingIntent> actual=new HashMap<>();
+        for(var row:Shadows.shadowOf(context.getSystemService(AlarmManager.class)).getScheduledAlarms()){
+            Intent delivery=Shadows.shadowOf(row.operation).getSavedIntent();
+            if(!Timetable.FIRE.equals(delivery.getAction()))continue;
+            String id=delivery.getStringExtra("id");
+            assertNull("duplicate booking for "+id,actual.put(id,row.operation));
+            assertNotNull("unexpected clock booking "+id,expected.get(id));
+            long time=expected.get(id);
+            assertEquals(time,row.getTriggerAtMs());assertEquals(time,row.getAlarmClockInfo().getTriggerTime());
+            assertEquals(time,delivery.getLongExtra("stamp",-1));
+            Intent editor=Shadows.shadowOf(row.getAlarmClockInfo().getShowIntent()).getSavedIntent();
+            assertEquals(id,editor.getStringExtra("id"));assertEquals(Editor.class.getName(),editor.getComponent().getClassName());
+        }
+        assertEquals(expected.keySet(),actual.keySet());
+        return actual;
+    }
+
+    @Test @Config(shadows=AlarmIntegrationTest.RejectingAlarmManager.class)
+    public void refusedCountdownRecordsItsBootConversionBeforeAnotherClockAdjustment(){
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);
+        long now=System.currentTimeMillis(),elapsed=android.os.SystemClock.elapsedRealtime();
+        Alarm clock=weekly("still-booked",now/60000*60000+7200000,127);Timetable.install(context,clock);
+        Countdown original=Countdown.read(context);assertTrue(original.start(context,300000));
+        SharedPreferences settings=context.createDeviceProtectedStorageContext().getSharedPreferences("countdown",0);
+        settings.edit().putLong("deadline",elapsed+270000).putLong("wallDeadline",now+90000).commit();
+        AlarmIntegrationTest.RejectingAlarmManager.refusedId=Countdown.ID;
+        try{new Reconcile().onReceive(context,new Intent(Intent.ACTION_BOOT_COMPLETED));}
+        finally{AlarmIntegrationTest.RejectingAlarmManager.refusedId=null;}
+        assertTrue("rebased elapsed deadline must survive the system refusal",
+            Math.abs(Countdown.read(context).left()-90000)<1500);
+        // Simulate a wall-only jump while the other alarm remains installed.
+        settings.edit().putLong("wallDeadline",now+90000-3600000).commit();
+        new Reconcile().onReceive(context,consumeTimerReservation(context,"app.hiro.clock.RETRY_RESERVATIONS"));
+        Countdown restored=Countdown.read(context);
+        assertEquals(Countdown.RUNNING,restored.phase);
+        assertTrue(Math.abs(restored.left()-90000)<1500);
+        assertEquals(2,Shadows.shadowOf(context.getSystemService(AlarmManager.class)).getScheduledAlarms().size());
+    }
+
+    @Test public void onlyTheUnwrittenCountdownStateReplaysItsBootAfterStorageRecovers(){
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);
+        long now=System.currentTimeMillis(),elapsed=android.os.SystemClock.elapsedRealtime();
+        Alarm other=weekly("persisted-other-clock",now/60000*60000+7200000,127);Timetable.install(context,other);
+        for(boolean visibleInMemory:new boolean[]{false,true}){
+            Countdown timer=Countdown.read(context);assertTrue(timer.start(context,300000));
+            SharedPreferences prefs=context.createDeviceProtectedStorageContext().getSharedPreferences("countdown",0);
+            prefs.edit().putLong("deadline",elapsed+270000).putLong("wallDeadline",now+90000).commit();
+            FailedTimerWrites storage=new FailedTimerWrites(context,2);storage.applyInMemory=visibleInMemory;
+            new Reconcile().onReceive(storage,new Intent(Intent.ACTION_LOCKED_BOOT_COMPLETED));
+            assertEquals(0,storage.refused.get());
+            if(visibleInMemory)prefs.edit().putLong("wallDeadline",now+90000-3600000).commit();
+            new Reconcile().onReceive(context,consumeTimerReservation(context,"app.hiro.clock.RETRY_RESERVATIONS"));
+            Countdown restored=Countdown.read(context);
+            assertEquals(Countdown.RUNNING,restored.phase);
+            assertTrue("saved or newly recovered elapsed time",Math.abs(restored.left()-90000)<1500);
+            assertEquals(other.due,Timetable.load(context,other.id).due);
+            assertTrue(restored.reset(context));
+        }
+    }
+
 }

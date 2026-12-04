@@ -154,6 +154,9 @@ public class AlarmIntegrationTest {
     }
 
     @Test public void changingVibrationDuringSnoozeKeepsNextRingAndCounter(){
+        // Isolate the edit from first-open RTC reconciliation. The simulated elapsed
+        // clock stays paused while the JVM wall clock runs during activity creation.
+        Reconcile.onOpen(c);
         Alarm a=alarm("");Timetable.cancel(c,a);start(a);s.finishAlarm(false);
         Alarm waiting=Timetable.load(c,a.id);Editor editor=openFromWidget(waiting);
         editor.vibration.performClick();editorButton(editor,"保存").performClick();
@@ -3823,6 +3826,673 @@ public class AlarmIntegrationTest {
         RecordingPauseTarget.lastPaused=null;
         s.finishAlarm(false);
         assertSame(replacement.getTransportControls(),RecordingPauseTarget.lastPaused);
+    }
+
+
+    @Test public void playingFromZeroWithAnOldPositionTimestampCannotLeakThePreviousSong(){
+        MediaController p=apple(PlaybackState.STATE_PLAYING);
+        meta(p,"old","前の曲","B");
+        advance(500);
+        long oldAnchor=SystemClock.elapsedRealtime();
+        Shadows.shadowOf(p).setPlaybackState(new PlaybackState.Builder()
+            .setState(PlaybackState.STATE_PLAYING,0,1.25f,oldAnchor).build());
+        advance(64000);
+        MockTransport.onMediaId=()->meta(p,"track1","朝の曲","A");
+        start(pinned());advance(3700);
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        assertEquals("the old recording still owns this playback clock",0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        assertNotEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        // Apple can publish a current position without changing to the requested recording.
+        long pos=(SystemClock.elapsedRealtime()-oldAnchor)*5/4;
+        Shadows.shadowOf(p).setPlaybackState(new PlaybackState.Builder()
+            .setState(PlaybackState.STATE_PLAYING,pos,1.25f,SystemClock.elapsedRealtime()).build());
+        advance(1100);assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        setState(p,PlaybackState.STATE_PLAYING);advance(2800);
+        assertSongAudible(p);
+    }
+
+    private void threeAppleAlarmsAtTheSameMinute(int first,int second,int third){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        screenOff();AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,3,0);
+        Alarm[] alarms=new Alarm[3];Intent[] ops=new Intent[3];
+        java.util.Map<String,Integer> byAlarm=new java.util.HashMap<>();
+        var local=ZonedDateTime.now().plusMinutes(2);
+        AlarmManager manager=c.getSystemService(AlarmManager.class);
+        for(int n=0;n<3;n++){
+            Alarm a=Alarm.fresh();a.hour=local.getHour();a.minute=local.getMinute();a.days=0;
+            a.playlist="リスト"+n;
+            a.choice=new MusicChoice(a.playlist,"list-"+n,java.util.List.of(
+                new MusicChoice.Track("song-"+n,"曲"+n,"歌手"+n)));
+            assertTrue(Timetable.save(c,a));alarms[n]=Timetable.load(c,a.id);byAlarm.put(a.id,n);
+            assertEquals(alarms[0].due,alarms[n].due);
+        }
+        for(int n=0;n<3;n++)ops[n]=consumeAlarmBooking(manager,alarms[n]);
+        s=Robolectric.buildService(RingService.class).create().get();
+        MockTransport.onMediaId=()->{
+            String id=MockTransport.lastId;
+            assertTrue(id.matches("(list|song)-[012]"));
+            assertEquals(0,MockTransport.volumeAtDispatch);
+            int n=id.charAt(id.length()-1)-'0';meta(player,"song-"+n,"曲"+n,"歌手"+n);
+            setState(player,PlaybackState.STATE_PLAYING);
+        };
+        for(int i:new int[]{first,second,third}){
+            Intent op=ops[i];long due=op.getLongExtra("stamp",0);
+            // The Android reservation uses the next calendar minute. Supply that wall time at delivery.
+            assertTrue(Timetable.fire(c,op.getStringExtra("id"),due,due));
+            s.onStartCommand(new Intent(Reconcile.RESUME_RINGING),0,1);
+        }
+        assertEquals(alarms[first].id,s.current.id);
+        java.util.Set<String> heard=new java.util.HashSet<>();
+        Intent previous=null;
+        for(int turn=0;turn<3;turn++){
+            assertNotNull(s.current);String id=s.current.id;int n=byAlarm.get(id);
+            assertTrue(heard.add(id));advance(3600);assertSongAudible(player);
+            assertEquals("song-"+n,player.getMetadata().getString(MediaMetadata.METADATA_KEY_MEDIA_ID));
+            if(previous!=null){
+                int pauses=MockTransport.pauses;
+                s.onStartCommand(previous,0,1);advance(900);
+                assertEquals(id,s.current.id);assertEquals(pauses,MockTransport.pauses);assertSongAudible(player);
+                // An earlier Apple request completes late, on the same handset player.
+                int stale=byAlarm.get(previous.getStringExtra("id"));
+                meta(player,"song-"+stale,"曲"+stale,"歌手"+stale);
+                advance(800);assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+                advance(5300);assertSongAudible(player);
+                assertEquals("song-"+n,player.getMetadata().getString(MediaMetadata.METADATA_KEY_MEDIA_ID));
+            }
+            previous=Shadows.shadowOf(s.action(turn%2==0?Timetable.STOP:Timetable.SNOOZE)).getSavedIntent();
+            s.onStartCommand(previous,0,1);
+            assertEquals(1,Timetable.load(c,id).snoozeNumber);
+        }
+        assertNull(s.current);assertEquals(3,heard.size());assertEquals(3,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        for(Alarm a:alarms)consumeAlarmBooking(manager,Timetable.load(c,a.id));
+    }
+    @Test public void threeRegisteredAppleAlarmsOrder012(){threeAppleAlarmsAtTheSameMinute(0,1,2);}
+    @Test public void threeRegisteredAppleAlarmsOrder021(){threeAppleAlarmsAtTheSameMinute(0,2,1);}
+    @Test public void threeRegisteredAppleAlarmsOrder102(){threeAppleAlarmsAtTheSameMinute(1,0,2);}
+    @Test public void threeRegisteredAppleAlarmsOrder120(){threeAppleAlarmsAtTheSameMinute(1,2,0);}
+    @Test public void threeRegisteredAppleAlarmsOrder201(){threeAppleAlarmsAtTheSameMinute(2,0,1);}
+    @Test public void threeRegisteredAppleAlarmsOrder210(){threeAppleAlarmsAtTheSameMinute(2,1,0);}
+
+    @Implements(android.media.browse.MediaBrowser.class)
+    public static class AlternateAlarmPlayer extends DelayedLibrary {
+        static int connections;
+        static MediaController first,second;
+        static android.media.browse.MediaBrowser.ConnectionCallback active;
+        MediaController endpoint;
+        @Implementation @Override protected void connect(){
+            endpoint=connections++==0?first:second;
+            active=connection;
+            new Handler(Looper.getMainLooper()).post(()->{
+                var manager=Shadows.shadowOf(RuntimeEnvironment.getApplication().getSystemService(MediaSessionManager.class));
+                manager.clearControllers();manager.addController(endpoint);
+                connected=true;connection.onConnected();
+            });
+        }
+        @Implementation @Override protected MediaSession.Token getSessionToken(){return endpoint.getSessionToken();}
+    }
+    private void prepareAlternateAlarmPlayers(){
+        screenOff();
+        AlternateAlarmPlayer.connections=0;
+        AlternateAlarmPlayer.first=apple(PlaybackState.STATE_PAUSED);
+        AlternateAlarmPlayer.second=apple(PlaybackState.STATE_PAUSED);
+        Shadows.shadowOf(c.getSystemService(MediaSessionManager.class)).clearControllers();
+        for(String name:new String[]{"FirstAppleService","SecondAppleService"}){
+            ResolveInfo entry=new ResolveInfo();entry.serviceInfo=new ServiceInfo();
+            entry.serviceInfo.applicationInfo=new ApplicationInfo();entry.serviceInfo.applicationInfo.packageName=AppleMusicRequest.PLAYER;
+            entry.serviceInfo.packageName=AppleMusicRequest.PLAYER;entry.serviceInfo.name=name;entry.serviceInfo.exported=true;
+            Shadows.shadowOf(c.getPackageManager()).addResolveInfoForIntent(
+                new Intent(android.service.media.MediaBrowserService.SERVICE_INTERFACE).setPackage(AppleMusicRequest.PLAYER),entry);
+        }
+        MockTransport.onMediaId=()->{
+            if(s.sound.controller==AlternateAlarmPlayer.second)selectedSong(AlternateAlarmPlayer.second);
+        };
+    }
+    @Test @Config(shadows=AlternateAlarmPlayer.class)
+    public void registeredSongTriesAnotherAppleServiceWhenTheFirstIgnoresSelection(){
+        prepareAlternateAlarmPlayers();
+        start(pinned());advance(11400);
+        assertEquals(2,AlternateAlarmPlayer.connections);assertSongAudible(AlternateAlarmPlayer.second);
+        s.finishAlarm(false);
+    }
+    @Test @Config(shadows=AlternateAlarmPlayer.class)
+    public void lostAppleBrowserCanReconnectWhileAnAlarmIsAlreadyPlaying(){
+        prepareAlternateAlarmPlayers();
+        MockTransport.onMediaId=()->selectedSong(s.sound.controller);
+        start(pinned());advance(3600);
+        assertSongAudible(AlternateAlarmPlayer.first);assertEquals(1,AlternateAlarmPlayer.connections);
+        Shadows.shadowOf(c.getSystemService(MediaSessionManager.class)).clearControllers();
+        setState(AlternateAlarmPlayer.first,PlaybackState.STATE_STOPPED);
+        AlternateAlarmPlayer.active.onConnectionSuspended();
+        advance(9500);
+        assertEquals(2,AlternateAlarmPlayer.connections);assertSongAudible(AlternateAlarmPlayer.second);
+        s.finishAlarm(false);
+    }
+    @Test @Config(shadows=MultipleAlarmLibraries.class)
+    public void quickSecondAppleLibraryResolvesBeforeAnyUnverifiedNameSearch(){
+        secondLibraryAlarm(false);
+        assertEquals(0,MockTransport.searches);
+    }
+    @Implements(android.media.browse.MediaBrowser.class)
+    public static class SlowSecondAlarmLibrary extends DelayedLibrary {
+        static int connections;
+        static ComponentName first;
+        ComponentName service;
+        boolean abandoned;
+        @Implementation @Override protected void __constructor__(Context context,ComponentName component,
+                android.media.browse.MediaBrowser.ConnectionCallback callback,Bundle hints){
+            super.__constructor__(context,component,callback,hints);service=component;
+        }
+        @Implementation @Override protected void connect(){
+            connections++;
+            if(first==null)first=service;
+            if(first.equals(service))return;
+            new Handler(Looper.getMainLooper()).postDelayed(()->{
+                if(abandoned)return;
+                connected=true;
+                Shadows.shadowOf(RuntimeEnvironment.getApplication().getSystemService(MediaSessionManager.class)).addController(player);
+                connection.onConnected();
+            },2700);
+        }
+        @Implementation @Override protected void disconnect(){abandoned=true;super.disconnect();}
+    }
+    @Test @Config(shadows=SlowSecondAlarmLibrary.class)
+    public void delayedSecondAppleServiceGetsItsOwnConnectionWindow(){
+        SlowSecondAlarmLibrary.first=null;SlowSecondAlarmLibrary.connections=0;
+        prepareAlternateAlarmPlayers();DelayedLibrary.player=AlternateAlarmPlayer.second;
+        var phone=DelayedLibrary.player;
+        MockTransport.onMediaId=()->selectedSong(phone);
+        start(alarm("朝"));advance(12500);
+        assertEquals(2,SlowSecondAlarmLibrary.connections);assertSongAudible(phone);s.finishAlarm(false);
+    }
+
+
+    @Test public void interruptedQueuedAppleAlarmRestartsItsOwnSongAfterLosingLocalAudio(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,4,0);
+        Alarm first=pinned(),second=alarm("夜");
+        second.choice=new MusicChoice("夜","night-list",java.util.List.of(new MusicChoice.Track("night","夜の曲","C")));
+        Timetable.store(c,second);
+        MockTransport.onMediaId=()->selectedSong(player);
+        start(first);advance(3100);assertSongAudible(player);
+        fire(second);assertEquals(first.id,s.current.id);
+        java.util.List<String> requested=new java.util.ArrayList<>();
+        MockTransport.onMediaId=()->{
+            assertEquals(0,MockTransport.volumeAtDispatch);
+            requested.add(MockTransport.lastId);
+            meta(player,"night","夜の曲","C");setState(player,PlaybackState.STATE_PLAYING);
+        };
+        s.finishAlarm(false);advance(3400);assertEquals(second.id,s.current.id);assertSongAudible(player);
+        Shadows.shadowOf(audio).setIsMusicActive(false);
+        advance(8200);
+        assertEquals(java.util.List.of("night-list","night"),requested);
+        assertSongAudible(player);s.finishAlarm(false);advance(3500);
+        assertEquals(4,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        assertEquals(java.util.List.of("night-list","night"),requested);
+    }
+
+    @Test @Config(shadows=DroppingVolumeWrite.class)
+    public void aDroppedFinalFadeStepRetriesUntilTheMusicRouteAcceptsMaximum(){
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        int stream=AudioManager.STREAM_MUSIC,max=audio.getStreamMaxVolume(stream);
+        audio.setStreamVolume(stream,3,0);MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockTransport.onMediaId=()->selectedSong(player);
+        DroppingVolumeWrite.streamToDrop=stream;DroppingVolumeWrite.levelToDrop=max;
+        try{
+            start(pinned());advance(2350);
+            assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+            assertTrue(audio.getStreamVolume(stream)>0 && audio.getStreamVolume(stream)<max);
+        }finally{DroppingVolumeWrite.streamToDrop=-1;}
+        advance(3500);assertSongAudible(player);
+        audio.setStreamVolume(stream,2,0);advance(3300);
+        assertEquals("manual change after an acknowledged fade",2,audio.getStreamVolume(stream));
+        s.finishAlarm(false);assertEquals(3,audio.getStreamVolume(stream));
+    }
+
+    @Test @Config(shadows=DroppingVolumeWrite.class)
+    public void fallbackRetriesAnIgnoredMaximumLevelOnAnAlreadyAudibleAlarmStream(){
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        int stream=AudioManager.STREAM_ALARM,max=audio.getStreamMaxVolume(stream);
+        audio.setStreamVolume(stream,1,0);DroppingVolumeWrite.streamToDrop=stream;
+        DroppingVolumeWrite.levelToDrop=max;
+        try{
+            start(alarm(""));advance(600);assertEquals(WakeAudio.Result.TONE,s.sound.state);
+            assertEquals(1,audio.getStreamVolume(stream));
+        }finally{DroppingVolumeWrite.streamToDrop=-1;}
+        advance(3300);assertEquals(max,audio.getStreamVolume(stream));
+        audio.setStreamVolume(stream,2,0);advance(3300);assertEquals(2,audio.getStreamVolume(stream));
+        s.finishAlarm(false);assertEquals(1,audio.getStreamVolume(stream));
+    }
+
+    @Test public void boundedRetryOfInterruptedAppleOutputFallsBackWhileTheAlarmCanStillRing(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);AudioManager audio=c.getSystemService(AudioManager.class);
+        MockTransport.onMediaId=()->selectedSong(player);
+        start(pinned());advance(3500);assertSongAudible(player);
+        int[] retries={0};
+        MockTransport.onMediaId=()->{
+            assertEquals("track1",MockTransport.lastId);assertEquals(0,MockTransport.volumeAtDispatch);
+            retries[0]++;setState(player,PlaybackState.STATE_BUFFERING);
+        };
+        Shadows.shadowOf(audio).setIsMusicActive(false);
+        advance(10500);assertEquals(1,retries[0]);assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        assertNotNull(s.sound.tone);assertTrue(s.sound.tone.isPlaying());s.finishAlarm(false);
+    }
+
+    @Test @Config(shadows=DroppingVolumeWrite.class)
+    public void aPersistentMediaVolumeCeilingIsAcceptedAfterBoundedRetries(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        AudioManager audio=c.getSystemService(AudioManager.class);int stream=AudioManager.STREAM_MUSIC;
+        MockTransport.onMediaId=()->selectedSong(player);
+        int max=audio.getStreamMaxVolume(stream);DroppingVolumeWrite.streamToDrop=stream;DroppingVolumeWrite.levelToDrop=max;
+        try{start(pinned());advance(11000);}finally{DroppingVolumeWrite.streamToDrop=-1;}
+        int limited=audio.getStreamVolume(stream);
+        assertTrue(limited>0 && limited<max);advance(3100);
+        assertEquals(limited,audio.getStreamVolume(stream));assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        s.finishAlarm(false);
+    }
+
+    @Test public void delayedAppleRecoveryCannotStartOverTheLocalToneLateInTheOccurrence(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockTransport.onMediaId=()->selectedSong(player);
+        start(pinned());advance(45500);assertSongAudible(player);
+        MockTransport.onMediaId=()->setState(player,PlaybackState.STATE_BUFFERING);
+        Shadows.shadowOf(c.getSystemService(AudioManager.class)).setIsMusicActive(false);
+        advance(10500);assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        int pauses=MockTransport.pauses;
+        selectedSong(player);advance(1600);
+        assertTrue("pause the delayed targeted response while the local tone rings",MockTransport.pauses>pauses);
+        assertTrue(s.sound.tone.isPlaying());s.finishAlarm(false);
+    }
+
+    @Test public void stoppingDuringRecoveryCancelsTheLateTargetedAppleResponse(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockTransport.onMediaId=()->selectedSong(player);
+        start(pinned());advance(3500);assertSongAudible(player);
+        MockTransport.onMediaId=()->setState(player,PlaybackState.STATE_BUFFERING);
+        Shadows.shadowOf(c.getSystemService(AudioManager.class)).setIsMusicActive(false);
+        advance(4000);assertEquals(WakeAudio.Result.WAITING,s.sound.state);
+        s.finishAlarm(false);int pauses=MockTransport.pauses;
+        selectedSong(player);advance(1400);assertTrue(MockTransport.pauses>pauses);assertNull(s.current);
+    }
+
+    @Test public void matchingAppleMediaIdsDistinguishDuplicateRecordingsInARegisteredPlaylist(){
+        MediaController player=apple(PlaybackState.STATE_PLAYING);
+        MusicChoice choice=new MusicChoice("ライブとスタジオ","",java.util.List.of(
+                new MusicChoice.Track("studio","朝の曲","歌手"),new MusicChoice.Track("live","朝の曲","歌手")));
+        meta(player,"live","朝の曲","歌手");
+        assertEquals(1,choice.index(player));
+        meta(player,"contextual","朝の曲","歌手");
+        assertEquals("ambiguous version",MusicChoice.PENDING,choice.index(player));
+        meta(player,"contextual","2曲目","B");
+        assertEquals("a unique contextual match still works",1,myList().index(player));
+        meta(player,"track1","2曲目","B");
+        assertTrue("one song's ID and another song's labels are incomplete",myList().index(player)<0);
+    }
+
+    @Test public void queueRetrySelectsTheRequestedRecordingWhenAnIdenticallyNamedVersionComesFirst(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockController shadow=org.robolectric.shadow.api.Shadow.extract(player);
+        MusicChoice live=new MusicChoice("ライブ","",java.util.List.of(new MusicChoice.Track("live","朝の曲","歌手")));
+        shadow.queue=java.util.List.of(queueItem("studio","朝の曲",8),queueItem("live","朝の曲",23));
+        assertEquals(23,live.queueId(player,0));
+        shadow.queue=java.util.List.of(queueItem("contextA","朝の曲",8),queueItem("contextB","朝の曲",23));
+        assertEquals(MediaSession.QueueItem.UNKNOWN_ID,live.queueId(player,0));
+        shadow.queue=java.util.List.of(queueItem("contextA","朝の曲",8));
+        assertEquals(8,live.queueId(player,0));
+        MusicChoice both=new MusicChoice("ライブとスタジオ","",java.util.List.of(live.tracks.get(0),
+                new MusicChoice.Track("studio","朝の曲","歌手")));
+        shadow.queue=java.util.List.of(queueItem("studio","朝の曲",8));
+        assertEquals("a known other recording is never a catalog alias",MediaSession.QueueItem.UNKNOWN_ID,both.queueId(player,0));
+    }
+
+    @Test public void twoAlarmsCanDistinguishIdenticallyTitledLibrarySongsByArtist(){
+        var entries=new java.util.ArrayList<android.media.browse.MediaBrowser.MediaItem>();
+        for(String artist:new String[]{"A","B"}){
+            var desc=new MediaDescription.Builder().setTitle("朝の曲").setSubtitle(artist).setMediaId("id-"+artist).build();
+            entries.add(new android.media.browse.MediaBrowser.MediaItem(desc,android.media.browse.MediaBrowser.MediaItem.FLAG_PLAYABLE));
+        }
+        Alarm first=alarm(""),second=alarm("");
+        var firstScreen=Robolectric.buildActivity(Editor.class,new Intent(c,Editor.class).putExtra("id",first.id)).setup();
+        var secondScreen=Robolectric.buildActivity(Editor.class,new Intent(c,Editor.class).putExtra("id",second.id)).setup();
+        int chosen=0;
+        for(Editor editor:java.util.List.of(firstScreen.get(),secondScreen.get())){
+            var picker=new MusicPicker(editor);picker.show(entries);var rows=picker.dialog.getListView();
+            assertEquals("朝の曲 · A",rows.getAdapter().getItem(0).toString());
+            assertEquals("朝の曲 · B",rows.getAdapter().getItem(1).toString());
+            rows.performItemClick(null,chosen,chosen);chosen++;
+        }
+        editorButton(secondScreen.get(),"保存").performClick();
+        editorButton(firstScreen.get(),"保存").performClick();
+        MusicChoice a=Timetable.load(c,first.id).choice,b=Timetable.load(c,second.id).choice;
+        assertEquals("id-A",a.tracks.get(0).id);assertEquals("朝の曲 · A",a.label);
+        assertEquals("id-B",b.tracks.get(0).id);assertEquals("朝の曲 · B",b.label);
+        firstScreen.pause().stop().destroy();secondScreen.pause().stop().destroy();
+    }
+
+    @Test public void selectingFromAPausedHandsetQueueDoesNotRegisterAPausedTrackAsPlaying(){
+        MediaController paused=apple(PlaybackState.STATE_PAUSED);
+        meta(paused,"one","朝の曲","歌手");
+        MockController shadow=org.robolectric.shadow.api.Shadow.extract(paused);
+        shadow.queue=java.util.List.of(queueItem("one","朝の曲",3),queueItem("two","夜の曲",9));
+        var screen=Robolectric.buildActivity(Editor.class).setup();Editor editor=screen.get();
+        assertNull(MusicPicker.currentTrack(editor));
+        editorButton(editor,"Apple Musicのリストから選ぶ").performClick();
+        var rows=editor.picker.dialog.getListView();assertNotNull(rows);
+        rows.performItemClick(null,1,1);
+        editor.picker.dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        assertEquals("two",editor.choice.tracks.get(0).id);
+        assertEquals(PlaybackState.STATE_PAUSED,paused.getPlaybackState().getState());
+        screen.pause().stop().destroy();
+    }
+
+
+    @Test public void identicalStudioRecordingStaysMutedUntilTheRegisteredLiveQueueItemIsActive(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        Alarm live=alarm("ライブ");live.choice=new MusicChoice("ライブ","",java.util.List.of(
+                new MusicChoice.Track("live","朝の曲","歌手")));Timetable.store(c,live);start(live);
+        MockController shadow=org.robolectric.shadow.api.Shadow.extract(player);
+        shadow.queue=java.util.List.of(queueItem("studio","朝の曲",8),queueItem("live","朝の曲",23));
+        meta(player,"live","朝の曲","歌手");playingQueueItem(player,8);advance(2700);
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        assertEquals("another queue row owns the exact live ID",0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        playingQueueItem(player,23);advance(2700);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        s.finishAlarm(false);
+    }
+
+    @Test public void contextualPlaybackIdUsesActiveQueueToSeparateTwoRegisteredVersions(){
+        MediaController player=apple(PlaybackState.STATE_PLAYING);
+        MusicChoice both=new MusicChoice("朝","",java.util.List.of(new MusicChoice.Track("studio","朝の曲","歌手"),
+                new MusicChoice.Track("live","朝の曲","歌手")));
+        MockController shadow=org.robolectric.shadow.api.Shadow.extract(player);
+        shadow.queue=java.util.List.of(queueItem("studio","朝の曲",8),queueItem("live","朝の曲",23));
+        meta(player,"contextual","朝の曲","歌手");playingQueueItem(player,23);
+        assertEquals(1,both.startIndex(player,null));
+        playingQueueItem(player,8);assertEquals(0,both.startIndex(player,null));
+        MusicChoice live=new MusicChoice("ライブ","",java.util.List.of(both.tracks.get(1)));
+        shadow.queue=java.util.List.of(queueItem("aliasA","朝の曲",8),queueItem("aliasB","朝の曲",23));
+        assertEquals(MusicChoice.PENDING,live.startIndex(player,null));
+        shadow.queue=java.util.List.of(queueItem("aliasA","朝の曲",8));
+        assertEquals(0,live.startIndex(player,null));
+    }
+
+    @Test @Config(shadows={AlternateAlarmPlayer.class,NotificationPlayer.class})
+    public void secondBrowserCanSupplyThePlayerWithoutNotificationAccess(){
+        prepareAlternateAlarmPlayers();
+        NotificationPlayer.owner=AppleMusicRequest.PLAYER;
+        Shadows.shadowOf(c.getSystemService(NotificationManager.class)).setNotificationListenerAccessGranted(new ComponentName(c,PlaybackAccess.class),false);
+        MockTransport.onMediaId=()->{if(AlternateAlarmPlayer.connections==2)selectedSong(s.sound.controller);};
+        start(pinned());advance(11500);
+        assertFalse(s.sound.sessions.access);assertEquals(2,AlternateAlarmPlayer.connections);
+        assertSongAudible(s.sound.sessions.browserPlayer);s.finishAlarm(false);
+    }
+    @Test @Config(shadows=DelayedLibrary.class)
+    public void oldAppleLibraryCallbackAfterTheNextAlarmStartsCannotTakeItOver(){
+        openDelayedAppleLibrary();start(alarm("朝"));advance(3600);WakeAudio before=s.sound;
+        Alarm next=pinned();
+        assertTrue(Timetable.fire(c,next.id,next.due,next.due));s.sync();
+        MockTransport.onMediaId=()->selectedSong(DelayedLibrary.player);
+        s.finishAlarm(false);long stamp=s.current.ringing;
+        advance(7600);assertNotSame(before,s.sound);
+        assertEquals(next.id,s.current.id);assertEquals(stamp,s.current.ringing);
+        assertSongAudible(DelayedLibrary.player);s.finishAlarm(false);
+    }
+
+    private java.util.List<Alarm> simultaneousClocks(int count){
+        long due=now-100; if(due%60000==0)due--;
+        var alarms=new java.util.ArrayList<Alarm>();
+        for(int i=0;i<count;i++){
+            Alarm a=new Alarm("queue-"+i);a.hour=7;a.minute=30;a.due=due;
+            Timetable.install(c,a);alarms.add(a);fire(a);
+        }
+        return alarms;
+    }
+
+    @Test public void restoringTenSimultaneousClocksAfterThirtyOneMinutesPreservesLaterTurns(){
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,4);
+        var alarms=simultaneousClocks(10);assertEquals(alarms.get(0).id,s.current.id);
+        Intent stale=Shadows.shadowOf(s.action(Timetable.STOP)).getSavedIntent();
+        s.onDestroy();s=null;
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMinutes(31));
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(null,0,2);
+        assertNotNull("third clock is still inside its own turn",s.current);
+        assertEquals(alarms.get(2).id,s.current.id);
+        for(int i=2;i<10;i++){
+            assertEquals(alarms.get(i).id,s.current.id);advance(100);assertTrue(s.sound.tone.isPlaying());
+            s.onStartCommand(stale,0,i+3);assertEquals(alarms.get(i).id,s.current.id);
+            stale=Shadows.shadowOf(s.action(Timetable.STOP)).getSavedIntent();
+            s.onStartCommand(stale,0,i+20);
+        }
+        assertNull(s.current);
+    }
+
+    @Test public void deletingMiddleClockShortensDeepQueueWithoutDroppingTheCountdown(){
+        var alarms=simultaneousClocks(5);
+        Countdown timer=Countdown.read(c);assertTrue(timer.start(c,1000));advance(1000);
+        s.onStartCommand(timer.alarmIntent(c),0,3);Countdown queued=Countdown.read(c);
+        long initial=queued.soundDeadline;
+        assertTrue("timer accounts for all five clocks",initial-SystemClock.elapsedRealtime()>Duration.ofMinutes(80).toMillis());
+        assertTrue(Timetable.delete(c,alarms.get(2)));s.sync();
+        assertEquals(initial-Timetable.MAX_RING,Countdown.read(c).soundDeadline,1000d);
+        s.onDestroy();s=null;
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMinutes(61));
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(null,0,5);
+        assertNotNull(s.current);assertEquals(Countdown.ID,s.current.id);advance(100);assertTrue(s.sound.tone.isPlaying());
+        s.finishAlarm(false);assertEquals(Countdown.IDLE,Countdown.read(c).phase);assertNull(s.current);
+    }
+
+    @Test public void aRebootKeepsOnlyTheUnexpiredPartOfEachClocksQueuedTurn(){
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,4);
+        var alarms=simultaneousClocks(6);s.onDestroy();s=null;
+        // Simulate a boot just after the fourth turn has expired.
+        for(Alarm a:alarms){
+            Alarm record=Timetable.load(c,a.id);
+            record.firedWall-=3_601_000;
+            if(record.soundSince==Alarm.WAITING_FOR_SPEAKER)record.waitUntil-=3_601_000;
+            else record.soundSince-=3_601_000;
+            Timetable.store(c,record);
+        }
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,5);
+        Timetable.reconcile(c,Intent.ACTION_LOCKED_BOOT_COMPLETED);
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(null,0,1);
+        assertNotNull("fifth and sixth turns survive reboot",s.current);assertEquals(alarms.get(4).id,s.current.id);
+        s.finishAlarm(false);assertEquals(alarms.get(5).id,s.current.id);
+        s.finishAlarm(false);assertNull(s.current);
+    }
+
+    @Test public void updateDuringALegacyQueueRecoversOnlyItsRemainingClockAndTimerTurns() throws Exception{
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,4);
+        var alarms=simultaneousClocks(4);
+        Countdown timer=Countdown.read(c);assertTrue(timer.start(c,1000));advance(1000);
+        s.onStartCommand(timer.alarmIntent(c),0,3);
+        Alarm old=Timetable.load(c,alarms.get(1).id);
+        for(int i=1;i<alarms.size();i++){
+            Alarm a=Timetable.load(c,alarms.get(i).id);
+            org.json.JSONObject record=new org.json.JSONObject(a.encode());
+            record.remove("waitWindow");
+            record.put("waitUntil",old.waitUntil).put("soundDeadline",old.soundDeadline);
+            Timetable.prefs(c).edit().putString("alarm."+a.id,record.toString()).commit();
+        }
+        c.createDeviceProtectedStorageContext().getSharedPreferences("countdown",Context.MODE_PRIVATE).edit().remove("waitWindow").putLong("waitUntil",old.waitUntil)
+                .putLong("soundDeadline",old.soundDeadline).commit();
+        s.onDestroy();s=null;
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMinutes(46));
+        new Reconcile().onReceive(c,new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(null,0,4);
+        assertNotNull(s.current);assertEquals(alarms.get(3).id,s.current.id);
+        s.finishAlarm(false);assertNotNull(s.current);assertEquals(Countdown.ID,s.current.id);
+        s.finishAlarm(false);assertNull(s.current);
+    }
+
+    @Test public void aNewClockThatRestartsTheServiceJoinsBehindTheSurvivingBacklog(){
+        var alarms=simultaneousClocks(5);s.onDestroy();s=null;
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMinutes(31));
+        long stamp=System.currentTimeMillis()-100; if(stamp%60000==0)stamp--;
+        Alarm newcomer=new Alarm("late-clock");newcomer.due=stamp;
+        Timetable.install(c,newcomer);
+        s=Robolectric.buildService(RingService.class).create().get();fire(newcomer);
+        for(int i=2;i<alarms.size();i++){
+            assertEquals(alarms.get(i).id,s.current.id);s.finishAlarm(false);
+        }
+        assertNotNull(s.current);assertEquals(newcomer.id,s.current.id);s.finishAlarm(false);assertNull(s.current);
+    }
+
+    @Test public void partialQueueCannotOpenWhileItsOnlyRegisteredRecordingIsInADifferentRow(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        start(pinned());
+        MockController shadow=org.robolectric.shadow.api.Shadow.extract(player);
+        shadow.queue=java.util.List.of(recording("track1","A",7));
+        meta(player,"track1","朝の曲","A");playingQueueItem(player,5);advance(2600);
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        assertEquals("known target is row 7, while Apple reports active row 5",0,
+                audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        playingQueueItem(player,7);advance(2600);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        s.finishAlarm(false);
+    }
+
+
+    @Test public void adjacentMinutesCanUseSeparateVersionsOfTheSameSongFromTheSameNamedList(){
+        MediaController phone=apple(PlaybackState.STATE_PAUSED);
+        MockController model=org.robolectric.shadow.api.Shadow.extract(phone);
+        model.queue=java.util.List.of(queueItem("studio","朝の曲",8),queueItem("live","朝の曲",23));
+        AlarmManager bookings=c.getSystemService(AlarmManager.class);
+        String[] versions={"studio","live"};Alarm[] saved=new Alarm[2];
+        var firstSlot=ZonedDateTime.now().plusMinutes(2);
+        for(int n=0;n<2;n++){
+            var slot=firstSlot.plusMinutes(n);Alarm a=Alarm.fresh();
+            a.hour=slot.getHour();a.minute=slot.getMinute();a.days=0;a.playlist="朝";
+            a.choice=new MusicChoice(a.playlist,"",java.util.List.of(new MusicChoice.Track(versions[n],"朝の曲","歌手")));
+            assertTrue(Timetable.save(c,a));saved[n]=Timetable.load(c,a.id);
+        }
+        assertEquals(60000,saved[1].due-saved[0].due);
+        s=Robolectric.buildService(RingService.class).create().get();
+        MockTransport.onMediaId=()->{
+            String requested=MockTransport.lastId;
+            assertTrue("studio".equals(requested) || "live".equals(requested));
+            assertEquals(0,MockTransport.volumeAtDispatch);
+            meta(phone,requested,"朝の曲","歌手");playingQueueItem(phone,"studio".equals(requested)?8:23);
+        };
+        for(int n=0;n<2;n++){
+            Intent delivery=consumeAlarmBooking(bookings,saved[n]);long stamp=delivery.getLongExtra("stamp",0);
+            assertTrue(Timetable.fire(c,delivery.getStringExtra("id"),stamp,stamp));
+            s.onStartCommand(new Intent(Reconcile.RESUME_RINGING),0,1);
+            advance(n==0?3800:800);assertEquals(saved[0].id,s.current.id);assertSongAudible(phone);
+            assertEquals("studio",phone.getMetadata().getString(MediaMetadata.METADATA_KEY_MEDIA_ID));
+        }
+        Intent earlier=Shadows.shadowOf(s.action(Timetable.SNOOZE)).getSavedIntent();
+        s.onStartCommand(earlier,0,1);advance(3800);
+        s.onStartCommand(earlier,0,1);advance(800);
+        assertEquals(saved[1].id,s.current.id);assertSongAudible(phone);
+        assertEquals("live",phone.getMetadata().getString(MediaMetadata.METADATA_KEY_MEDIA_ID));
+        s.finishAlarm(false);
+        for(Alarm a:saved)consumeAlarmBooking(bookings,Timetable.load(c,a.id));
+    }
+
+
+    @Implements(MediaController.TransportControls.class)
+    public static class HandoffPause extends MockTransport {
+        @RealObject MediaController.TransportControls controls;
+        static MediaController.TransportControls first;
+        static Runnable onFirstPause;
+        static int firstPauses;
+        @Implementation @Override protected void pause(){
+            super.pause();
+            if(controls==first){
+                firstPauses++;
+                if(onFirstPause!=null)onFirstPause.run();
+            }
+        }
+    }
+
+    @Test @Config(shadows=HandoffPause.class)
+    public void advancingPreexistingWrongSongCannotBorrowTheReplacementPlayersVolume(){
+        MediaController old=apple(PlaybackState.STATE_PLAYING);meta(old,"old","前の曲","B");
+        seekable(old,PlaybackState.STATE_PLAYING,12000);
+        HandoffPause.first=old.getTransportControls();HandoffPause.firstPauses=0;HandoffPause.onFirstPause=null;
+        AudioManager audio=c.getSystemService(AudioManager.class);int stream=AudioManager.STREAM_MUSIC;
+        audio.setStreamVolume(stream,2,0);
+        start(pinned());MediaController replacement=apple(PlaybackState.STATE_PAUSED);selectedSong(replacement);
+        advance(600);seekable(old,PlaybackState.STATE_PLAYING,12600);
+        advance(1700);assertEquals("two distinct active renderers share this media stream",0,audio.getStreamVolume(stream));
+        advance(6000);assertEquals(WakeAudio.Result.TONE,s.sound.state);assertTrue(s.sound.tone.isPlaying());
+        assertEquals(0,HandoffPause.firstPauses);
+        assertEquals(2,audio.getStreamVolume(stream));s.finishAlarm(false);
+    }
+
+    @Test @Config(shadows=HandoffPause.class)
+    public void confirmedWrongRendererCanYieldToThePlayingRegisteredReplacement(){
+        MediaController commanded=apple(PlaybackState.STATE_PAUSED);
+        HandoffPause.first=commanded.getTransportControls();HandoffPause.firstPauses=0;
+        HandoffPause.onFirstPause=()->setState(commanded,PlaybackState.STATE_PAUSED);
+        MockTransport.onMediaId=()->{
+            if(s.sound.controller==commanded){
+                meta(commanded,"wrong","別の曲","B");setState(commanded,PlaybackState.STATE_PLAYING);
+            }
+        };
+        start(pinned());MediaController replacement=apple(PlaybackState.STATE_PAUSED);selectedSong(replacement);
+        advance(7000);assertSongAudible(replacement);
+        assertEquals(1,HandoffPause.firstPauses);assertEquals(PlaybackState.STATE_PAUSED,AppleSessions.state(commanded));
+        s.finishAlarm(false);
+    }
+
+    @Test @Config(shadows=HandoffPause.class)
+    public void anIgnoredPauseOfTheWrongRendererCannotRaiseBothSongsOrPreventFallback(){
+        MediaController commanded=apple(PlaybackState.STATE_PAUSED);
+        HandoffPause.first=commanded.getTransportControls();HandoffPause.firstPauses=0;HandoffPause.onFirstPause=null;
+        AudioManager audio=c.getSystemService(AudioManager.class);int stream=AudioManager.STREAM_MUSIC;
+        audio.setStreamVolume(stream,2,0);
+        MockTransport.onMediaId=()->{
+            if(s.sound.controller==commanded){
+                meta(commanded,"wrong","別の曲","B");setState(commanded,PlaybackState.STATE_PLAYING);
+            }
+        };
+        start(pinned());MediaController replacement=apple(PlaybackState.STATE_PAUSED);selectedSong(replacement);
+        for(int n=0;n<70 && s.sound.state!=WakeAudio.Result.TONE;n++){
+            advance(100);
+            if(s.sound.state!=WakeAudio.Result.TONE)assertEquals(0,audio.getStreamVolume(stream));
+        }
+        assertEquals(WakeAudio.Result.TONE,s.sound.state);assertEquals(1,HandoffPause.firstPauses);
+        assertEquals(2,audio.getStreamVolume(stream));s.finishAlarm(false);
+    }
+
+    @Test @Config(shadows=HandoffPause.class)
+    public void aManualForeignPlayerCanStopItselfAndTheVerifiedAlarmCanRecover(){
+        MediaController registered=apple(PlaybackState.STATE_PAUSED);
+        MockTransport.onMediaId=()->selectedSong(registered);start(pinned());advance(6500);assertSongAudible(registered);
+        MediaController manual=apple(PlaybackState.STATE_PLAYING);meta(manual,"private","手動の音楽","C");
+        HandoffPause.first=manual.getTransportControls();HandoffPause.firstPauses=0;HandoffPause.onFirstPause=null;
+        AudioManager audio=c.getSystemService(AudioManager.class);int stream=AudioManager.STREAM_MUSIC;
+        advance(1200);assertEquals(0,audio.getStreamVolume(stream));assertEquals(0,HandoffPause.firstPauses);
+        setState(manual,PlaybackState.STATE_PAUSED);advance(3800);assertSongAudible(registered);
+        s.finishAlarm(false);assertEquals(0,HandoffPause.firstPauses);
+    }
+
+    @Test @Config(shadows=HandoffPause.class)
+    public void briefBufferingCannotGiveTheAlarmOwnershipOfPreexistingManualPlayback(){
+        MediaController manual=apple(PlaybackState.STATE_PLAYING);meta(manual,"old","前の曲","B");
+        HandoffPause.first=manual.getTransportControls();HandoffPause.firstPauses=0;HandoffPause.onFirstPause=null;
+        start(pinned());MediaController replacement=apple(PlaybackState.STATE_PAUSED);selectedSong(replacement);
+        setState(manual,PlaybackState.STATE_BUFFERING);advance(400);setState(manual,PlaybackState.STATE_PLAYING);
+        advance(5800);assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        assertEquals(0,HandoffPause.firstPauses);s.finishAlarm(false);
+    }
+
+
+    @Test @Config(shadows=HandoffPause.class)
+    public void acknowledgedFallbackPauseMustKeepThePreexistingCompetingPlayerAlone(){
+        MediaController manual=apple(PlaybackState.STATE_PLAYING);meta(manual,"old","前の曲","B");
+        HandoffPause.first=manual.getTransportControls();HandoffPause.firstPauses=0;HandoffPause.onFirstPause=null;
+        start(pinned());MediaController replacement=apple(PlaybackState.STATE_PAUSED);selectedSong(replacement);
+        setState(manual,PlaybackState.STATE_BUFFERING);advance(400);setState(manual,PlaybackState.STATE_PLAYING);
+        for(int n=0;n<50 && s.sound.state!=WakeAudio.Result.TONE;n++)advance(100);
+        assertEquals(WakeAudio.Result.TONE,s.sound.state);assertEquals(0,HandoffPause.firstPauses);
+        setState(replacement,PlaybackState.STATE_PAUSED);advance(1400);
+        assertEquals("cooperative alarm renderer paused, leave the user's pre-existing player alone",0,HandoffPause.firstPauses);
+        s.finishAlarm(false);assertEquals(0,HandoffPause.firstPauses);
     }
 
 }

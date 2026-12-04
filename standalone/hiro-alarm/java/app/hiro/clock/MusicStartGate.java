@@ -12,6 +12,7 @@ final class MusicStartGate {
     private MediaSession.Token session;
     private MediaSession.Token priorSession;
     private long priorPosition, priorTime;
+    private float priorSpeed;
     private int track, state;
     private MediaController watchedPlayer;
     private final MediaController.Callback queueChanges=new MediaController.Callback(){
@@ -30,21 +31,41 @@ final class MusicStartGate {
         if(player==null)return;
         try{
             PlaybackState playback=player.getPlaybackState();
-            if(playback==null || playback.getPosition()<5000)return;
+            if(playback==null || playback.getPosition()<0)return;
             int previousState=playback.getState();
             if(previousState==PlaybackState.STATE_PAUSED || previousState==PlaybackState.STATE_PLAYING){
+                long position=playback.getPosition(),anchor=playback.getLastPositionUpdateTime();
+                // Some players publish position zero once and leave the clock running for the entire song.
+                if(position<5000){
+                    position=positionAt(playback,now);
+                    if(position<5000)return;
+                    anchor=now;
+                }
                 priorSession=player.getSessionToken();
-                priorPosition=playback.getPosition();
-                long anchor=playback.getLastPositionUpdateTime();
+                priorPosition=position;
+                priorSpeed=Math.max(1,forwardSpeed(playback));
                 priorTime=previousState==PlaybackState.STATE_PLAYING && anchor>0 && anchor<=now?anchor:now;
             }
         }catch(RuntimeException disconnected){/* No reliable position from this player. */}
     }
 
+    private static float forwardSpeed(PlaybackState playback){
+        float speed=playback.getPlaybackSpeed();
+        return playback.getState()==PlaybackState.STATE_PLAYING && Float.isFinite(speed) && speed>0?speed:0;
+    }
+
+    private static long positionAt(PlaybackState playback,long now){
+        long position=playback.getPosition(),anchor=playback.getLastPositionUpdateTime();
+        if(position<0 || anchor<=0 || anchor>now)return position;
+        return (long)(position+(double)(now-anchor)*forwardSpeed(playback));
+    }
+
     private boolean stillAtForeignPosition(PlaybackState playback,long now){
         if(priorSession==null || !priorSession.equals(session) || playback==null)return false;
-        long pos=playback.getPosition();
-        return pos>=priorPosition-1200 && pos<=priorPosition+(now-priorTime)+1500;
+        long low=priorPosition-1200;
+        double high=priorPosition+(double)(now-priorTime)*priorSpeed+1500;
+        long raw=playback.getPosition(),estimated=positionAt(playback,now);
+        return (raw>=low && raw<=high) || (estimated>=low && estimated<=high);
     }
 
     void prepareNewPlayer(){
