@@ -198,6 +198,54 @@ public class AlarmIntegrationTest {
         Shadows.shadowOf(ctrl).setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_MEDIA_ID,id)
             .putString(MediaMetadata.METADATA_KEY_TITLE,title).putString(MediaMetadata.METADATA_KEY_ARTIST,artist).build());
     }
+    @Test public void silencesBeforeMediaIdEvenIfAppleWasAlreadyPlaying(){
+        MediaController ctrl=apple(PlaybackState.STATE_PLAYING);
+        meta(ctrl,"old","前の曲","X");
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,6,0);
+        MockTransport.volumeAtDispatch=-1;start(pinned());
+        assertEquals(0,MockTransport.volumeAtDispatch);
+        meta(ctrl,"track1","朝の曲","A");
+        advance(408);
+        assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        advance(65);
+        int first=audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+        assertTrue(first>0 && first<audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+        advance(450);
+        assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        assertNull(s.sound.tone);
+        s.finishAlarm(false);assertEquals(6,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+    }
+    @Test public void silencePrecedesSearchAndActivityDispatch(){
+        MediaController ctrl=apple(PlaybackState.STATE_PAUSED);
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        Shadows.shadowOf(ctrl).setPlaybackState(new PlaybackState.Builder().setState(PlaybackState.STATE_PAUSED,0,0)
+            .setActions(PlaybackState.ACTION_PLAY_FROM_SEARCH).build());
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
+        MockTransport.volumeAtDispatch=-1;start(alarm("朝"));
+        assertEquals(0,MockTransport.volumeAtDispatch);
+        s.finishAlarm(false);assertEquals(5,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        setState(ctrl,PlaybackState.STATE_PAUSED);
+        start(alarm("朝"));assertFalse(s.sound.requestSent);
+        final int[] atLaunch={-1};
+        s.sound.launch(new ContextWrapper(s){
+            @Override public void startActivity(Intent intent){atLaunch[0]=audio.getStreamVolume(AudioManager.STREAM_MUSIC);}
+        },false);
+        assertEquals(0,atLaunch[0]);s.finishAlarm(false);
+        assertEquals(5,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+    }
+    @Test public void staleMetadataDuringFadeRemutesAndDismissCancelsPendingSteps(){
+        MediaController ctrl=apple(PlaybackState.STATE_PAUSED);
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,6,0);
+        start(pinned());meta(ctrl,"track1","朝の曲","A");setState(ctrl,PlaybackState.STATE_PLAYING);
+        advance(450);assertTrue(audio.getStreamVolume(AudioManager.STREAM_MUSIC)>0);
+        meta(ctrl,"stale","前の曲","X");
+        advance(80);assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        meta(ctrl,"track1","朝の曲","A");advance(140);
+        s.finishAlarm(true);advance(1200);
+        assertEquals(6,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+    }
     @Test public void exactPlaylistBeatsSameNamedSearchAndWrongArtistNeverTriggersMax(){
         MediaController ctrl=apple(PlaybackState.STATE_PAUSED);AudioManager audio=c.getSystemService(AudioManager.class);
         audio.setStreamVolume(AudioManager.STREAM_MUSIC,3,0);MockTransport.lastId=null;
@@ -299,8 +347,13 @@ public class AlarmIntegrationTest {
     }
     @Implements(MediaController.TransportControls.class)
     public static class MockTransport {
-        static int pauses; static String lastId;
-        @Implementation protected void playFromMediaId(String id,Bundle extras){lastId=id;}
+        static int pauses, volumeAtDispatch; static String lastId;
+        static void observeVolume(){
+            volumeAtDispatch=RuntimeEnvironment.getApplication().getSystemService(AudioManager.class)
+                .getStreamVolume(AudioManager.STREAM_MUSIC);
+        }
+        @Implementation protected void playFromSearch(String text,Bundle extras){observeVolume();}
+        @Implementation protected void playFromMediaId(String id,Bundle extras){observeVolume();lastId=id;}
         @Implementation protected void pause(){pauses++;}
     }
     @Test public void editorAndListOpen(){

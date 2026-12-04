@@ -49,13 +49,14 @@ final class MusicChoice {
         }catch(RuntimeException ignored){}
         return -1;
     }
-    boolean sendId(MediaController player,int index,boolean useList){
+    boolean sendId(MediaController player,int index,boolean useList,Runnable beforePlay){
         if(player==null)return false;
         String id=useList&&!listId.isEmpty()?listId:tracks.get(index).id;
         if(id.isEmpty())return false;
         try{
             PlaybackState s=player.getPlaybackState();
             if(s!=null && s.getActions()!=0 && (s.getActions() & PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)==0)return false;
+            beforePlay.run();
             player.getTransportControls().playFromMediaId(id,null);return true;
         }catch(RuntimeException ignored){return false;}
     }
