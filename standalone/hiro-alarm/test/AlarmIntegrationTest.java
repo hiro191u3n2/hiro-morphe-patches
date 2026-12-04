@@ -645,7 +645,7 @@ public class AlarmIntegrationTest {
         assertEquals(Editor.class.getName(),intent.getComponent().getClassName());
         return Robolectric.buildActivity(Editor.class,intent).setup().get();
     }
-    android.widget.Button editorButton(Editor e,String text){
+    android.widget.Button editorButton(Page e,String text){
         java.util.ArrayList<android.view.View> matches=new java.util.ArrayList<>();
         e.getWindow().getDecorView().findViewsWithText(matches,text,android.view.View.FIND_VIEWS_WITH_TEXT);
         for(android.view.View view:matches)if(view instanceof android.widget.Button &&
@@ -688,6 +688,148 @@ public class AlarmIntegrationTest {
         assertEquals(11,screen.get().hours.getValue());assertEquals(1,screen.get().minutes.getValue());
         editorButton(screen.get(),"保存").performClick();
         assertEquals("11:01",Timetable.load(c,a.id).time());
+    }
+    @Test public void widgetUsesItsOwnNextOccurrenceIncludingSnoozeAndHidesOffOrMissing(){
+        AppWidgetManager manager=AppWidgetManager.getInstance(c);
+        var host=Shadows.shadowOf(manager);
+        int w=host.createWidget(AlarmWidget.class,R.layout.widget_empty);
+        Alarm a=alarm("");a.due=now+86400000+120000;Timetable.install(c,a);
+        Alarm other=alarm("");other.due=now+60000;Timetable.install(c,other);
+        Timetable.prefs(c).edit().putString(AlarmWidget.key(w),a.id).commit();
+        AlarmWidget.update(c,manager,w);
+        android.widget.Chronometer counter=host.getViewFor(w).findViewById(R.id.hiro_alarm_remaining);
+        assertNotNull(counter);assertEquals(android.view.View.VISIBLE,counter.getVisibility());
+        assertEquals(a.due-System.currentTimeMillis(),counter.getBase()-SystemClock.elapsedRealtime(),500);
+        a.enabled=false;Timetable.save(c,a);
+        counter=host.getViewFor(w).findViewById(R.id.hiro_alarm_remaining);
+        assertEquals(android.view.View.GONE,counter.getVisibility());
+        a.enabled=true;a.due=System.currentTimeMillis();Timetable.install(c,a);
+        assertTrue(Timetable.fire(c,a.id,a.due,System.currentTimeMillis()));
+        counter=host.getViewFor(w).findViewById(R.id.hiro_alarm_remaining);
+        assertEquals(android.view.View.GONE,counter.getVisibility());
+        assertTrue(Timetable.finish(c,a.id,a.due,true,System.currentTimeMillis()));
+        counter=host.getViewFor(w).findViewById(R.id.hiro_alarm_remaining);
+        assertEquals(android.view.View.VISIBLE,counter.getVisibility());
+        assertEquals(300000,counter.getBase()-SystemClock.elapsedRealtime(),500);
+        Timetable.delete(c,Timetable.load(c,a.id));assertNull(host.getViewFor(w).findViewById(R.id.hiro_alarm_remaining));
+    }
+    @Test public void widgetCountdownTicksInTheHostAndStopsWhenAlarmHasNoDueTime(){
+        Activity host=Robolectric.buildActivity(Activity.class).setup().windowFocusChanged(true).get();
+        android.widget.FrameLayout parent=new android.widget.FrameLayout(host);
+        host.setContentView(parent);
+        long due=System.currentTimeMillis()+125000;
+        android.widget.RemoteViews rv=AlarmCard.display(c,7,30,true,due,null,null);
+        android.view.View view=rv.apply(c,parent);parent.addView(view);
+        var label=(android.widget.Chronometer)view.findViewById(R.id.hiro_alarm_remaining);
+        parent.dispatchWindowVisibilityChanged(android.view.View.VISIBLE);
+        assertTrue(label.isShown());assertTrue(label.isAttachedToWindow());
+        advance(1100);String first=label.getText().toString();assertTrue(first,first.startsWith("あと "));
+        advance(2000);assertNotEquals(first,label.getText().toString());
+        for(long expired:new long[]{0,System.currentTimeMillis()-1000}){
+            AlarmCard.display(c,7,30,true,expired,null,null).reapply(c,view);
+            assertEquals(android.view.View.GONE,label.getVisibility());
+        }
+    }
+
+    @Test public void launcherHasAlarmNameAndAnAdaptiveBlackBackground(){
+        assertEquals("アラーム",c.getApplicationInfo().loadLabel(c.getPackageManager()).toString());
+        var icon=(android.graphics.drawable.AdaptiveIconDrawable)c.getDrawable(R.drawable.clock_icon);
+        assertEquals(android.graphics.Color.BLACK,((android.graphics.drawable.ColorDrawable)icon.getBackground()).getColor());
+        assertNotNull(icon.getForeground());
+    }
+
+    @Test public void countdownListSupportsPresetsNumericInputPauseResumeAndReset(){
+        var screen=Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity list=screen.get();
+        for(int value:new int[]{10,15,30}){
+            editorButton(list,value+"分").performClick();assertEquals(value,list.countdown.minutes.getValue());
+        }
+        list.countdown.minutes.setValue(2);
+        android.widget.EditText seconds=list.countdown.seconds.findViewById(
+            c.getResources().getIdentifier("numberpicker_input","id","android"));
+        seconds.requestFocus();seconds.setText("32");
+        screen.recreate();list=screen.get();assertEquals(32,list.countdown.seconds.getValue());
+        editorButton(list,"開始").performClick();
+        Countdown timer=Countdown.read(c);assertEquals(152000,timer.duration);
+        advance(1250);editorButton(list,"一時停止").performClick();
+        long left=Countdown.read(c).remaining;assertTrue(left>=150000 && left<=150750);
+        advance(3000);screen.recreate();list=screen.get();assertEquals(left,Countdown.read(c).left());
+        editorButton(list,"再開").performClick();assertEquals(Countdown.RUNNING,Countdown.read(c).phase);
+        editorButton(list,"リセット").performClick();
+        assertEquals(2,list.countdown.minutes.getValue());assertEquals(32,list.countdown.seconds.getValue());
+        assertTrue(Shadows.shadowOf(c.getSystemService(AlarmManager.class)).getScheduledAlarms().isEmpty());
+        screen.pause().stop().destroy();
+    }
+
+    @Test public void countdownFiresThroughTheSystemAlarmWithTheListClosed(){
+        var screen=Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity list=screen.get();list.countdown.seconds.setValue(3);editorButton(list,"開始").performClick();
+        screen.pause().stop().destroy();
+        var op=Shadows.shadowOf(c.getSystemService(AlarmManager.class)).getNextScheduledAlarm();
+        assertEquals(AlarmManager.ELAPSED_REALTIME_WAKEUP,op.getType());assertTrue(op.isAllowWhileIdle());
+        assertEquals(0,op.getWindowLengthMs());assertEquals(Countdown.read(c).deadline,op.getTriggerAtMs());
+        Intent fire=Shadows.shadowOf(op.operation).getSavedIntent();assertEquals(RingService.class.getName(),fire.getComponent().getClassName());
+        advance(3000);
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(fire,0,1);
+        assertEquals(Countdown.ID,s.current.id);assertEquals(WakeAudio.Result.TONE,s.sound.state);assertNotNull(s.sound.tone);
+        Notification n=s.notification(true);assertEquals("カウントダウン終了",n.extras.getString(Notification.EXTRA_TITLE));
+        assertEquals(1,n.actions.length);assertEquals("停止",n.actions[0].title);
+        var ring=openRing();assertEquals("停止",editorButton(ring.get(),"停止").getText().toString());
+        WakeAudio audio=s.sound;
+        s.onStartCommand(Shadows.shadowOf(n.actions[0].actionIntent).getSavedIntent(),0,2);
+        assertEquals(WakeAudio.Result.ENDED,audio.state);assertNull(s.current);
+        assertEquals(Countdown.IDLE,Countdown.read(c).phase);
+        ring.pause().stop().destroy();
+    }
+
+    @Test public void staleTimerDeliveryAndDismissCannotAffectTheNextCountdown(){
+        Countdown timer=Countdown.read(c);assertTrue(timer.start(c,3000));long first=timer.generation;
+        advance(750);timer.pause(c);long left=timer.remaining;advance(6000);assertEquals(left,timer.left());
+        assertFalse(Timetable.fire(c,Countdown.ID,first,System.currentTimeMillis()));
+        assertTrue(timer.start(c,0));assertTrue(timer.generation>first);assertEquals(left,timer.left());
+        assertFalse(Timetable.fire(c,Countdown.ID,first,System.currentTimeMillis()));
+        assertFalse(Timetable.fire(c,Countdown.ID,timer.generation,System.currentTimeMillis()));
+        advance((int)left);assertTrue(Timetable.fire(c,Countdown.ID,timer.generation,System.currentTimeMillis()));
+        long stamp=Countdown.read(c).ringing;
+        assertFalse(Timetable.fire(c,Countdown.ID,timer.generation,System.currentTimeMillis()));
+        assertTrue(Timetable.finish(c,Countdown.ID,stamp,false,System.currentTimeMillis()));
+        timer=Countdown.read(c);assertTrue(timer.start(c,1000));advance(1000);
+        assertTrue(Timetable.fire(c,Countdown.ID,timer.generation,System.currentTimeMillis()));
+        assertFalse(Timetable.finish(c,Countdown.ID,stamp,false,System.currentTimeMillis()));
+    }
+
+    @Test public void countdownAndRepeatingAlarmThatExpireTogetherBothRing(){
+        Alarm regular=alarm("");regular.days=127;Timetable.store(c,regular);
+        Countdown timer=Countdown.read(c);timer.start(c,1000);advance(1000);
+        fire(regular);
+        s.onStartCommand(timer.alarmIntent(c),0,2);
+        assertEquals(regular.id,s.current.id);assertEquals(1,Timetable.all(c).size());
+        s.finishAlarm(false);assertEquals(Countdown.ID,s.current.id);
+        assertTrue(Timetable.load(c,regular.id).due>System.currentTimeMillis());
+        s.finishAlarm(false);assertNull(s.current);assertEquals(Countdown.IDLE,Countdown.read(c).phase);
+    }
+
+    @Test public void elapsedCountdownRearmsAfterClockChangeUpdateAndReboot(){
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,7);
+        Countdown timer=Countdown.read(c);timer.start(c,90000);long deadline=timer.deadline;
+        advance(12500);
+        for(String action:new String[]{Intent.ACTION_TIME_CHANGED,Intent.ACTION_TIMEZONE_CHANGED,Intent.ACTION_MY_PACKAGE_REPLACED}){
+            timer=Countdown.read(c);timer.reconcile(c,action);assertEquals(deadline,timer.deadline);
+        }
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,8);
+        timer=Countdown.read(c);timer.wallDeadline=System.currentTimeMillis()+42000;
+        timer.reconcile(c,Intent.ACTION_LOCKED_BOOT_COMPLETED);
+        assertEquals(42000,Countdown.read(c).left());
+        Countdown.read(c).reconcile(c,Intent.ACTION_BOOT_COMPLETED);assertEquals(42000,Countdown.read(c).left());
+        assertEquals(1,Shadows.shadowOf(c.getSystemService(AlarmManager.class)).getScheduledAlarms().size());
+    }
+
+    @Test public void timerBoundsZeroAndResetBeforeExpiry(){
+        Countdown timer=Countdown.read(c);assertFalse(timer.start(c,0));assertFalse(timer.start(c,Countdown.MAX_DURATION+1000));
+        assertTrue(timer.start(c,Countdown.MAX_DURATION));assertEquals("99:59:59",Countdown.format(timer.left()));
+        long old=timer.generation;timer.reset(c);assertEquals(Countdown.IDLE,Countdown.read(c).phase);
+        assertFalse(Timetable.fire(c,Countdown.ID,old,System.currentTimeMillis()));
+        assertEquals("00:00:01",Countdown.format(1));assertEquals("00:00:00",Countdown.format(0));
     }
     @Test public void editorAndListOpen(){
         MainActivity list=Robolectric.buildActivity(MainActivity.class).setup().get();assertNotNull(list.body);

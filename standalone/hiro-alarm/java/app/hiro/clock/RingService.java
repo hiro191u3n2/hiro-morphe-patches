@@ -3,7 +3,7 @@ package app.hiro.clock;
 import android.app.*;
 import android.content.*;
 import android.os.*;
-import java.util.Comparator;
+import java.util.List;
 
 public final class RingService extends Service {
     static final String CHANNEL="wake_v1";
@@ -38,14 +38,18 @@ public final class RingService extends Service {
         if(s!=null)s.handler.post(()->{if(instance==s)s.sync();});
     }
     void sync(){
-        if(current!=null && Timetable.load(this,current.id)!=null &&
-            Timetable.load(this,current.id).ringing==current.ringing)return;
+        Alarm live=current==null?null:Timetable.occurrence(this,current.id);
+        if(live!=null && live.ringing==current.ringing)return;
         clean();
         long now=System.currentTimeMillis();
-        for(Alarm a:Timetable.all(this))if(a.ringing>0 && now-a.ringing>=Timetable.MAX_RING)
-            Timetable.finish(this,a.id,a.ringing,false,now);
-        current=Timetable.all(this).stream().filter(a->a.ringing>0)
-                .min(Comparator.comparingLong(a->a.ringing)).orElse(null);
+        List<Alarm> alarms=Timetable.all(this);
+        Alarm timer=Countdown.read(this).ringingAlarm();
+        if(timer!=null)alarms.add(timer);
+        for(Alarm a:alarms){
+            if(a.ringing<=0)continue;
+            if(now-a.ringing>=Timetable.MAX_RING)Timetable.finish(this,a.id,a.ringing,false,now);
+            else if(current==null || a.ringing<current.ringing)current=a;
+        }
         if(current==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return;}
         lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"HiroAlarm:Ringing");
         lock.acquire(Timetable.MAX_RING+2000);
@@ -71,15 +75,16 @@ public final class RingService extends Service {
     }
     Notification notification(boolean show){
         PendingIntent open=PendingIntent.getActivity(this,0,ringIntent(),Timetable.FLAGS);
-        String message=current.playlist.isEmpty()?"アラーム":sound!=null && sound.state==WakeAudio.Result.TONE?
+        boolean timer=Countdown.ID.equals(current.id);
+        String message=timer?"設定した時間になりました":current.playlist.isEmpty()?"アラーム":sound!=null && sound.state==WakeAudio.Result.TONE?
             "通常音 · "+sound.fallbackReason:"Apple Music  ·  "+current.playlist;
         Notification.Builder n=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.mark)
-            .setContentTitle(current.time()+"  アラーム").setContentText(message).setContentIntent(open)
+            .setContentTitle(timer?"カウントダウン終了":current.time()+"  アラーム").setContentText(message).setContentIntent(open)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true)
-            .setOnlyAlertOnce(!show)
-            .addAction(new Notification.Action.Builder(null,"5分スヌーズ",action(Timetable.SNOOZE)).build())
-            .addAction(new Notification.Action.Builder(null,"停止",action(Timetable.STOP)).build());
+            .setOnlyAlertOnce(!show);
+        if(!timer)n.addAction(new Notification.Action.Builder(null,"5分スヌーズ",action(Timetable.SNOOZE)).build());
+        n.addAction(new Notification.Action.Builder(null,"停止",action(Timetable.STOP)).build());
         n.setFullScreenIntent(open,true);
         return n.build();
     }

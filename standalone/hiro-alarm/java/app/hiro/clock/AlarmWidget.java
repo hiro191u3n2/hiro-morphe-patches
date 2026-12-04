@@ -22,7 +22,7 @@ public final class AlarmWidget extends AppWidgetProvider {
             view.setOnClickPendingIntent(R.id.hiro_alarm_choose,PendingIntent.getActivity(c,w,pick,Timetable.FLAGS));
         }else{
             Intent i=Timetable.identity(c,AlarmWidget.class,TOGGLE,a.id,w).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,w);
-            view=AlarmCard.display(c,a.hour,a.minute,a.enabled,Timetable.editor(c,a.id),PendingIntent.getBroadcast(c,w,i,Timetable.FLAGS));
+            view=AlarmCard.display(c,a.hour,a.minute,a.enabled,a.due,Timetable.editor(c,a.id),PendingIntent.getBroadcast(c,w,i,Timetable.FLAGS));
         }
         m.updateAppWidget(w,view);
     }

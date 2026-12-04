@@ -86,14 +86,6 @@ public final class Editor extends Page {
         if(id!=null)button("削除",false,()->new AlertDialog.Builder(this).setMessage(a.time()+" のアラームを削除しますか？")
                 .setNegativeButton("キャンセル",null).setPositiveButton("削除",(d,w)->{Timetable.delete(this,a);finish();}).show());
     }
-    private NumberPicker timeWheel(String label,int max,int value){
-        NumberPicker wheel=new NumberPicker(this);
-        wheel.setMinValue(0);wheel.setMaxValue(max);wheel.setWrapSelectorWheel(true);
-        wheel.setFormatter(n->String.format(java.util.Locale.ROOT,"%02d",n));
-        wheel.setValue(value);wheel.setContentDescription(label);
-        float size=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,36,getResources().getDisplayMetrics());
-        wheel.setTextSize(size);wheel.setTextColor(WHITE);return wheel;
-    }
     private void save(String id){
         if(id!=null && Timetable.load(this,id)==null){message("このアラームは削除されました");finish();return;}
         hours.clearFocus();minutes.clearFocus();

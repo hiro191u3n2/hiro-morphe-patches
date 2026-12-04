@@ -12,12 +12,14 @@ public final class RingActivity extends Page {
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);draw();}
     void draw(){
         id=getIntent().getStringExtra("id");stamp=getIntent().getLongExtra("stamp",0);
-        Alarm a=Timetable.load(this,id);if(a==null||a.ringing!=stamp||stamp==0){finish();return;}
-        page("アラーム");space(28);body.addView(label(a.time(),64,WHITE));
+        Alarm a=Timetable.occurrence(this,id);if(a==null||a.ringing!=stamp||stamp==0){finish();return;}
+        boolean timer=Countdown.ID.equals(id);
+        page(timer?"カウントダウン終了":"アラーム");space(28);
+        body.addView(label(timer?Countdown.format(Countdown.read(this).duration):a.time(),timer?48:64,WHITE));
         if(!a.playlist.isEmpty())note("Apple Music  ·  "+a.playlist);
-        space(30);button("停止",true,()->act(Timetable.STOP));button("5分スヌーズ",false,()->act(Timetable.SNOOZE));
+        space(30);button("停止",true,()->act(Timetable.STOP));if(!timer)button("5分スヌーズ",false,()->act(Timetable.SNOOZE));
     }
-    void check(){Alarm a=Timetable.load(this,id);if(a==null||a.ringing!=stamp)finish();}
+    void check(){Alarm a=Timetable.occurrence(this,id);if(a==null||a.ringing!=stamp)finish();}
     void act(String action){
         startService(Timetable.identity(this,RingService.class,action,id,stamp));finish();
     }

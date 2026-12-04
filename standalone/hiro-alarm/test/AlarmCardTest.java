@@ -53,17 +53,24 @@ public class AlarmCardTest {
         PendingIntent edit=PendingIntent.getActivity(ctx,1,new Intent("app.hiro.clock.EDIT"),PendingIntent.FLAG_IMMUTABLE);
         PendingIntent toggle=PendingIntent.getBroadcast(ctx,2,new Intent("app.hiro.clock.TOGGLE"),PendingIntent.FLAG_IMMUTABLE);
         for(boolean enabled:new boolean[]{true,false}){
-            RemoteViews rv=AlarmCard.display(ctx,7,30,enabled,edit,toggle);
+            long delay=167*3600000L+59*60000L+59000;
+            long due=System.currentTimeMillis()+delay;
+            RemoteViews rv=AlarmCard.display(ctx,7,30,enabled,due,edit,toggle);
             View v=LayoutInflater.from(host).cloneInContext(ctx).inflate(res.getLayout(rv.getLayoutId()),null);
             rv.reapply(ctx,v);
             TextView time=v.findViewById(res.getIdentifier("hiro_alarm_time","id",pkg));
             TextView state=v.findViewById(res.getIdentifier("hiro_alarm_state","id",pkg));
-            TextClock now=v.findViewById(res.getIdentifier("hiro_clock_now_time","id",pkg));
+            Chronometer remaining=v.findViewById(res.getIdentifier("hiro_alarm_remaining","id",pkg));
             assertEquals("07:30",time.getText().toString());
             assertEquals(enabled?"オン":"オフ",state.getText().toString());
             assertEquals(enabled?0xffffffff:0xffd1d3d5,time.getCurrentTextColor());
-            assertEquals("現在 HH:mm",now.getFormat24Hour().toString());
-            now.setText("現在 12:38"); // Simulate a clock tick in this detached host view.
+            assertTrue(remaining.isCountDown());
+            assertEquals(enabled?View.VISIBLE:View.GONE,remaining.getVisibility());
+            assertEquals(enabled?delay:0,remaining.getBase()-android.os.SystemClock.elapsedRealtime(),10);
+            if(enabled){
+                assertEquals("あと %1$s",remaining.getFormat());
+                remaining.setText("あと 167:59:59"); // Largest weekly value in the smallest host.
+            }
             View toggleArea=v.findViewById(res.getIdentifier("hiro_alarm_toggle","id",pkg));
             assertTrue(toggleArea.hasOnClickListeners());
             View thumb=v.findViewById(res.getIdentifier("hiro_alarm_thumb","id",pkg));
@@ -75,18 +82,21 @@ public class AlarmCardTest {
                 v.layout(0,0,w,h);
                 ViewGroup root=(ViewGroup)v;
                 android.graphics.Rect digits=bounds(root,time),track=bounds(root,thumb);
-                android.graphics.Rect clock=bounds(root,now),label=bounds(root,state);
+                android.graphics.Rect clock=bounds(root,remaining),label=bounds(root,state);
                 assertTrue("primary row height "+size[1]+" density "+d+" digits "+digits+" switch "+track+" clock "+clock+" label "+label,digits.height()>=track.height());
                 assertEquals("switch centered on time "+size[1],digits.exactCenterY(),track.exactCenterY(),1);
                 assertEquals("time content centered",android.view.Gravity.CENTER_VERTICAL,
                     time.getGravity() & android.view.Gravity.VERTICAL_GRAVITY_MASK);
-                assertEquals("lower row aligned",clock.exactCenterY(),label.exactCenterY(),1);
+                if(enabled)assertEquals("lower row aligned",clock.exactCenterY(),label.exactCenterY(),1);
+                assertEquals("label stays under switch",track.exactCenterX(),label.exactCenterX(),1);
                 android.graphics.Rect ink=new android.graphics.Rect();
                 time.getPaint().getTextBounds("07:30",0,5,ink);
                 float inkCenter=digits.top+time.getBaseline()+ink.exactCenterY();
                 assertEquals("switch and visible digits",inkCenter,track.exactCenterY(),Math.max(2*d,time.getTextSize()*0.09f));
-                assertTrue("current time fits",now.getPaint().measureText(now.getText().toString())<=clock.width()+1);
-                assertTrue("separate primary and secondary rows",digits.bottom<=clock.top+1);
+                if(enabled){
+                    assertTrue("remaining time fits "+size[0],remaining.getPaint().measureText(remaining.getText().toString())<=clock.width()+1);
+                    assertTrue("separate primary and secondary rows",digits.bottom<=clock.top+1);
+                }
                 assertTrue("label within card",label.bottom<=h && label.height()>0);
                 assertTrue("switch and state tappable",bounds(root,toggleArea).contains(track)
                     && bounds(root,toggleArea).contains(label));

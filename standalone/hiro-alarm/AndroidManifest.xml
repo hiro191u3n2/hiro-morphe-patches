@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.hiro.clock" android:versionCode="8" android:versionName="1.0.7">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.hiro.clock" android:versionCode="9" android:versionName="1.0.8">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
@@ -10,7 +10,7 @@
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <queries><package android:name="com.apple.android.music"/></queries>
-    <application android:theme="@style/ClockTheme" android:label="Hiroアラーム" android:icon="@drawable/clock_icon" android:allowBackup="false" android:supportsRtl="true">
+    <application android:theme="@style/ClockTheme" android:label="@string/app_name" android:icon="@drawable/clock_icon" android:roundIcon="@drawable/clock_icon" android:allowBackup="false" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
@@ -30,7 +30,7 @@
             </intent-filter>
         </receiver>
         <service android:name=".RingService" android:exported="false" android:directBootAware="true" android:foregroundServiceType="mediaPlayback"/>
-        <service android:name=".PlaybackAccess" android:label="Hiroアラーム・Apple Musicの再生確認" android:exported="false" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+        <service android:name=".PlaybackAccess" android:label="アラーム・Apple Musicの再生確認" android:exported="false" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
             <meta-data android:name="android.service.notification.default_filter_types" android:value="ongoing"/>
             <meta-data android:name="android.service.notification.disabled_filter_types" android:value="conversations|alerting|silent"/>

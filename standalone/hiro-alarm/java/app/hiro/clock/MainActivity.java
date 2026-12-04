@@ -11,12 +11,21 @@ import android.widget.*;
 
 public final class MainActivity extends Page {
     boolean registered;
-    final BroadcastReceiver updates=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){draw();}};
-    @Override protected void onCreate(Bundle b){super.onCreate(b);}
+    CountdownPanel countdown;
+    final BroadcastReceiver updates=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){
+        if(i.getBooleanExtra(Countdown.ID,false))countdown.refresh(false);else draw();
+    }};
+    @Override protected void onCreate(Bundle b){
+        super.onCreate(b);
+        countdown=new CountdownPanel(this,b==null?-1:b.getLong("timerDraft",-1));
+    }
+    @Override protected void onSaveInstanceState(Bundle b){
+        super.onSaveInstanceState(b);b.putLong("timerDraft",countdown.draft());
+    }
     @Override protected void onResume(){super.onResume();if(RingService.instance==null)new AlarmVolume(this).restore();draw();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;}
-    @Override protected void onPause(){if(registered){unregisterReceiver(updates);registered=false;}super.onPause();}
+    @Override protected void onPause(){countdown.hide();if(registered){unregisterReceiver(updates);registered=false;}super.onPause();}
     void draw(){
-        page("Hiroアラーム");
+        page(getString(R.string.app_name));
         if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){
             note("アラームの停止・スヌーズを通知に表示します。");
             button("アラーム通知を許可",false,()->{
@@ -48,6 +57,7 @@ public final class MainActivity extends Page {
             sw.setMinHeight(dp(48));sw.setOnCheckedChangeListener((v,on)->{a.enabled=on;Timetable.save(this,a);});row.addView(sw);space(8);
         }
         button("＋  アラームを追加",true,()->startActivity(new Intent(this,Editor.class)));
+        space(16);countdown.attach();
         if(!WakeAudio.hasAccess(this)){
             space(12);note("Apple Musicの再生確認と停止に「通知へのアクセス」を使います。通知本文は読み取りません。");
             button("Apple Musicの再生確認を許可",false,()->launchSettings(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));

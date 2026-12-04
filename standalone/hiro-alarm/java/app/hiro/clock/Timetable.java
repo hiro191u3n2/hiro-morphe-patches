@@ -18,6 +18,9 @@ final class Timetable {
         if(raw==null)return null;
         try{return Alarm.decode(id,raw);}catch(JSONException e){return null;}
     }
+    static Alarm occurrence(Context c,String id) {
+        return Countdown.ID.equals(id)?Countdown.read(c).ringingAlarm():load(c,id);
+    }
     static List<Alarm> all(Context c) {
         ArrayList<Alarm> list=new ArrayList<>();
         for(String k:prefs(c).getAll().keySet())if(k.startsWith("alarm.")){
@@ -60,12 +63,14 @@ final class Timetable {
         cancel(c,a);prefs(c).edit().remove("alarm."+a.id).commit();changed(c);
     }
     static boolean fire(Context c,String id,long stamp,long now){
+        if(Countdown.ID.equals(id))return Countdown.read(c).fire(c,stamp,now);
         Alarm a=load(c,id);
         if(a==null||!a.enabled||stamp<=0||a.due!=stamp||a.ringing!=0)return false;
         if(now+1000<stamp){install(c,a);return false;}
         a.due=0;a.ringing=stamp;store(c,a);changed(c);return true;
     }
     static boolean finish(Context c,String id,long stamp,boolean snooze,long now){
+        if(Countdown.ID.equals(id))return !snooze && Countdown.read(c).dismiss(c,stamp);
         Alarm a=load(c,id); if(a==null||a.ringing!=stamp||stamp<=0)return false;
         a.ringing=0;a.snoozed=snooze;
         if(snooze)a.due=now+FIVE_MINUTES;
@@ -98,7 +103,10 @@ final class Timetable {
     }
     static void changed(Context c) {
         AlarmWidget.refresh(c);
+        notifyScreens(c,false);
+    }
+    static void notifyScreens(Context c,boolean countdownOnly) {
         RingService.postSync();
-        c.sendBroadcast(new Intent("app.hiro.clock.CHANGED").setPackage(c.getPackageName()));
+        c.sendBroadcast(new Intent("app.hiro.clock.CHANGED").putExtra(Countdown.ID,countdownOnly).setPackage(c.getPackageName()));
     }
 }

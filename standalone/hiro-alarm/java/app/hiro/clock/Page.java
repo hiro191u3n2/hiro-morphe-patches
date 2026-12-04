@@ -49,6 +49,14 @@ abstract class Page extends Activity {
         b.setTextColor(primary?0xff052420:WHITE);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(primary?MINT:DARK));
         b.setMinHeight(dp(50));b.setOnClickListener(v->r.run());return b;
     }
+    NumberPicker timeWheel(String label,int max,int value){
+        NumberPicker wheel=new NumberPicker(this);
+        wheel.setMinValue(0);wheel.setMaxValue(max);wheel.setWrapSelectorWheel(true);
+        wheel.setFormatter(n->String.format(java.util.Locale.ROOT,"%02d",n));
+        wheel.setValue(value);wheel.setContentDescription(label);
+        float size=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,36,getResources().getDisplayMetrics());
+        wheel.setTextSize(size);wheel.setTextColor(WHITE);return wheel;
+    }
     void note(String text){TextView n=label(text,14,GRAY);n.setPadding(0,dp(4),0,dp(6));body.addView(n);}
     void message(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
 }
