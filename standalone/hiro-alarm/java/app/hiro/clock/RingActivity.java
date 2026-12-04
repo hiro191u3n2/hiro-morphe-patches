@@ -10,7 +10,7 @@ public final class RingActivity extends Page {
     private WakeFace wake;
     private String displayedPlaylist;
     final BroadcastReceiver updates=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){check();}};
-    @Override protected void onCreate(Bundle b){super.onCreate(b);setShowWhenLocked(true);setTurnScreenOn(true);draw(getIntent());}
+    @Override protected void onCreate(Bundle b){super.onCreate(b);draw(getIntent());}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);draw(i);retryIfRequested();}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);
         if(focused){
@@ -36,14 +36,23 @@ public final class RingActivity extends Page {
             return;
         }
         boolean sameOccurrence=nextId.equals(id) && nextStamp==stamp;
+        if(target.getBooleanExtra(AlarmScreenWake.AUTOMATIC,false) && AlarmScreenWake.dismissed(this,a)){
+            // SystemUI might have dispatched this launch before the user unlocked or
+            // turned the screen off. A deliberate tap uses a separate PendingIntent.
+            boolean manualControls=registered && !getIntent().getBooleanExtra(AlarmScreenWake.AUTOMATIC,false);
+            if(id==null || (sameOccurrence && Page.foreground()!=this && !manualControls))finish();else check();
+            return;
+        }
         setIntent(target);
+        // A late automatic launch must pass the occurrence and dismissal checks before
+        // this task asks WindowManager to turn the display on.
+        setShowWhenLocked(true);setTurnScreenOn(true);
         // SystemUI can deliver the same full-screen intent twice. Preserve the
         // stop gesture and keyboard/accessibility focus on the existing controls.
         if(sameOccurrence && a.playlist.equals(displayedPlaylist)){updateMusicStatus();return;}
         id=nextId;stamp=nextStamp;displayedPlaylist=a.playlist;
         boolean timer=Countdown.ID.equals(id);
         if(!timer && !sameOccurrence){
-            setShowWhenLocked(true);setTurnScreenOn(true);
             getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON |
                     android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
                     android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -100,7 +109,12 @@ public final class RingActivity extends Page {
         if(!handoff)finish();
     }
     @Override protected void onStart(){super.onStart();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;check();}
-    @Override protected void onStop(){if(registered){unregisterReceiver(updates);registered=false;}super.onStop();}
+    @Override protected void onStop(){
+        if(registered){unregisterReceiver(updates);registered=false;}
+        setTurnScreenOn(false);
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        super.onStop();
+    }
     void showHandoff(Alarm alarm){draw(RingService.ringIntent(this,alarm));}
     boolean shows(String alarmId,long occurrence){return alarmId.equals(id) && occurrence==stamp;}
     boolean requestApplePlayback(Intent request,java.util.function.BooleanSupplier prepareVolume){

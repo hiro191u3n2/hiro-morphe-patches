@@ -3,6 +3,8 @@ package app.hiro.clock;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.media.AudioManager;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.SparseArray;
@@ -14,17 +16,31 @@ final class AlarmVolume {
     private static final int QUIET_FLAGS = AudioManager.FLAG_REMOVE_SOUND_AND_VIBRATE;
     private static final int FADE_STEPS = 5;
     private static final Handler handler=new Handler(Looper.getMainLooper());
+    private static final String PORT_SESSION=java.util.UUID.randomUUID().toString();
     private static final SparseArray<Runnable> pendingRestores=new SparseArray<>(2);
     private final SharedPreferences prefs, recoveryPrefs;
     private final AudioManager audio;
     private final SparseIntArray partialMaximumWrites=new SparseIntArray(2);
+    private final SparseArray<String> activeOutputs=new SparseArray<>(2);
+    private String mutedMusicOutput;
     private int musicStep;
 
     AlarmVolume(Context c){
         Context storage=c.createDeviceProtectedStorageContext();
         prefs=storage.getSharedPreferences("ring_volume",Context.MODE_PRIVATE);
         recoveryPrefs=storage.getSharedPreferences("ring_volume_recovery",Context.MODE_PRIVATE);
-        audio=c.getSystemService(AudioManager.class);
+        audio=c.getApplicationContext().getSystemService(AudioManager.class);
+        discardOldPorts(prefs);discardOldPorts(recoveryPrefs);
+    }
+    private static void discardOldPorts(SharedPreferences storage){
+        SharedPreferences.Editor removed=null;
+        for(String key:storage.getAll().keySet()){
+            if(key.contains(".port.") && !key.contains(".port."+PORT_SESSION+".")){
+                if(removed==null)removed=storage.edit();
+                removed.remove(key);
+            }
+        }
+        if(removed!=null)removed.apply();
     }
 
     private static void cancelRestore(int stream){
@@ -35,19 +51,100 @@ final class AlarmVolume {
         }
     }
 
+    // Android's public stream APIs read/write the currently routed output.
+    private String outputKey(int stream){
+        String prefix=Integer.toString(stream);
+        try{
+            AudioAttributes attributes=new AudioAttributes.Builder().setLegacyStreamType(stream).build();
+            java.util.TreeSet<String> routes=new java.util.TreeSet<>();
+            boolean temporary=false;
+            for(AudioDeviceInfo device:audio.getAudioDevicesForAttributes(attributes)){
+                int type=device.getType();
+                String address=device.getAddress();
+                boolean radio=type==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || type==AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    type==AudioDeviceInfo.TYPE_BLE_HEADSET || type==AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                    type==AudioDeviceInfo.TYPE_BLE_BROADCAST || type==AudioDeviceInfo.TYPE_HEARING_AID;
+                if(radio && (address==null || address.isEmpty() || address.contains("X") || address.equals("02:00:00:00:00:00"))){
+                    int port=device.getId();
+                    if(port<=0)return prefix+"?";
+                    temporary=true;address=port+":"+address;
+                }
+                routes.add(type+":"+address);
+            }
+            if(!routes.isEmpty()){
+                String signature=android.text.TextUtils.join("|",routes);
+                return prefix+(temporary?".port."+PORT_SESSION+".":".")+
+                    java.util.UUID.nameUUIDFromBytes(signature.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+        }catch(RuntimeException unavailable){/* Some devices do not report routing. */}
+        return prefix;
+    }
+    private boolean hasOutputBackup(int stream){
+        String prefix=stream+".";
+        for(String key:prefs.getAll().keySet())if(key.startsWith(prefix))return true;
+        for(String key:recoveryPrefs.getAll().keySet())if(key.startsWith(prefix))return true;
+        return false;
+    }
+    private String backupKey(int stream,String output){
+        String legacy=Integer.toString(stream);
+        if(output.endsWith("?"))return null;
+        if(prefs.contains(legacy) || recoveryPrefs.contains(legacy)){
+            if(output.equals(legacy) || (!prefs.contains(legacy+"unrouted") && !recoveryPrefs.contains(legacy+"unrouted")))return legacy;
+        }
+        if(legacy.equals(output) && hasOutputBackup(stream))return null;
+        return output;
+    }
     private boolean remember(int stream){
         cancelRestore(stream);
-        String key=Integer.toString(stream);
+        String output=outputKey(stream);
+        boolean changed=!output.equals(activeOutputs.get(stream));
+        if(changed){
+            activeOutputs.put(stream,output);
+            partialMaximumWrites.delete(stream);
+            if(stream==MUSIC)musicStep=0;
+        }
+        String key=backupKey(stream,output);
+        if(key==null)return false;
+        if(changed && key.equals(output) && key.contains(".")){
+            SharedPreferences backup=recoveryPrefs.contains(key)?recoveryPrefs:prefs;
+            if(backup.contains(key) && !unchangedSinceWrite(backup,key,stream))forget(backup,key);
+        }
         if(prefs.contains(key) || recoveryPrefs.contains(key))return true;
         int original=audio.getStreamVolume(stream);
         boolean muted=audio.isStreamMute(stream);
-        if(prefs.edit().putInt(key,original).putBoolean(key+"mute",muted).commit())return true;
+        if(saveOriginal(prefs,key,original,muted))return true;
         // A failed commit can still change the in-process map. Keep a durable
         // original in a separate file before raising a silent alarm stream.
-        prefs.edit().remove(key).remove(key+"mute").commit();
-        if(recoveryPrefs.edit().putInt(key,original).putBoolean(key+"mute",muted).commit())return true;
-        recoveryPrefs.edit().remove(key).remove(key+"mute").commit();
+        forget(prefs,key);
+        if(saveOriginal(recoveryPrefs,key,original,muted))return true;
+        forget(recoveryPrefs,key);
         return false;
+    }
+    private static boolean saveOriginal(SharedPreferences storage,String key,int level,boolean mute){
+        SharedPreferences.Editor e=storage.edit().putInt(key,level).putBoolean(key+"mute",mute);
+        if(!key.contains("."))e.putBoolean(key+"unrouted",true);
+        return e.commit();
+    }
+    private static void forget(SharedPreferences backup,String key){
+        backup.edit().remove(key).remove(key+"mute").remove(key+"last").remove(key+"lastMute").remove(key+"unrouted").commit();
+    }
+    private boolean newlyRoutedMuteIsAmbiguous(){
+        // An app-induced stream mute and a previously muted headset look the same.
+        return mutedMusicOutput!=null && !mutedMusicOutput.equals(outputKey(MUSIC)) && audio.isStreamMute(MUSIC);
+    }
+    private boolean unchangedSinceWrite(SharedPreferences backup,String key,int stream){
+        return backup.contains(key+"last") && backup.getInt(key+"last",-1)==audio.getStreamVolume(stream) &&
+            backup.getBoolean(key+"lastMute",false)==audio.isStreamMute(stream);
+    }
+    private void recordWrite(int stream){
+        String key=activeOutputs.get(stream);
+        if(key==null || !key.contains("."))return;
+        SharedPreferences backup=recoveryPrefs.contains(key)?recoveryPrefs:prefs;
+        if(!backup.contains(key))return;
+        int level=audio.getStreamVolume(stream);
+        boolean muted=audio.isStreamMute(stream);
+        if(backup.getInt(key+"last",-1)!=level || backup.getBoolean(key+"lastMute",!muted)!=muted)
+            backup.edit().putInt(key+"last",level).putBoolean(key+"lastMute",muted).apply();
     }
 
     void prepareMusic(){
@@ -55,6 +152,7 @@ final class AlarmVolume {
         partialMaximumWrites.delete(MUSIC);
         try{
             if(audio.isVolumeFixed())return;
+            if(newlyRoutedMuteIsAmbiguous())return;
             if(!remember(MUSIC))return;
             int start=Math.max(1,audio.getStreamMinVolume(MUSIC));
             setAudibleLevel(MUSIC,start);
@@ -72,6 +170,9 @@ final class AlarmVolume {
             if(level!=0)audio.setStreamVolume(MUSIC,0,QUIET_FLAGS);
             // The rounded media index can already be zero on a fine-volume output route.
             if(!audio.isStreamMute(MUSIC))audio.adjustStreamVolume(MUSIC,AudioManager.ADJUST_MUTE,QUIET_FLAGS);
+            if(!muted && audio.isStreamMute(MUSIC) && activeOutputs.get(MUSIC).contains("."))
+                mutedMusicOutput=activeOutputs.get(MUSIC);
+            recordWrite(MUSIC);
             return audio.isStreamMute(MUSIC) || audio.getStreamVolume(MUSIC)==0;
         }catch(RuntimeException unavailable){return false;}
     }
@@ -80,6 +181,7 @@ final class AlarmVolume {
     boolean raiseSelectedMusic(){
         try{
             if(audio.isVolumeFixed())return false;
+            if(newlyRoutedMuteIsAmbiguous())return false;
             if(!remember(MUSIC))return false;
             if(musicStep==FADE_STEPS && audio.getStreamVolume(MUSIC)>0 && !audio.isStreamMute(MUSIC))return false;
             int next=Math.min(FADE_STEPS,musicStep+1);
@@ -100,10 +202,16 @@ final class AlarmVolume {
         audio.setStreamVolume(stream,level,QUIET_FLAGS);
         if(level>0 && audio.isStreamMute(stream))
             audio.adjustStreamVolume(stream,AudioManager.ADJUST_UNMUTE,QUIET_FLAGS);
+        if(stream==MUSIC && !audio.isStreamMute(MUSIC))mutedMusicOutput=null;
+        recordWrite(stream);
     }
 
     boolean audible(int stream){
-        try{return audio.getStreamVolume(stream)>0 && !audio.isStreamMute(stream);}
+        try{
+            String previous=activeOutputs.get(stream);
+            return (previous==null || previous.equals(outputKey(stream))) &&
+                audio.getStreamVolume(stream)>0 && !audio.isStreamMute(stream);
+        }
         catch(RuntimeException unavailable){return false;}
     }
 
@@ -128,24 +236,31 @@ final class AlarmVolume {
         }catch(RuntimeException unavailable){return false;}
     }
 
-    void restore(int stream){restore(stream,0);}
+    void restore(int stream){restore(stream,0,null);}
 
-    private void restore(int stream,int attempt){
+    private void restore(int stream,int attempt,String retrying){
         cancelRestore(stream);
         if(stream==MUSIC)musicStep=0;
-        String key=Integer.toString(stream);
-        SharedPreferences backup=recoveryPrefs.contains(key)?recoveryPrefs:prefs;
-        if(!backup.contains(key))return;
+        String output=outputKey(stream);
+        String key=backupKey(stream,output);
+        String previous=activeOutputs.get(stream);
+        activeOutputs.remove(stream);
+        SharedPreferences backup=key!=null && recoveryPrefs.contains(key)?recoveryPrefs:prefs;
+        if(key==null || !backup.contains(key)){retryOtherOutputs(stream,attempt);return;}
         int level;
         boolean mute;
         try{
             level=backup.getInt(key,0);
             mute=backup.getBoolean(key+"mute",false);
         }catch(ClassCastException invalidBackup){
-            backup.edit().remove(key).remove(key+"mute").commit();
-            return;
+            forget(backup,key);
+            retryOtherOutputs(stream,attempt);return;
         }
         try{
+            if(!key.equals(retrying) && key.contains(".") && !key.equals(previous) && !unchangedSinceWrite(backup,key,stream)){
+                // A user or the returning device chose a different setting while disconnected.
+                forget(backup,key);retryOtherOutputs(stream,attempt);return;
+            }
             audio.setStreamVolume(stream,level,QUIET_FLAGS);
             if(mute!=audio.isStreamMute(stream)){
                 audio.adjustStreamVolume(stream,mute?AudioManager.ADJUST_MUTE:AudioManager.ADJUST_UNMUTE,QUIET_FLAGS);
@@ -153,15 +268,21 @@ final class AlarmVolume {
             }
             int actual=audio.getStreamVolume(stream);
             if(mute==audio.isStreamMute(stream) && (actual==level || (mute && actual==0))){
-                backup.edit().remove(key).remove(key+"mute").commit();
-                return;
+                forget(backup,key);
+                retryOtherOutputs(stream,attempt);return;
             }
         }catch(RuntimeException unavailable){/* Keep the pre-alarm value until Android applies it. */}
-        if(attempt<3){
-            Runnable retry=()->restore(stream,attempt+1);
-            pendingRestores.put(stream,retry);
-            handler.postDelayed(retry,250L<<attempt);
-        }
+        retry(stream,attempt,key);
+    }
+    private void retryOtherOutputs(int stream,int attempt){
+        if(hasOutputBackup(stream))retry(stream,attempt,null);
+    }
+    private void retry(int stream,int attempt,String key){
+        if(attempt>=3)return;
+        // Later reconnects are also checked on the next app open or alarm.
+        Runnable retry=()->restore(stream,attempt+1,key);
+        pendingRestores.put(stream,retry);
+        handler.postDelayed(retry,250L<<attempt);
     }
     void restore(){restore(MUSIC);restore(AudioManager.STREAM_ALARM);}
 }

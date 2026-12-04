@@ -66,7 +66,7 @@ final class WakeAudio {
     boolean requestSent, triedScreen, searchActivityStarted, bundled, loading;
     long searchActivityAt=-1;
     boolean musicActiveAtStart;
-    long sentAt, lastIdAt, mutedAt=-1;
+    long sentAt, lastIdAt, lastPlaybackAt, mutedAt=-1;
     String fallbackReason="";
     long started, lostAt;
     final Runnable poll=this::inspect;
@@ -207,10 +207,14 @@ final class WakeAudio {
         return AppleSessions.state(c)==PlaybackState.STATE_PLAYING;
     }
     private void sent(){
-        if(!requestSent){sentAt=SystemClock.elapsedRealtime();resumeTried=false;}
+        lastPlaybackAt=SystemClock.elapsedRealtime();
+        if(!requestSent){sentAt=lastPlaybackAt;resumeTried=false;}
         requestSent=true;
         if(controller!=null && commandedSessions.add(controller.getSessionToken()))
             firstCommandAt=SystemClock.elapsedRealtime();
+    }
+    private long lastStartRequest(){
+        return Math.max(lastPlaybackAt,Math.max(sentAt,Math.max(searchActivityAt,coldWakeAt)));
     }
     private void sentMediaId(){
         sentId=true;lastIdAt=SystemClock.elapsedRealtime();sent();
@@ -600,9 +604,10 @@ final class WakeAudio {
                 if(playerState==PlaybackState.STATE_PAUSED){
                     resumeTried=true;
                     try{
-                        choice.sendId(controller,matched,false,()->true);
-                        if(AppleSessions.state(controller)==PlaybackState.STATE_PAUSED && selection(controller)==matched)
-                            controller.getTransportControls().play();
+                        if(choice.sendId(controller,matched,false,()->true))sent();
+                        if(AppleSessions.state(controller)==PlaybackState.STATE_PAUSED && selection(controller)==matched){
+                            controller.getTransportControls().play();sent();
+                        }
                     }catch(RuntimeException disconnected){}
                     playerState=AppleSessions.state(controller);
                     matched=selection(controller);
@@ -611,7 +616,7 @@ final class WakeAudio {
             if(!resumeTried && now-sentAt>=900 && playerState==PlaybackState.STATE_PAUSED &&
                 choice!=null && matched>=0){
                 resumeTried=true;
-                try{controller.getTransportControls().play();}catch(RuntimeException disconnected){}
+                try{controller.getTransportControls().play();sent();}catch(RuntimeException disconnected){}
                 playerState=AppleSessions.state(controller);
                 matched=selection(controller);
             }
@@ -669,8 +674,8 @@ final class WakeAudio {
         boolean fading=canOutput && !onlyOtherAudio && volume.raiseSelectedMusic();
         boolean muted=musicMuted();
         if(state==Result.TONE){
-            if(now-Math.max(started,sentAt)>LOAD_TIMEOUT+STOP_TIMEOUT)return;
-            if(requestSent && playing){pause(controller);return;}
+            if(now-Math.max(started,lastStartRequest())>LOAD_TIMEOUT+STOP_TIMEOUT)return;
+            if(requestSent && playing){pauseAndConfirm(controller,matched);return;}
         }else{
             if(!muted || !canOutput || onlyOtherAudio)mutedAt=-1;
             else if(mutedAt<0)mutedAt=now;
@@ -679,12 +684,12 @@ final class WakeAudio {
             boolean shouldBeAudible=canOutput && !muted;
             boolean confirmedIdle=state==Result.MUSIC && choice!=null && owned!=null && controller!=null &&
                 controller.getSessionToken().equals(owned.getSessionToken()) && matched==currentTrack &&
-                (playerState==PlaybackState.STATE_PAUSED || playerState==PlaybackState.STATE_STOPPED);
+                (playerState==PlaybackState.STATE_PAUSED || playerState==PlaybackState.STATE_STOPPED || playerState==PlaybackState.STATE_ERROR);
             boolean missingOutput=confirmedIdle || (canOutput && (onlyOtherAudio || (!muted && !hasLocalOutput())));
             if(missingOutput){
                 if(noOutputSince<0)noOutputSince=now;
                 boolean canRetry=state==Result.MUSIC ? !retriedInterruptedOutput : !retriedSilentPlayer;
-                if(canRetry && choice!=null && (!confirmedIdle || canRestartIdleSong()) && now-noOutputSince>=(state==Result.MUSIC?1200:2500)){
+                if(canRetry && choice!=null && (!confirmedIdle || (!onlyOtherAudio && canRestartIdleSong())) && now-noOutputSince>=(state==Result.MUSIC?1200:2500)){
                     if(state==Result.MUSIC){
                         // Recover a silent renderer or the verified song that just stopped on this handset.
                         // The preceding audio poll can be 700 ms old. Keep the local alarm
@@ -716,8 +721,8 @@ final class WakeAudio {
                 boolean startingAudio=requestSent && !musicActiveAtStart && musicActive();
                 long elapsed=now-(requestSent?sentAt:Math.max(started,Math.max(launcherAt,coldWakeAt)));
                 long timeout=loading||startingAudio||(wokePlayer && controller==null)?LOAD_TIMEOUT:START_TIMEOUT;
-                // A verified song may begin just before the ordinary startup deadline.
-                if(selectedPlaying && !intro.open)timeout+=3000;
+                // A late registered song may need a moment for local output after the mute gate opens.
+                if(selectedPlaying && (choice!=null || !intro.open))timeout+=3000;
                 if(elapsed>=timeout){
                     String reason=controller==null?(sessions.access?"Apple Musicのプレーヤーに接続できませんでした":
                         "Apple Musicの再生状態にアクセスできません"):
@@ -890,7 +895,7 @@ final class WakeAudio {
     void end(){
         if(state==Result.ENDED)return;
         intro.stopWatchingQueue();
-        long lastStart=Math.max(sentAt,Math.max(searchActivityAt,coldWakeAt));
+        long lastStart=lastStartRequest();
         boolean pending=(requestSent || coldWakeAt>=0 || searchActivityStarted) && owned==null && SystemClock.elapsedRealtime()-lastStart<LOAD_TIMEOUT;
         boolean confirmed=state==Result.MUSIC;
         state=Result.ENDED;h.removeCallbacksAndMessages(null);
@@ -900,13 +905,8 @@ final class WakeAudio {
             MediaController target=isPlaying(live)?live:owned;
             if(target==null)target=live;
             if(sessions.attributable(target)){
-                PlaybackState sample=null;
-                try{
-                    if(confirmed && owned!=null && choice!=null && target.getSessionToken().equals(owned.getSessionToken()) &&
-                            !AppleSessions.remote(target) && choice.startIndex(target,null)==currentTrack)sample=target.getPlaybackState();
-                }catch(RuntimeException disconnected){/* Still attempt the normal stop. */}
-                pause(target);
-                if(sample!=null && sample.getState()==PlaybackState.STATE_PLAYING)confirmPause(target,sample,2);
+                int track=confirmed && owned!=null && target.getSessionToken().equals(owned.getSessionToken())?currentTrack:-1;
+                pauseAndConfirm(target,track);
             }
         }
         releaseTone();
@@ -917,7 +917,15 @@ final class WakeAudio {
         volume.restore();
         disconnectBrowser();
     }
-    private void confirmPause(MediaController player,PlaybackState original,int attempts){
+    private void pauseAndConfirm(MediaController player,int track){
+        PlaybackState sample=null;
+        if(track>=0 && choice!=null)try{
+            if(!AppleSessions.remote(player) && choice.startIndex(player,null)==track)sample=player.getPlaybackState();
+        }catch(RuntimeException disconnected){/* Still attempt the normal stop. */}
+        pause(player);
+        if(sample!=null && sample.getState()==PlaybackState.STATE_PLAYING)confirmPause(player,track,sample,2);
+    }
+    private void confirmPause(MediaController player,int track,PlaybackState original,int attempts){
         h.postDelayed(()->{
             if(run!=generation)return;
             try{
@@ -926,21 +934,23 @@ final class WakeAudio {
                 if(sample==null || sample.getState()!=PlaybackState.STATE_PLAYING ||
                         sample.getLastPositionUpdateTime()!=original.getLastPositionUpdateTime() ||
                         sample.getPosition()!=original.getPosition() || AppleSessions.remote(player) ||
-                        choice.startIndex(player,null)!=currentTrack)return;
+                        choice.startIndex(player,null)!=track)return;
                 pause(player);
-                if(attempts>1)confirmPause(player,original,attempts-1);
+                if(attempts>1)confirmPause(player,track,original,attempts-1);
             }catch(RuntimeException disconnected){/* The stopped player may already be gone. */}
         },attempts==2?400:800);
     }
 
     private void pauseLateSession(long issuedAt){
-        if(!sessions.access)return;
+        if(!sessions.access && sessions.browserPlayer==null)return;
         h.postDelayed(new Runnable(){
             public void run(){
                 if(run!=generation || SystemClock.elapsedRealtime()-issuedAt>LOAD_TIMEOUT)return;
                 MediaController candidate=sessions.current(true,null,p->
                     sessions.attributable(p) && isPlaying(p) && registeredSelection(p));
-                if(candidate!=null){pause(candidate);return;}
+                if(candidate!=null){
+                    pauseAndConfirm(candidate,choice==null?-1:choice.startIndex(candidate,null));return;
+                }
                 h.postDelayed(this,350);
             }
         },350);

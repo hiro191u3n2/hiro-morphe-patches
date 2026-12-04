@@ -7,6 +7,7 @@ import android.media.session.PlaybackState;
 /** Keep an Apple Music handoff silent while its metadata can lead the actual audio. */
 final class MusicStartGate {
     private static final long SETTLE_PLAYING_MS=1600;
+    private static final long QUEUE_RECHECK_MS=2500;
     private static final long STALLED_START_MS=3000;
     private static final long SEEK_ACK_MS=850;
     private MediaSession.Token session;
@@ -20,8 +21,9 @@ final class MusicStartGate {
         @Override public void onSessionDestroyed(){verifiedQueueSession=null;}
     };
     private MediaSession.Token verifiedQueueSession;
-    private long verifiedQueueItem;
+    private long verifiedQueueItem,verifiedQueueAt;
     private int verifiedQueueTrack;
+    private MusicChoice.Track verifiedMetadata;
     private long since, seekAt=-1, previousAnchor;
     private boolean seekUsed;
     private final java.util.Set<MediaSession.Token> audibleRetryPlayers=new java.util.HashSet<>();
@@ -83,7 +85,7 @@ final class MusicStartGate {
         watchedPlayer=null;
     }
 
-    boolean sameVerifiedQueue(MediaController player,long item,int selected){
+    boolean sameVerifiedQueue(MediaController player,long item,int selected,MusicChoice.Track playing){
         MediaSession.Token token=player.getSessionToken();
         if(watchedPlayer==null || !token.equals(watchedPlayer.getSessionToken())){
             stopWatchingQueue();
@@ -92,14 +94,19 @@ final class MusicStartGate {
                 watchedPlayer=player;
             }catch(RuntimeException unavailable){return false;}
         }
-        return open && token.equals(verifiedQueueSession) && item==verifiedQueueItem && selected==verifiedQueueTrack;
+        // A replacement queue can be readable before Apple delivers its change callback.
+        return open && token.equals(verifiedQueueSession) && item==verifiedQueueItem && selected==verifiedQueueTrack &&
+            android.os.SystemClock.elapsedRealtime()-verifiedQueueAt<QUEUE_RECHECK_MS &&
+            playing.id.equals(verifiedMetadata.id) && playing.title.equals(verifiedMetadata.title) &&
+            playing.artist.equals(verifiedMetadata.artist);
     }
 
-    void rememberVerifiedQueue(MediaSession.Token token,long item,int selected){
+    void rememberVerifiedQueue(MediaSession.Token token,long item,int selected,MusicChoice.Track playing){
         // An Apple queue can reuse the same item ID after being replaced.
         // If its updates cannot be observed, always inspect the active entry again.
         if(watchedPlayer!=null && token.equals(watchedPlayer.getSessionToken())){
-            verifiedQueueSession=token;verifiedQueueItem=item;verifiedQueueTrack=selected;
+            verifiedQueueSession=token;verifiedQueueItem=item;verifiedQueueTrack=selected;verifiedMetadata=playing;
+            verifiedQueueAt=android.os.SystemClock.elapsedRealtime();
         }
     }
 

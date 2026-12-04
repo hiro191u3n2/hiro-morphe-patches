@@ -29,9 +29,12 @@ final class MusicChoice {
         static Track from(MediaItem item){
             return from(item.getDescription());
         }
-        static Track from(MediaDescription d){
+        static String explicitArtist(MediaDescription d){
             android.os.Bundle extras=d.getExtras();
-            String artist=extras==null?"":text(extras.getCharSequence(MediaMetadata.METADATA_KEY_ARTIST));
+            return extras==null?"":text(extras.getCharSequence(MediaMetadata.METADATA_KEY_ARTIST));
+        }
+        static Track from(MediaDescription d){
+            String artist=explicitArtist(d);
             if(artist.isEmpty())artist=text(d.getSubtitle());
             return new Track(d.getMediaId(),text(d.getTitle()),artist);
         }
@@ -80,6 +83,29 @@ final class MusicChoice {
         if(byLabel>=0)return ambiguous || familiarId?PENDING:byLabel;
         return incomplete?PENDING:DIFFERENT;
     }
+    private boolean agreesWithoutActiveNumber(Track selected,Track playing,List<QueueItem> queue){
+        boolean exact=!selected.id.isEmpty() && selected.id.equals(playing.id);
+        boolean playbackIdListed=false,selectedIdListed=false;
+        String matchingId=null;
+        for(QueueItem item:queue){
+            if(item==null)continue;
+            MediaDescription description=item.getDescription();
+            Track row=Track.from(description);
+            if(!playing.id.isEmpty() && playing.id.equals(row.id)){
+                playbackIdListed=true;
+                if(!row.title.isEmpty() && !sameLabel(row.title,selected.title))return false;
+                String artist=Track.explicitArtist(description);
+                if(!artist.isEmpty() && !selected.artist.isEmpty() && !sameLabel(artist,selected.artist))return false;
+            }
+            if(!selected.id.isEmpty() && selected.id.equals(row.id))selectedIdListed=true;
+            if(!exact && selected.matches(row)){
+                if(matchingId!=null && (row.id.isEmpty() || !row.id.equals(matchingId)))return false;
+                matchingId=row.id;
+            }
+        }
+        // Separate entries establish that these IDs are different recordings, rather than aliases.
+        return exact || !playbackIdListed || !selectedIdListed;
+    }
     int startIndex(MediaController player,MusicStartGate gate){
         if(player==null)return PENDING;
         try{
@@ -87,11 +113,25 @@ final class MusicChoice {
             int matched=index(playing);
             if(matched==DIFFERENT)return DIFFERENT;
             PlaybackState state=player.getPlaybackState();
-            if(state==null || state.getActiveQueueItemId()==QueueItem.UNKNOWN_ID)return matched;
+            if(state==null)return matched;
             long activeItem=state.getActiveQueueItemId();
+            if(activeItem==QueueItem.UNKNOWN_ID){
+                if(matched<0)return matched;
+                Track selected=tracks.get(matched);
+                if(!selected.id.isEmpty() && selected.id.equals(playing.id) &&
+                        (selected.artist.isEmpty() || !playing.artist.isEmpty()))return matched;
+            }
             android.media.session.MediaSession.Token token=player.getSessionToken();
-            if(matched>=0 && gate!=null && gate.sameVerifiedQueue(player,activeItem,matched))return matched;
-            List<QueueItem> queue=player.getQueue();
+            if(matched>=0 && gate!=null && gate.sameVerifiedQueue(player,activeItem,matched,playing))return matched;
+            List<QueueItem> queue;
+            try{queue=player.getQueue();}
+            catch(RuntimeException unavailable){return activeItem==QueueItem.UNKNOWN_ID?matched:PENDING;}
+            if(activeItem==QueueItem.UNKNOWN_ID){
+                if(queue==null || queue.isEmpty())return matched;
+                if(!agreesWithoutActiveNumber(tracks.get(matched),playing,queue))return PENDING;
+                if(gate!=null)gate.rememberVerifiedQueue(token,activeItem,matched,playing);
+                return matched;
+            }
             if(queue!=null)for(QueueItem item:queue){
                 if(item==null || item.getQueueId()!=activeItem)continue;
                 MediaDescription description=item.getDescription();
@@ -118,11 +158,10 @@ final class MusicChoice {
                 }
                 if(!queued.title.isEmpty() && !sameLabel(selected.title,queued.title))return PENDING;
                 // A subtitle can be an album. Prefer an explicit artist when the item has the same ID.
-                android.os.Bundle extras=description.getExtras();
-                String artist=extras==null?"":text(extras.getCharSequence(MediaMetadata.METADATA_KEY_ARTIST));
+                String artist=Track.explicitArtist(description);
                 if(artist.isEmpty() && (selected.id.isEmpty() || !selected.id.equals(queued.id)))artist=queued.artist;
                 if(!artist.isEmpty() && !selected.artist.isEmpty() && !sameLabel(selected.artist,artist))return PENDING;
-                if(gate!=null)gate.rememberVerifiedQueue(token,activeItem,matched);
+                if(gate!=null)gate.rememberVerifiedQueue(token,activeItem,matched,playing);
                 return matched;
             }
             if(queue!=null && matched>=0){

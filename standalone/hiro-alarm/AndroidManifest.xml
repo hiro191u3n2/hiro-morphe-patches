@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.hiro.clock" android:versionCode="41" android:versionName="1.0.40">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.hiro.clock" android:versionCode="42" android:versionName="1.0.41">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
@@ -21,7 +21,7 @@
         <activity android:name=".WidgetSetup" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/></intent-filter>
         </activity>
-        <activity android:name=".RingActivity" android:taskAffinity="app.hiro.clock.ringing" android:showWhenLocked="true" android:turnScreenOn="true" android:excludeFromRecents="true" android:exported="false" android:launchMode="singleTop" android:directBootAware="true"/>
+        <activity android:name=".RingActivity" android:taskAffinity="app.hiro.clock.ringing" android:showWhenLocked="true" android:excludeFromRecents="true" android:exported="false" android:launchMode="singleTop" android:directBootAware="true"/>
         <receiver android:name=".AlarmWidget" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget"/>

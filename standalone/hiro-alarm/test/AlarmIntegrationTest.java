@@ -2256,7 +2256,11 @@ public class AlarmIntegrationTest {
         assertTrue(Shadows.shadowOf(ring.get()).getShowWhenLocked());
         assertTrue(Shadows.shadowOf(ring.get()).getTurnScreenOn());
         assertTrue((ring.get().getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)!=0);
-        advance(31000);
+        // Sample both sides of the display timer while retaining its real Handler callback.
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofSeconds(29));
+        advance(5);
+        assertNotEquals(0,ring.get().getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        advance(1100);
         assertEquals(0,ring.get().getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         ring.pause().stop().destroy();
     }
@@ -5567,5 +5571,502 @@ public class AlarmIntegrationTest {
         c.sendBroadcast(new Intent(Intent.ACTION_SCREEN_ON));advance(0);
         page.pause().stop().destroy();
         return posted;
+    }
+    @Test public void coldAppleFireRebooksAnotherDueAppleClockWhoseDeliveryDiedBeforeSaving(){
+        Reconcile.onOpen(c);screenOff();
+        Alarm lost=alarm("先の予約"),arrived=alarm("後の予約");
+        for(Alarm alarm:new Alarm[]{lost,arrived}){
+            alarm.choice=new MusicChoice(alarm.playlist,"",java.util.List.of(new MusicChoice.Track(alarm.id,alarm.playlist,"歌手")));
+            Timetable.store(c,alarm);
+        }
+        AlarmManager bookings=c.getSystemService(AlarmManager.class);
+        Intent lostDelivery=consumeAlarmBooking(bookings,lost);
+        // The old process received the first FIRE, then died before it could save its occurrence.
+        s=Robolectric.buildService(RingService.class).create().get();s.onDestroy();
+        Intent otherDelivery=consumeAlarmBooking(bookings,arrived);
+        assertNull(bookings.getNextAlarmClock());
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockTransport.onMediaId=()->{
+            assertEquals(s.current.id,MockTransport.lastId);
+            meta(player,s.current.id,s.current.playlist,"歌手");setState(player,PlaybackState.STATE_PLAYING);
+        };
+        s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(otherDelivery,0,1);advance(3600);
+        assertEquals(arrived.id,s.current.id);assertSongAudible(player);assertNotNull(s.notification(true).fullScreenIntent);
+        Intent repaired=consumeAlarmBooking(bookings,Timetable.load(c,lost.id));
+        assertTrue(lostDelivery.filterEquals(repaired));
+        s.onStartCommand(repaired,0,2);s.finishAlarm(true);
+        advance(4100);
+        assertEquals(lost.id,s.current.id);assertSongAudible(player);assertNotNull(s.notification(true).fullScreenIntent);
+        WakeAudio original=s.sound;s.onStartCommand(lostDelivery,0,3);
+        assertSame(original,s.sound);assertEquals(lost.due,s.current.ringing);
+        s.finishAlarm(true);assertEquals(1,Timetable.load(c,arrived.id).snoozeNumber);assertEquals(1,Timetable.load(c,lost.id).snoozeNumber);
+    }
+    @Test @Config(shadows={AlarmNotificationManager.class,HandoffPause.class},
+        instrumentedPackages={"app.hiro.clock.RingService","app.hiro.clock.Timetable","app.hiro.clock.Reconcile",
+            "app.hiro.clock.RingActivity","app.hiro.clock.WakeAudio"})
+    public void staleStopFirstAfterLostSnoozeDeliveryKeepsAllElevenAppleAlarmsAndWakeScreens() throws Exception{
+        long slot=Instant.parse("2026-12-05T07:00:00Z").toEpochMilli();
+        assertTrue(SystemClock.setCurrentTimeMillis(slot-10_000));
+        grantAlarmPresentation();
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,9);
+        Alarm a=new Alarm("cold-stop-chain");ZonedDateTime local=Instant.ofEpochMilli(slot).atZone(ZoneId.systemDefault());
+        a.hour=local.getHour();a.minute=local.getMinute();a.due=slot;a.playlist="朝の曲";
+        a.choice=new MusicChoice(a.playlist,"",java.util.List.of(new MusicChoice.Track("track1",a.playlist,"A")));
+        Timetable.install(c,a);
+        AlarmManager alarms=c.getSystemService(AlarmManager.class);
+        var display=c.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(android.view.Display.DEFAULT_DISPLAY);
+        var power=Shadows.shadowOf(c.getSystemService(PowerManager.class));
+        var sessions=Shadows.shadowOf(c.getSystemService(MediaSessionManager.class));
+        reportActiveUsages(AudioAttributes.USAGE_MEDIA);
+        HandoffPause.firstPauses=0;
+        int[] starts={0};long previousStamp=0;PendingIntent oldestStop=null;
+        s=Robolectric.buildService(RingService.class).create().get();
+        for(int round=0;round<=Alarm.SNOOZE_LIMIT;round++){
+            Alarm booked=Timetable.load(c,a.id);
+            assertEquals(round,booked.snoozeNumber);assertEquals(booked.due,alarms.getNextAlarmClock().getTriggerTime());
+            screenOff();boolean dozing=round%2==1;
+            power.setIsInteractive(dozing);
+            Shadows.shadowOf(display).setState(dozing?android.view.Display.STATE_DOZE:android.view.Display.STATE_OFF);
+            assertTrue(AlarmScreenWake.asleep(c));
+            advanceMultiClockTo(booked.due);
+            if(round==5){
+                // Android consumed the due one-shot. The service died before persisting FIRE.
+                Intent lost=consumeAlarmBooking(alarms,booked);assertNull(alarms.getNextAlarmClock());
+                s.onDestroy();s=Robolectric.buildService(RingService.class).create().get();
+                advance(1800);
+                oldestStop.send();s.onStartCommand(Shadows.shadowOf(s).getNextStartedService(),0,1);
+                assertNull(s.current);
+                assertNotNull("cold stale Stop must restore the consumed snooze",alarms.getNextAlarmClock());
+                assertEquals(lost.getLongExtra("stamp",0),alarms.getNextAlarmClock().getTriggerTime());
+            }
+            sessions.clearControllers();MediaController player=apple(PlaybackState.STATE_PAUSED);
+            meta(player,"wrong","前の曲","B");HandoffPause.first=player.getTransportControls();
+            HandoffPause.onFirstPause=()->setState(player,PlaybackState.STATE_PAUSED);
+            MockTransport.onMediaId=()->{
+                assertSame(player,s.sound.controller);assertEquals("track1",MockTransport.lastId);
+                assertEquals(0,MockTransport.volumeAtDispatch);starts[0]++;selectedSong(player);
+            };
+            sendBookedClock(alarms,booked);long stamp=s.current.ringing;
+            assertTrue(stamp>previousStamp);previousStamp=stamp;assertTrue(s.current.wakeScreen);assertTrue(s.lock.isHeld());
+            Notification notice=Shadows.shadowOf(s).getLastForegroundNotification();
+            Intent wake=sendFullScreenNotice(notice.fullScreenIntent);
+            assertEquals(a.id,wake.getStringExtra("id"));assertEquals(stamp,wake.getLongExtra("stamp",0));
+            var page=Robolectric.buildActivity(RingActivity.class,wake).setup();page.windowFocusChanged(true);
+            assertTrue(Shadows.shadowOf(page.get()).getTurnScreenOn());assertTrue(Shadows.shadowOf(page.get()).getShowWhenLocked());
+            var label=new java.util.ArrayList<android.view.View>();
+            ringFace(page.get()).findViewsWithText(label,a.playlist,android.view.View.FIND_VIEWS_WITH_TEXT);
+            assertEquals(1,label.size());assertTrue(label.get(0).isShown());
+            power.setIsInteractive(true);Shadows.shadowOf(display).setState(android.view.Display.STATE_ON);
+            c.sendBroadcast(new Intent(Intent.ACTION_SCREEN_ON));advance(4200);
+            assertSongAudible(player);assertEquals("track1",player.getMetadata().getString(MediaMetadata.METADATA_KEY_MEDIA_ID));
+            assertEquals(round+1,starts[0]);assertTrue(page.get().shows(a.id,stamp));assertFalse(page.get().isFinishing());
+            Notification status=timerNotice(RingService.NOTICE);assertNotNull(status);
+            assertTrue(status.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains(a.playlist));
+            PendingIntent stop=null,snooze=null;
+            for(Notification.Action action:status.actions){
+                String name=Shadows.shadowOf(action.actionIntent).getSavedIntent().getAction();
+                if(Timetable.STOP.equals(name))stop=action.actionIntent;
+                if(Timetable.SNOOZE.equals(name))snooze=action.actionIntent;
+            }
+            assertNotNull(stop);
+            if(round==0)oldestStop=stop;
+            else{
+                WakeAudio playing=s.sound;oldestStop.send();
+                s.onStartCommand(Shadows.shadowOf(s).getNextStartedService(),0,2);
+                assertSame(playing,s.sound);assertEquals(stamp,s.current.ringing);assertSongAudible(player);
+            }
+            boolean last=round==Alarm.SNOOZE_LIMIT;
+            if(last)assertNull(snooze);else assertNotNull(snooze);
+            (last?stop:snooze).send();s.onStartCommand(Shadows.shadowOf(s).getNextStartedService(),0,3);
+            advance(50);assertNull(s.current);assertEquals(round+1,HandoffPause.firstPauses);
+            page.pause().stop().destroy();
+        }
+        Alarm finished=Timetable.load(c,a.id);
+        assertEquals(11,starts[0]);assertFalse(finished.enabled);assertEquals(0,finished.due);assertNull(alarms.getNextAlarmClock());
+    }
+    private Alarm versionAlarm(String version,String artist){
+        Alarm a=alarm(version);
+        a.choice=new MusicChoice(version,"",java.util.List.of(new MusicChoice.Track(version,"朝の曲",artist)));
+        Timetable.store(c,a);return a;
+    }
+
+    @Test public void queuedStudioAlarmCannotRingInsteadOfTheNextLiveAlarmWithoutAnActiveQueueNumber(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockController session=org.robolectric.shadow.api.Shadow.extract(player);
+        session.queue=java.util.List.of(recording("studio","歌手",11),recording("live","歌手",12));
+        MockTransport.onMediaId=()->{meta(player,"studio","朝の曲","歌手");setState(player,PlaybackState.STATE_PLAYING);};
+        Alarm studio=versionAlarm("studio","歌手");start(studio);advance(2700);assertSongAudible(player);
+        s.finishAlarm(false);assertEquals(1,Timetable.load(c,studio.id).snoozeNumber);
+        MockTransport.onMediaId=()->{};start(versionAlarm("live","歌手"));advance(2700);
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        assertEquals("old recording has its own published queue entry",0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        meta(player,"live","朝の曲","歌手");advance(3100);assertSongAudible(player);
+        s.finishAlarm(false);
+    }
+
+    @Test public void reusedQueueNumberCannotKeepMusicAudibleAfterApplePublishesAnotherRecordingsId(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockController session=org.robolectric.shadow.api.Shadow.extract(player);
+        session.queue=java.util.List.of(recording("live","歌手",7));
+        start(versionAlarm("live","歌手"));
+        meta(player,"live","朝の曲","歌手");playingQueueItem(player,7);advance(2600);assertSongAudible(player);
+        session.queue=java.util.List.of(recording("studio","歌手",7),recording("live","歌手",8));
+        meta(player,"studio","朝の曲","歌手");
+        // Metadata has already changed, but the asynchronous queue callback has not arrived yet.
+        advance(850);assertEquals(0,c.getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_MUSIC));
+        meta(player,"live","朝の曲","歌手");playingQueueItem(player,8);
+        advance(3200);assertSongAudible(player);s.finishAlarm(false);
+    }
+
+    @Test public void missingPlaybackArtistCannotOverrideTheOnlyPublishedArtistsExplicitContradiction(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockController session=org.robolectric.shadow.api.Shadow.extract(player);
+        session.queue=java.util.List.of(recording("current","別の歌手",1));
+        start(versionAlarm("current","登録した歌手"));
+        meta(player,"current","朝の曲","");setState(player,PlaybackState.STATE_PLAYING);advance(2700);
+        assertEquals(0,c.getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_MUSIC));
+        session.queue=java.util.List.of(recording("current","登録した歌手",1));
+        meta(player,"current","朝の曲","登録した歌手");advance(3100);assertSongAudible(player);s.finishAlarm(false);
+    }
+    @Implements(MediaController.class)
+    public static class QueueNotPublished extends MockController{
+        @Implementation @Override protected java.util.List<MediaSession.QueueItem> getQueue(){
+            throw new IllegalStateException("player does not expose its queue");
+        }
+    }
+
+    @Test @Config(shadows=QueueNotPublished.class)
+    public void contextualIdStillStartsTheRegisteredSongWhenAppleDoesNotProvideAQueue(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockTransport.onMediaId=()->{meta(player,"apple-library-alias","朝の曲","歌手");setState(player,PlaybackState.STATE_PLAYING);};
+        start(versionAlarm("catalog-id","歌手"));advance(3100);assertSongAudible(player);s.finishAlarm(false);
+    }
+
+    @Test public void aLateVerifiedSleepingSongKeepsItsShortOutputGraceAfterTheMuteGateOpens(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        var route=Shadows.shadowOf(c.getSystemService(AudioManager.class));
+        start(pinned());advance(10800);
+        selectedSong(player);route.setIsMusicActive(false);
+        advance(2300);
+        assertEquals("renderer is ready; the selected audio output is still starting",WakeAudio.Result.WAITING,s.sound.state);
+        route.setIsMusicActive(true);advance(1500);assertSongAudible(player);
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());s.finishAlarm(false);
+    }
+
+    @Test public void confirmedSongCanRecoverFromAnInPlaceApplePlaybackError(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockTransport.onMediaId=()->selectedSong(player);
+        start(pinned());advance(3300);assertSongAudible(player);
+        setState(player,PlaybackState.STATE_ERROR);
+        MockTransport.onMediaId=()->{
+            assertEquals(0,MockTransport.volumeAtDispatch);assertEquals("track1",MockTransport.lastId);
+            selectedSong(player);
+        };
+        advance(5400);assertEquals("track1",MockTransport.lastId);assertSongAudible(player);
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());s.finishAlarm(false);
+    }
+
+    @Test @Config(shadows=HandoffPause.class)
+    public void lateApplePlaybackAfterFallbackIsSilencedWhenItsFirstPauseIsIgnored(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        start(pinned());advance(14500);assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        HandoffPause.first=player.getTransportControls();HandoffPause.firstPauses=0;
+        HandoffPause.onFirstPause=()->{if(HandoffPause.firstPauses>=2)setState(player,PlaybackState.STATE_PAUSED);};
+        selectedSong(player);advance(2400);
+        assertEquals(PlaybackState.STATE_PAUSED,AppleSessions.state(player));assertEquals(2,HandoffPause.firstPauses);
+        assertTrue(s.sound.tone.isPlaying());s.finishAlarm(false);
+    }
+
+    @Test @Config(shadows=HandoffPause.class)
+    public void lateApplePlaybackAfterSnoozeIsSilencedWhenItsFirstPauseIsIgnored(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        start(pinned());s.finishAlarm(false);
+        HandoffPause.first=player.getTransportControls();HandoffPause.firstPauses=0;
+        HandoffPause.onFirstPause=()->{if(HandoffPause.firstPauses>=2)setState(player,PlaybackState.STATE_PAUSED);};
+        selectedSong(player);advance(1900);
+        assertEquals(PlaybackState.STATE_PAUSED,AppleSessions.state(player));assertEquals(2,HandoffPause.firstPauses);
+        assertNull(s.current);
+    }
+
+    @Test @Config(shadows=HandoffPause.class)
+    public void stoppingAfterALateSavedTrackRetryCancelsItsOwnDelayedResponse(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        start(pinned());setState(player,PlaybackState.STATE_BUFFERING);advance(17500);
+        meta(player,"wrong","別の曲","B");setState(player,PlaybackState.STATE_ERROR);
+        advance(650);assertEquals("track1",MockTransport.lastId);
+        s.finishAlarm(false);advance(4000);
+        HandoffPause.first=player.getTransportControls();HandoffPause.firstPauses=0;
+        HandoffPause.onFirstPause=()->setState(player,PlaybackState.STATE_PAUSED);
+        selectedSong(player);advance(1200);
+        assertEquals("late track was requested only seconds before snoozing",PlaybackState.STATE_PAUSED,AppleSessions.state(player));
+        assertEquals(1,HandoffPause.firstPauses);assertNull(s.current);
+    }
+
+    @Test @Config(shadows={AlternateAlarmPlayer.class,NotificationPlayer.class,HandoffPause.class})
+    public void aLateCommandedBrowserSongStopsEvenWithoutNotificationAccess(){
+        prepareAlternateAlarmPlayers();NotificationPlayer.owner=AppleMusicRequest.PLAYER;
+        Shadows.shadowOf(c.getSystemService(NotificationManager.class)).setNotificationListenerAccessGranted(
+            new ComponentName(c,PlaybackAccess.class),false);
+        MockTransport.onMediaId=null;start(pinned());advance(500);
+        assertFalse(s.sound.sessions.access);assertTrue(s.sound.requestSent);
+        MediaController player=s.sound.sessions.browserPlayer;assertNotNull(player);s.finishAlarm(false);
+        HandoffPause.first=player.getTransportControls();HandoffPause.firstPauses=0;
+        HandoffPause.onFirstPause=()->setState(player,PlaybackState.STATE_PAUSED);
+        selectedSong(player);advance(1600);
+        assertEquals(PlaybackState.STATE_PAUSED,AppleSessions.state(player));assertEquals(1,HandoffPause.firstPauses);
+    }
+
+    @Test @Config(shadows=HandoffPause.class)
+    public void latePauseConfirmationCannotSilenceANewRecordingOnTheSamePlayer(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        start(pinned());s.finishAlarm(false);
+        HandoffPause.first=player.getTransportControls();HandoffPause.firstPauses=0;
+        HandoffPause.onFirstPause=()->{
+            meta(player,"track2","2曲目","B");setState(player,PlaybackState.STATE_PLAYING);
+        };
+        selectedSong(player);advance(2100);
+        assertEquals(1,HandoffPause.firstPauses);assertEquals(PlaybackState.STATE_PLAYING,AppleSessions.state(player));
+        assertEquals("track2",player.getMetadata().getString(MediaMetadata.METADATA_KEY_MEDIA_ID));
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void queuedScreenOnAndOffAtAodCannotRestartTheWakeAttempt(){
+        grantAlarmPresentation();start(pinned());
+        var display=c.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(android.view.Display.DEFAULT_DISPLAY);
+        Shadows.shadowOf(display).setState(android.view.Display.STATE_DOZE);
+        // The ON broadcast was queued while interactive. By delivery the phone is back at AOD.
+        c.sendBroadcast(new Intent(Intent.ACTION_SCREEN_ON));c.sendBroadcast(new Intent(Intent.ACTION_SCREEN_OFF));
+        advance(4000);
+        assertNull("manual off must not post a new full-screen alert",timerNotice(RingService.RETRIED_NOTICE));
+        assertNull(wakePanel());assertNull(Shadows.shadowOf(s).getNextStartedActivity());assertNotNull(s.sound);
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void aLateAutomaticWakeAfterUnlockCannotReopenButNotificationTapStillWorks() throws Exception{
+        grantAlarmPresentation();start(pinned());
+        Notification issued=Shadows.shadowOf(s).getLastForegroundNotification();
+        Intent inFlight=sendFullScreenNotice(issued.fullScreenIntent);
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        Shadows.shadowOf(c.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
+        c.sendBroadcast(new Intent(Intent.ACTION_USER_PRESENT));advance(30);
+        var late=Robolectric.buildActivity(RingActivity.class,inFlight).create();
+        assertTrue("a full-screen launch already in transit must not show over the unlocked app",late.get().isFinishing());
+        late.destroy();
+        try{issued.fullScreenIntent.send();fail("a deferred SystemUI send must be canceled");}
+        catch(PendingIntent.CanceledException expected){}
+        var manual=Robolectric.buildActivity(RingActivity.class,sendFullScreenNotice(issued.contentIntent)).setup();
+        assertFalse(manual.get().isFinishing());assertTrue(manual.get().shows(s.current.id,s.current.ringing));
+        manual.pause().stop().destroy();
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void screenOffAfterConfirmedControlsPreventsServiceRestartFromWakingSameSnoozeAgain(){
+        grantAlarmPresentation();Alarm a=pinned();a.snoozeNumber=3;Timetable.store(c,a);start(a);
+        long stamp=s.current.ringing;
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        var screen=openRing();screen.pause().stop();
+        screenOff();c.sendBroadcast(new Intent(Intent.ACTION_SCREEN_OFF));advance(60);
+        screen.destroy();s.onDestroy();s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(new Intent(Reconcile.RESUME_RINGING),0,2);
+        assertEquals(stamp,s.current.ringing);
+        Notification same=Shadows.shadowOf(s).getLastForegroundNotification();
+        assertNull("restoring audible service must not undo an explicit screen off",same.fullScreenIntent);
+        assertNotNull(same.contentIntent);advance(4000);assertNull(wakePanel());
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());assertNotNull(s.sound);
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void dismissingOneAutomaticWakeNeverMutesTheNextTenSnoozes() throws Exception{
+        grantAlarmPresentation();Alarm a=pinned();start(a);
+        Intent previous=null;
+        for(int n=0;n<=Alarm.SNOOZE_LIMIT;n++){
+            assertEquals(n,s.current.snoozeNumber);
+            Notification notice=Shadows.shadowOf(s).getLastForegroundNotification();
+            Intent dispatched=sendFullScreenNotice(notice.fullScreenIntent);
+            assertEquals(s.current.ringing,dispatched.getLongExtra("stamp",0));
+            if(previous!=null){
+                var late=Robolectric.buildActivity(RingActivity.class,previous).create();
+                assertTrue(late.get().isFinishing());late.destroy();
+            }
+            previous=dispatched;
+            Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+            c.sendBroadcast(new Intent(Intent.ACTION_USER_PRESENT));advance(50);
+            assertNull("explicit unlock should cancel this occurrence only",s.notification(true).fullScreenIntent);
+            assertNotNull(s.sound);
+            Intent stop=Shadows.shadowOf(s.action(Timetable.STOP)).getSavedIntent();
+            s.onStartCommand(stop,0,10+n);
+            if(n==Alarm.SNOOZE_LIMIT)break;
+            screenOff();
+            Alarm next=Timetable.load(c,a.id);
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(next.snoozeDeadline-SystemClock.elapsedRealtime()));
+            assertTrue(Timetable.reconcileAlarm(c,next,Intent.ACTION_TIME_CHANGED,System.currentTimeMillis()));
+            fire(Timetable.load(c,a.id));
+        }
+        assertNull(s.current);assertFalse(Timetable.load(c,a.id).enabled);
+    }
+    @Test public void delayedQueueAndMetadataCallbacksCannotLeaveAnUnregisteredSingerAtAlarmVolume(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockController session=org.robolectric.shadow.api.Shadow.extract(player);
+        session.queue=java.util.List.of(recording("wanted","登録した歌手",7));
+        start(versionAlarm("wanted","登録した歌手"));
+        meta(player,"wanted","朝の曲","登録した歌手");playingQueueItem(player,7);advance(2700);assertSongAudible(player);
+        session.queue=java.util.List.of(recording("cover","別の歌手",7));
+        // The latest queue is available to read while the metadata and callback are still stale.
+        advance(3600);
+        assertEquals(0,c.getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_MUSIC));
+        session.queue=java.util.List.of(recording("wanted","登録した歌手",7));
+        for(MediaController.Callback listener:session.getCallbacks())listener.onQueueChanged(session.queue);
+        advance(3200);assertSongAudible(player);s.finishAlarm(false);
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void rejectedAutomaticLaunchDoesNotRequestScreenPowerButAUserTapStillCan() throws Exception{
+        grantAlarmPresentation();start(alarm(""));
+        Notification issued=Shadows.shadowOf(s).getLastForegroundNotification();
+        Intent delayed=sendFullScreenNotice(issued.fullScreenIntent);
+        var first=Robolectric.buildActivity(RingActivity.class,delayed).setup();first.windowFocusChanged(true);
+        assertTrue(Shadows.shadowOf(first.get()).getTurnScreenOn());
+        first.pause().stop();
+        assertFalse("a stopped alarm task must release its turn-on request",Shadows.shadowOf(first.get()).getTurnScreenOn());
+        first.destroy();
+        c.sendBroadcast(new Intent(Intent.ACTION_USER_PRESENT));advance(50);
+        var stale=Robolectric.buildActivity(RingActivity.class,delayed).create();
+        assertTrue(stale.get().isFinishing());assertFalse(Shadows.shadowOf(stale.get()).getTurnScreenOn());
+        stale.destroy();
+        var manual=Robolectric.buildActivity(RingActivity.class,sendFullScreenNotice(issued.contentIntent)).setup();
+        assertTrue(Shadows.shadowOf(manual.get()).getTurnScreenOn());manual.pause().stop().destroy();
+    }
+    @Test @Config(shadows={AlarmNotificationManager.class,HandoffPause.class},
+        instrumentedPackages={"app.hiro.clock.RingService","app.hiro.clock.Timetable","app.hiro.clock.WakeAudio"})
+    public void delayedSameSlotAppleSnoozeKeepsDarkScreenFromAQueuedPeer() throws Exception {
+        checkLateApplePeer("queued",true);
+    }
+
+    @Test @Config(shadows={AlarmNotificationManager.class,HandoffPause.class},
+        instrumentedPackages={"app.hiro.clock.RingService","app.hiro.clock.Timetable","app.hiro.clock.WakeAudio"})
+    public void deletingTheFirstDarkPeerDoesNotEraseTheOtherBookedAlarmsWake() throws Exception {
+        checkLateApplePeer("deleted",true);
+    }
+
+    @Test @Config(shadows={AlarmNotificationManager.class,HandoffPause.class},
+        instrumentedPackages={"app.hiro.clock.RingService","app.hiro.clock.Timetable","app.hiro.clock.WakeAudio"})
+    public void lateAppleDeliveryKeepsOriginalDarkSlotAfterItsPeerAlreadySnoozed() throws Exception {
+        checkLateApplePeer("snoozed",true);
+    }
+
+    @Test @Config(shadows={AlarmNotificationManager.class,HandoffPause.class},
+        instrumentedPackages={"app.hiro.clock.RingService","app.hiro.clock.Timetable","app.hiro.clock.WakeAudio"})
+    public void lateApplePeerDoesNotCoverTheUsersUnlockedScreen() throws Exception {
+        checkLateApplePeer("deleted",false);
+    }
+
+    @Test @Config(shadows={AlarmNotificationManager.class,HandoffPause.class},
+        instrumentedPackages={"app.hiro.clock.RingService","app.hiro.clock.Timetable","app.hiro.clock.WakeAudio"})
+    public void rearmingTheSameClockMinuteDoesNotReuseItsPreviousDarkSlot() throws Exception {
+        checkLateApplePeer("rearmed",true);
+    }
+
+    private void checkLateApplePeer(String firstPeer,boolean locked) throws Exception {
+        boolean rearmed=firstPeer.equals("rearmed"),expectWake=locked && !rearmed;
+        // User saves use Instant.now(). Keep the rearmed calendar minute in its future while
+        // the virtual Android clock revisits the original due slot.
+        long slot=rearmed?(System.currentTimeMillis()/60000+10)*60000:Instant.parse("2026-12-05T07:00:00Z").toEpochMilli();
+        assertTrue(SystemClock.setCurrentTimeMillis(slot-60000));
+        grantAlarmPresentation();
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,8);
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        HandoffPause.first=player.getTransportControls();HandoffPause.firstPauses=0;
+        HandoffPause.onFirstPause=()->setState(player,PlaybackState.STATE_PAUSED);
+        Alarm x=new Alarm("earlier-clock"),a=new Alarm("same-A"),b=new Alarm("same-B");
+        for(Alarm alarm:new Alarm[]{x,a,b}){
+            alarm.due=alarm==x?slot-60000:slot;
+            ZonedDateTime at=Instant.ofEpochMilli(alarm.due).atZone(ZoneId.systemDefault());
+            alarm.hour=at.getHour();alarm.minute=at.getMinute();
+            if(alarm!=a){alarm.snoozeNumber=2;alarm.snoozeDeadline=alarm.due;alarm.snoozeBoot=8;}
+            alarm.playlist="曲 "+alarm.id;
+            alarm.choice=new MusicChoice(alarm.playlist,"",java.util.List.of(new MusicChoice.Track(alarm.id,alarm.playlist,"演奏者")));
+            Timetable.install(c,alarm);
+        }
+        MockTransport.onMediaId=()->{
+            String song=MockTransport.lastId;meta(player,song,"曲 "+song,"演奏者");setState(player,PlaybackState.STATE_PLAYING);
+        };
+        AlarmManager manager=c.getSystemService(AlarmManager.class);
+        s=Robolectric.buildService(RingService.class).create().get();
+        screenOff();sendBookedClock(manager,x);
+        Notification earlier=postedAppleScreen(x,2);advance(4200);assertSongAudible(player);
+        PendingIntent stopX=java.util.Arrays.stream(earlier.actions).filter(action->"停止".contentEquals(action.title))
+            .findFirst().get().actionIntent;
+        screenOff();c.sendBroadcast(new Intent(Intent.ACTION_SCREEN_OFF));advanceMultiClockTo(slot);
+        sendBookedClock(manager,a);
+        Alarm queued=Timetable.load(c,a.id);
+        assertTrue(queued.wakeScreen);assertEquals(Alarm.WAITING_FOR_SPEAKER,queued.soundSince);
+        assertEquals(x.id,s.current.id);assertEquals(x.id,player.getMetadata().getString(MediaMetadata.METADATA_KEY_MEDIA_ID));
+        Intent oldA=Timetable.identity(c,RingService.class,Timetable.STOP,a.id,queued.ringing);
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        Shadows.shadowOf(c.getSystemService(KeyguardManager.class)).setKeyguardLocked(locked);
+        if(firstPeer.equals("deleted") || rearmed)assertTrue(Timetable.delete(c,queued));
+        if(rearmed){
+            Alarm replacement=Timetable.load(c,b.id);
+            replacement.enabled=false;assertTrue(Timetable.save(c,replacement));
+            replacement.enabled=true;assertTrue(Timetable.save(c,replacement));
+            assertEquals(slot,replacement.due);
+        }
+        if(firstPeer.equals("snoozed")){
+            stopX.send();s.onStartCommand(Shadows.shadowOf(s).getNextStartedService(),0,1);
+            assertEquals(a.id,s.current.id);s.onStartCommand(oldA,0,1);assertNull(s.current);
+            assertEquals(1,Timetable.load(c,a.id).snoozeNumber);
+        }
+        advance(1500);sendBookedClock(manager,b);
+        assertEquals("delayed same-slot FIRE must retain the dark slot while still locked",expectWake,Timetable.load(c,b.id).wakeScreen);
+        if(!firstPeer.equals("snoozed")){
+            assertEquals(x.id,s.current.id);assertEquals(Alarm.WAITING_FOR_SPEAKER,Timetable.load(c,b.id).soundSince);
+            stopX.send();s.onStartCommand(Shadows.shadowOf(s).getNextStartedService(),0,1);
+            if(firstPeer.equals("queued")){
+                assertEquals(a.id,s.current.id);advance(4200);assertSongAudible(player);
+                assertEquals(a.id,player.getMetadata().getString(MediaMetadata.METADATA_KEY_MEDIA_ID));
+                Alarm off=Timetable.load(c,a.id);off.enabled=false;assertTrue(Timetable.save(c,off));advance(5);
+            }
+        }
+        assertEquals(b.id,s.current.id);assertEquals(rearmed?0:2,s.current.snoozeNumber);
+        Notification shown=Shadows.shadowOf(s).getLastForegroundNotification();
+        if(expectWake){
+            assertNotNull(shown.fullScreenIntent);
+            shown.fullScreenIntent.send();Intent wake=Shadows.shadowOf(s).getNextStartedActivity();
+            assertEquals(b.id,wake.getStringExtra("id"));assertEquals(s.current.ringing,wake.getLongExtra("stamp",0));
+        }else assertNull(shown.fullScreenIntent);
+        advance(4200);assertSongAudible(player);assertEquals(b.id,player.getMetadata().getString(MediaMetadata.METADATA_KEY_MEDIA_ID));
+        WakeAudio ownership=s.sound;long token=s.current.ringing;
+        stopX.send();s.onStartCommand(Shadows.shadowOf(s).getNextStartedService(),0,1);
+        s.onStartCommand(oldA,0,1);advance(100);
+        assertSame(ownership,s.sound);assertEquals(token,s.current.ringing);assertSongAudible(player);
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void anInFlightWakeCannotCloseManualControlsPausedForNewIntent() throws Exception{
+        grantAlarmPresentation();start(alarm(""));
+        Notification notice=Shadows.shadowOf(s).getLastForegroundNotification();
+        Intent old=sendFullScreenNotice(notice.fullScreenIntent);
+        c.sendBroadcast(new Intent(Intent.ACTION_USER_PRESENT));advance(30);
+        var manual=Robolectric.buildActivity(RingActivity.class,sendFullScreenNotice(notice.contentIntent)).setup();
+        manual.windowFocusChanged(true);
+        // Android may pause a started activity before dispatching onNewIntent.
+        manual.pause().newIntent(old);
+        assertFalse("preserve the manual screen through transient loss of focus",manual.get().isFinishing());
+        assertTrue(manual.get().shows(s.current.id,s.current.ringing));manual.stop().destroy();
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void queuedLegacyActivityRetryCannotTakeHomeFocusAfterTheUserUnlocks(){
+        grantAlarmPresentation();start(pinned());
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        Shadows.shadowOf(c.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
+        c.sendBroadcast(new Intent(Intent.ACTION_SCREEN_ON));advance(4000);
+        Intent dispatched=Shadows.shadowOf(s).getNextStartedActivity();assertNotNull(dispatched);
+        c.sendBroadcast(new Intent(Intent.ACTION_USER_PRESENT));advance(30);
+        var late=Robolectric.buildActivity(RingActivity.class,dispatched).create();
+        assertTrue("a queued activity retry must honor the subsequent explicit unlock",late.get().isFinishing());
+        assertFalse(Shadows.shadowOf(late.get()).getTurnScreenOn());late.destroy();
+        assertNotNull(s.sound);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
     }
 }

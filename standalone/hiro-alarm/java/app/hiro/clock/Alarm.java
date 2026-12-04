@@ -16,6 +16,8 @@ final class Alarm {
     boolean enabled = true, vibrate = true;
     boolean wakeScreen; // Captured once when this occurrence fires.
     long due, ringing, lastRingToken, lastRegularSlot, switchRevision;
+    // A clock already armed for this exact instant shared a dark-screen delivery.
+    long sharedWakeSlot;
     // Local civil date of the pending calendar reservation, absent from older records.
     long bookedDay=Long.MIN_VALUE;
     // Monotonic deadline for a pending snooze on this boot.
@@ -117,7 +119,7 @@ final class Alarm {
     }
     String encode() {
         try { return new JSONObject().put("h",hour).put("m",minute).put("days",days)
-            .put("bookedDay",bookedDay).put("waitUntil",waitUntil).put("waitWindow",waitWindow).put("switchRevision",switchRevision).put("lastRingToken",lastRingToken).put("firedWall",firedWall).put("lastRegularSlot",lastRegularSlot)
+            .put("sharedWakeSlot",sharedWakeSlot).put("bookedDay",bookedDay).put("waitUntil",waitUntil).put("waitWindow",waitWindow).put("switchRevision",switchRevision).put("lastRingToken",lastRingToken).put("firedWall",firedWall).put("lastRegularSlot",lastRegularSlot)
             .put("vibrate",vibrate).put("enabled",enabled).put("due",due).put("ringing",ringing).put("soundSince",soundSince).put("soundDeadline",soundDeadline).put("soundBoot",soundBoot).put("wakeScreen",wakeScreen).put("snoozed",snoozeNumber>0).put("snoozeNumber",snoozeNumber).put("snoozeDeadline",snoozeDeadline).put("snoozeBoot",snoozeBoot)
             .put("playlist",playlist).put("choice",choice==null?null:choice.json()).toString(); }
         catch(JSONException e){ throw new IllegalStateException(e); }
@@ -129,7 +131,7 @@ final class Alarm {
         a.snoozeDeadline=j.optLong("snoozeDeadline");a.snoozeBoot=j.optInt("snoozeBoot",-1);
         a.soundDeadline=j.optLong("soundDeadline");a.soundBoot=j.optInt("soundBoot",-1);
         a.waitUntil=j.optLong("waitUntil");a.waitWindow=j.optLong("waitWindow");a.bookedDay=j.optLong("bookedDay",Long.MIN_VALUE);
-        a.wakeScreen=j.optBoolean("wakeScreen",false);
+        a.wakeScreen=j.optBoolean("wakeScreen",false);a.sharedWakeSlot=j.optLong("sharedWakeSlot");
         a.snoozeNumber=Math.max(0,Math.min(SNOOZE_LIMIT,j.optInt("snoozeNumber",j.optBoolean("snoozed")?1:0)));
         a.vibrate=j.optBoolean("vibrate",true);
         a.enabled=j.getBoolean("enabled");a.due=j.optLong("due");a.ringing=j.optLong("ringing");a.soundSince=j.optLong("soundSince");

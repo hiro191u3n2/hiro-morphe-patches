@@ -32,6 +32,7 @@ public final class RingService extends Service {
     static final int RETRIED_NOTICE=734;
     private int timedNotice=NOTICE;
     private boolean musicNoticePending;
+    private boolean firstCommand=true;
     private boolean vibrating;
     private AlarmScreenWake screenWake;
     final Runnable expire=()->{if(current!=null){Timetable.expire(this,current,System.currentTimeMillis());sync();}};
@@ -151,15 +152,16 @@ public final class RingService extends Service {
         // Another start can reach a service after an earlier promotion was refused.
         instance=this;
         String action=i==null?null:i.getAction();
-        boolean restoring=current==null && (i==null || Reconcile.RESUME_RINGING.equals(action));
+        boolean restoring=firstCommand || (current==null && (i==null || Reconcile.RESUME_RINGING.equals(action)));
+        firstCommand=false;
         if(Timetable.FIRE.equals(action)){
             Timetable.fire(this,i.getStringExtra("id"),i.getLongExtra("stamp",0),System.currentTimeMillis());
         }else if(i!=null && (Timetable.STOP.equals(action)||Timetable.SNOOZE.equals(action))){
             Timetable.finish(this,i.getStringExtra("id"),i.getLongExtra("stamp",0),Timetable.SNOOZE.equals(action),System.currentTimeMillis());
         }
         sync(Timetable.FIRE.equals(action) || Reconcile.RESUME_RINGING.equals(action));
-        // Android can consume a second one-shot alarm while the previous service is dying,
-        // before FIRE persists it. Rebook pending occurrences after reclaiming the speaker.
+        // Android may restart us with a new FIRE or a delayed control after consuming
+        // a different one-shot delivery. Repair saved reservations after handling that command.
         if(restoring && instance==this)Reconcile.restore(this,null);
         if(RETRY_MUSIC.equals(action))retryMusic(i.getStringExtra("id"),i.getLongExtra("stamp",0));
         return current==null?START_NOT_STICKY:START_STICKY;
@@ -336,7 +338,7 @@ public final class RingService extends Service {
             PendingIntent retry=PendingIntent.getActivity(this,0,ringIntent(this,current).setAction(RETRY_MUSIC),Timetable.FLAGS);
             n.addAction(new Notification.Action.Builder(null,"登録曲を再生",retry).build());
         }
-        n.setFullScreenIntent(fullScreen(this,current),true);
+        if(!AlarmScreenWake.dismissed(this,current))n.setFullScreenIntent(fullScreen(this,current),true);
         return n.build();
     }
     static PendingIntent fullScreen(Context c,Alarm alarm){
@@ -344,7 +346,7 @@ public final class RingService extends Service {
         Bundle options=Build.VERSION.SDK_INT>=35?ActivityOptions.makeBasic()
                 .setPendingIntentCreatorBackgroundActivityStartMode(fullScreenStartMode(Build.VERSION.SDK_INT))
                 .toBundle():null;
-        return PendingIntent.getActivity(c,1,ringIntent(c,alarm),Timetable.FLAGS,options);
+        return PendingIntent.getActivity(c,1,ringIntent(c,alarm).putExtra(AlarmScreenWake.AUTOMATIC,true),Timetable.FLAGS,options);
     }
     void refreshNotification(){
         if(current==null || Countdown.ID.equals(current.id) || current.playlist.isEmpty())return;

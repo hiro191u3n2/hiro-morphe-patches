@@ -42,14 +42,29 @@ final class Timetable {
         list.sort(Comparator.comparingInt((Alarm a)->a.hour*60+a.minute).thenComparing(a->a.id));return list;
     }
     private static boolean alarmWritePending;
-    static void store(Context c,Alarm a) {
+    static void store(Context c,Alarm a){store(c,a,false);}
+    private static void store(Context c,Alarm a,boolean shareWake){
         SharedPreferences storage=prefs(c);
         String key="alarm."+a.id,value=a.encode();
-        if(storage.edit().putString(key,value).commit()){alarmWritePending=false;return;}
-        // A failed commit already changed the process' copy. Retry the disk write while
-        // the occurrence and its new Android reservation are still in this process.
-        alarmWritePending=!storage.edit().putString(key,value).commit();
-        if(alarmWritePending)Reconcile.retryLater(c);
+        Map<String,String> peers=Collections.emptyMap();
+        if(shareWake){
+            // Record the original screen mode on the outstanding bookings themselves.
+            // Their source may leave the speaker queue or be deleted before Android delivers them.
+            peers=new HashMap<>();
+            for(Alarm other:all(c)){
+                if(other.id.equals(a.id) || !other.enabled || other.ringing!=0 ||
+                        other.due!=a.firedAt() || other.sharedWakeSlot==other.due)continue;
+                other.sharedWakeSlot=other.due;
+                peers.put("alarm."+other.id,other.encode());
+            }
+        }
+        // Commit the occurrence and peer hints together, including on a transient disk failure.
+        for(int attempt=0;attempt<2;attempt++){
+            SharedPreferences.Editor editor=storage.edit().putString(key,value);
+            for(Map.Entry<String,String> peer:peers.entrySet())editor.putString(peer.getKey(),peer.getValue());
+            if(editor.commit()){alarmWritePending=false;return;}
+        }
+        alarmWritePending=true;Reconcile.retryLater(c);
     }
     static Intent identity(Context c,Class<?> cls,String action,String id,long stamp){
         Uri uri=new Uri.Builder().scheme("hiroalarm").authority("local").appendPath(id).appendPath(Long.toString(stamp)).build();
@@ -71,6 +86,7 @@ final class Timetable {
         if(op!=null){c.getSystemService(AlarmManager.class).cancel(op);op.cancel();}
     }
     private static void register(Context c,Alarm a) {
+        if(a.sharedWakeSlot!=a.due)a.sharedWakeSlot=0;
         if(a.enabled && a.due>0) {
             if(a.snoozeNumber==0 && a.due%60000==0){
                 ZoneId zone=ZoneId.systemDefault();
@@ -107,7 +123,7 @@ final class Timetable {
             a.lastRingToken=Math.max(a.lastRingToken,previous.lastRingToken);
             a.switchRevision=previous.switchRevision+1;
         }
-        a.lastRegularSlot=0;a.firedWall=0;
+        a.lastRegularSlot=0;a.firedWall=0;a.sharedWakeSlot=0;
         a.ringing=0;a.soundSince=0;a.snoozeNumber=0;a.snoozeDeadline=0;
         a.due=a.enabled?a.next(Instant.now(),ZoneId.systemDefault()):0;
         try{
@@ -156,13 +172,15 @@ final class Timetable {
         if(a.snoozeNumber>0 && now-stamp>=Alarm.SNOOZE_RING){
             scheduleSnooze(c,a,a.snoozeNumber,stamp,now);changed(c);return false;
         }
-        a.wakeScreen=AlarmScreenWake.asleep(c);
+        boolean dark=AlarmScreenWake.asleep(c),shared=a.sharedWakeSlot==stamp;
+        a.wakeScreen=dark || (shared && TimerNotifications.lockedOrAsleep(c));
+        a.sharedWakeSlot=0;
         if(a.snoozeNumber==0)a.lastRegularSlot=stamp;
         a.due=0;a.firedWall=stamp;
         a.ringing=Math.max(stamp,a.lastRingToken+1);
         a.lastRingToken=a.ringing;
         RingService.prepareDelivery(c,a,now,a.snoozeNumber==0?now:stamp);
-        store(c,a);changed(c);return true;
+        store(c,a,dark && !shared);changed(c);return true;
     }
     static boolean finish(Context c,String id,long stamp,boolean snooze,long now){
         if(Countdown.ID.equals(id))return !snooze && Countdown.read(c).dismiss(c,stamp);

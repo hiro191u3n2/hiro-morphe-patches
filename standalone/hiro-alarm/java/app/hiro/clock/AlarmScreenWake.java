@@ -3,6 +3,7 @@ package app.hiro.clock;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -12,8 +13,10 @@ import android.os.Build;
 import android.os.PowerManager;
 import android.view.Display;
 
-// Observe only the start of a timed alarm that rang while locked, off, or dozing.
+// Retry presentation briefly, then observe screen dismissal until the occurrence ends.
 final class AlarmScreenWake {
+    static final String AUTOMATIC="automaticAlarmScreen";
+    private static final String DISMISSED="dismissedAutomaticAlarmScreen";
     private final RingService service;
     private final Alarm alarm;
     private final NotificationManager manager;
@@ -46,18 +49,32 @@ final class AlarmScreenWake {
 
     private final BroadcastReceiver displayChanges = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent intent) {
-            if (Intent.ACTION_USER_PRESENT.equals(intent.getAction())) {
-                finish();
-            } else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
-                if (!asleep(service)) sawScreenOn = true;
+            if (service.current!=alarm || RingService.instance!=service) return;
+            if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
+                // The broadcast can arrive after the display has already returned to AOD.
+                sawScreenOn = true;
                 confirmVisible();
-            } else if (sawScreenOn) {
+            } else if (Intent.ACTION_USER_PRESENT.equals(intent.getAction()) || sawScreenOn) {
+                Timetable.prefs(service).edit().putString(DISMISSED,screenToken(alarm)).commit();
+                try {
+                    PendingIntent pending=PendingIntent.getActivity(service,1,RingService.ringIntent(service,alarm),
+                        PendingIntent.FLAG_NO_CREATE|PendingIntent.FLAG_IMMUTABLE);
+                    if(pending!=null)pending.cancel();
+                } catch (RuntimeException unavailable) {
+                    android.util.Log.w("AlarmScreenWake","Unable to cancel the pending wake screen",unavailable);
+                }
                 finish();
             }
         }
     };
 
+    private static String screenToken(Alarm alarm){return alarm.id+"/"+alarm.ringing;}
+    static boolean dismissed(Context c,Alarm alarm){
+        return screenToken(alarm).equals(Timetable.string(c,DISMISSED,null));
+    }
+
     void start() {
+        if(dismissed(service,alarm))return;
         watching = true;
         sawScreenOn = !asleep(service);
         IntentFilter changes = new IntentFilter(Intent.ACTION_SCREEN_ON);
@@ -84,7 +101,8 @@ final class AlarmScreenWake {
         if (!watching) return false;
         Page page = Page.foreground();
         if (page instanceof RingActivity && ((RingActivity)page).shows(alarm.id, alarm.ringing) && !asleep(service)) {
-            finish();
+            sawScreenOn = true;
+            endPresentation();
             return true;
         }
         return false;
@@ -112,7 +130,7 @@ final class AlarmScreenWake {
         boolean blocked;
         try { blocked=restricted(); } catch (RuntimeException unavailable) { blocked=true; }
         if (blocked) {
-            finish();
+            endPresentation();
             return false;
         }
         return true;
@@ -146,7 +164,7 @@ final class AlarmScreenWake {
         boolean canUsePanel = panel != null && RingService.useWakePanel(service) && (asleep(service) || locked);
         if (!RingService.legacyWakeRetry(service) && !canUsePanel) return;
         try {
-            service.startActivity(RingService.ringIntent(service, alarm));
+            service.startActivity(RingService.ringIntent(service, alarm).putExtra(AUTOMATIC,true));
         } catch (RuntimeException unavailable) { /* The original alarm notification remains active. */ }
     }
 
@@ -162,22 +180,25 @@ final class AlarmScreenWake {
     private void checkDeadline() {
         if (!needsRetry()) return;
         if (panel == null || asleep(service)) {
-            finish();
+            endPresentation();
         } else {
             service.flushMusicNotice();
             service.handler.postDelayed(closePanel, 22_500);
         }
     }
-    private final Runnable closePanel = this::finish;
+    private final Runnable closePanel = this::endPresentation;
 
     void finish() {
-        if (!watching) return;
-        watching = false;
         if(receiverRegistered){
             receiverRegistered=false;
             try { service.unregisterReceiver(displayChanges); }
             catch(RuntimeException unavailable){android.util.Log.w("AlarmScreenWake","Screen receiver already unavailable",unavailable);}
         }
+        endPresentation();
+    }
+    private void endPresentation(){
+        if(!watching)return;
+        watching=false;
         service.handler.removeCallbacks(retryNotification);
         service.handler.removeCallbacks(retryActivity);
         service.handler.removeCallbacks(deadline);
