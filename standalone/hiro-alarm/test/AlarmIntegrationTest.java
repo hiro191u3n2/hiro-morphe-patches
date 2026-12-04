@@ -49,19 +49,87 @@ public class AlarmIntegrationTest {
         assertNotNull(c.getSystemService(AlarmManager.class).getNextAlarmClock());
         Timetable.delete(c,a);assertNull(Timetable.load(c,a.id));assertNull(c.getSystemService(AlarmManager.class).getNextAlarmClock());
     }
-    @Test public void missingAppleUsesToneAndStopClearsOneShot(){
+    @Test public void missingAppleUsesToneAndStopSilencesItUntilFirstSnooze(){
         Alarm a=alarm("朝の曲");start(a);assertNotNull(s.sound);assertEquals(WakeAudio.Result.TONE,s.sound.state);
         assertNotNull(s.sound.tone);
         assertEquals(android.media.AudioAttributes.USAGE_ALARM,Shadows.shadowOf(s.sound.tone).getAudioAttributes().getUsage());
         WakeAudio old=s.sound;s.finishAlarm(false);assertEquals(WakeAudio.Result.ENDED,old.state);
-        assertNull(old.tone);assertFalse(Timetable.load(c,a.id).enabled);
+        assertNull(old.tone);assertEquals(1,Timetable.load(c,a.id).snoozeNumber);
     }
     @Test public void snoozeIsFiveMinutesAndOldDismissIsIgnored(){
         Alarm a=alarm("");start(a);long stamp=s.current.ringing;long before=System.currentTimeMillis();s.finishAlarm(true);
-        Alarm saved=Timetable.load(c,a.id);assertTrue(saved.enabled && saved.snoozed);
+        Alarm saved=Timetable.load(c,a.id);assertTrue(saved.enabled && saved.snoozeNumber==1);
         assertTrue(saved.due>=before+300000 && saved.due<=System.currentTimeMillis()+300000);
-        assertFalse(Timetable.finish(c,a.id,stamp,false,before));assertTrue(Timetable.load(c,a.id).snoozed);
+        assertFalse(Timetable.finish(c,a.id,stamp,false,before));assertEquals(1,Timetable.load(c,a.id).snoozeNumber);
     }
+    @Test public void everyStopSchedulesFiveMinutesUpToTenAndOneShotThenEnds(){
+        Alarm a=alarm("");
+        long due=a.due;
+        for(int number=0;number<=10;number++){
+            assertTrue(Timetable.fire(c,a.id,due,due));
+            assertFalse(Timetable.fire(c,a.id,due,due));
+            long stopped=due+12_345;
+            assertTrue(Timetable.finish(c,a.id,due,number%2!=0,stopped));
+            assertFalse(Timetable.finish(c,a.id,due,false,stopped));
+            Alarm saved=Timetable.load(c,a.id);
+            if(number==10){
+                assertFalse(saved.enabled);assertEquals(0,saved.due);assertEquals(0,saved.snoozeNumber);
+            }else{
+                assertEquals(number+1,saved.snoozeNumber);assertEquals(stopped+300_000,saved.due);
+                due=saved.due;
+            }
+        }
+    }
+    @Test public void unansweredRepeatsKeepFiveMinuteCadenceAndRegularAlarmResets(){
+        Alarm a=alarm("朝");a.days=127;Timetable.store(c,a);
+        assertTrue(Timetable.fire(c,a.id,a.due,a.due));
+        long stopped=a.due+2570;
+        assertTrue(Timetable.finish(c,a.id,a.due,false,stopped));
+        for(int number=1;number<=10;number++){
+            long due=stopped+300_000L*number;
+            assertTrue(Timetable.fire(c,a.id,due,due));
+            Alarm live=Timetable.load(c,a.id);
+            assertEquals(number,live.snoozeNumber);assertEquals(60_000,live.ringDuration());
+            Timetable.expire(c,live,due+60_230);
+            Timetable.expire(c,live,due+60_230);
+        }
+        Alarm next=Timetable.load(c,a.id);
+        assertTrue(next.enabled);assertEquals(0,next.snoozeNumber);
+        assertEquals(a.next(Instant.ofEpochMilli(stopped+3_060_230),ZoneId.systemDefault()),next.due);
+        assertTrue(Timetable.fire(c,a.id,next.due,next.due));
+        assertTrue(Timetable.finish(c,a.id,next.due,false,next.due));
+        assertEquals(1,Timetable.load(c,a.id).snoozeNumber);
+    }
+    @Test public void snoozeSurvivesRebootSkipsExpiredSlotsAndOffCancelsRemainder() throws Exception {
+        Alarm a=alarm("");
+        long first=System.currentTimeMillis()-11*60_000;
+        a.due=first;
+        org.json.JSONObject previous=new org.json.JSONObject(a.encode());
+        previous.remove("snoozeNumber");previous.put("snoozed",true);
+        Timetable.prefs(c).edit().putString("alarm."+a.id,previous.toString()).commit();
+        assertEquals(1,Timetable.load(c,a.id).snoozeNumber);
+        Timetable.reconcile(c,false);
+        Alarm fourth=Timetable.load(c,a.id);
+        assertEquals(4,fourth.snoozeNumber);assertEquals(first+900_000,fourth.due);
+        Timetable.reconcile(c,false);assertEquals(fourth.due,Timetable.load(c,a.id).due);
+        assertFalse(Timetable.fire(c,a.id,first,first+960_000));
+        fourth.enabled=false;Timetable.save(c,fourth);
+        assertEquals(0,Timetable.load(c,a.id).snoozeNumber);
+        assertFalse(Timetable.fire(c,a.id,first+900_000,first+900_000));
+    }
+    @Test public void snoozeTimeoutSilencesAudioAndKeepsNextExactAlarm(){
+        Alarm a=Alarm.fresh();a.snoozeNumber=1;
+        a.due=System.currentTimeMillis()-59_000;
+        Timetable.store(c,a);start(a);
+        assertNotNull(s.current);assertEquals(1,s.current.snoozeNumber);
+        assertTrue(s.notification(true).extras.getString(Notification.EXTRA_TITLE).contains("1/10"));
+        WakeAudio previous=s.sound;
+        advance(1100);
+        assertNull(s.current);assertEquals(WakeAudio.Result.ENDED,previous.state);
+        Alarm next=Timetable.load(c,a.id);assertEquals(2,next.snoozeNumber);assertEquals(a.due+300_000,next.due);
+        assertEquals(next.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+    }
+
     private android.view.View ringFace(RingActivity page) {
         return ((android.view.ViewGroup)page.findViewById(android.R.id.content)).getChildAt(0);
     }
@@ -114,6 +182,7 @@ public class AlarmIntegrationTest {
         Intent action=Shadows.shadowOf(screen.get()).getNextStartedService();
         assertEquals(Timetable.STOP,action.getAction());
         s.onStartCommand(action,0,2);assertNull(s.current);
+        assertEquals(1,Timetable.load(c,action.getStringExtra("id")).snoozeNumber);
         screen.pause().stop().destroy();
     }
 
@@ -274,6 +343,7 @@ public class AlarmIntegrationTest {
         Intent stop=Shadows.shadowOf(n.actions[0].actionIntent).getSavedIntent();
         assertEquals(Timetable.STOP,stop.getAction());assertEquals(a.id,stop.getStringExtra("id"));
         s.onStartCommand(stop,0,2);assertNull(s.current);assertNull(timerNotice(RingService.NOTICE));
+        assertEquals(1,Timetable.load(c,a.id).snoozeNumber);
         editor.pause().stop().destroy();
     }
     @Test public void foregroundDoesNotRepeatSearchDuringStartup(){
@@ -973,7 +1043,7 @@ public class AlarmIntegrationTest {
         assertNotNull(s.notification(true).fullScreenIntent);
         start(normal);assertFalse(motor.isVibrating());
         s.finishAlarm(true);
-        assertFalse(Timetable.load(c,silent.id).vibrate);assertTrue(Timetable.load(c,silent.id).snoozed);
+        assertFalse(Timetable.load(c,silent.id).vibrate);assertEquals(1,Timetable.load(c,silent.id).snoozeNumber);
         assertEquals(normal.id,s.current.id);assertTrue(motor.isVibrating());
         s.finishAlarm(false);assertFalse(motor.isVibrating());
     }
@@ -1635,7 +1705,7 @@ public class AlarmIntegrationTest {
         assertTrue((params.flags & android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)!=0);
         dragStop(controls,0,0,0,false);assertSame(playing,s.sound);
         dragStop(controls,0,0,-76,false);
-        assertNull(wakePanel());assertNull(s.current);assertFalse(Timetable.load(c,a.id).snoozed);
+        assertNull(wakePanel());assertNull(s.current);assertEquals(1,Timetable.load(c,a.id).snoozeNumber);
         advance(8100);assertNull(Shadows.shadowOf(s).getNextStartedActivity());assertNull(wakePanel());
     }
 

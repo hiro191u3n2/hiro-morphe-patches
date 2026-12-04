@@ -55,7 +55,7 @@ final class Timetable {
     }
     static void save(Context c,Alarm a) {
         Alarm previous=load(c,a.id); if(previous!=null)cancel(c,previous);
-        a.ringing=0;a.snoozed=false;
+        a.ringing=0;a.snoozeNumber=0;
         a.due=a.enabled?a.next(Instant.now(),ZoneId.systemDefault()):0;
         install(c,a);changed(c);
     }
@@ -67,26 +67,54 @@ final class Timetable {
         Alarm a=load(c,id);
         if(a==null||!a.enabled||stamp<=0||a.due!=stamp||a.ringing!=0)return false;
         if(now+1000<stamp){install(c,a);return false;}
+        if(a.snoozeNumber>0 && now-stamp>=Alarm.SNOOZE_RING){
+            scheduleSnooze(c,a,a.snoozeNumber,stamp,now);changed(c);return false;
+        }
         a.wakeScreen=AlarmScreenWake.asleep(c);
-        a.due=0;a.ringing=stamp;a.snoozeMinutes=Alarm.DEFAULT_SNOOZE;store(c,a);changed(c);return true;
+        a.due=0;a.ringing=stamp;store(c,a);changed(c);return true;
     }
     static boolean finish(Context c,String id,long stamp,boolean snooze,long now){
         if(Countdown.ID.equals(id))return !snooze && Countdown.read(c).dismiss(c,stamp);
         Alarm a=load(c,id); if(a==null||a.ringing!=stamp||stamp<=0)return false;
-        a.ringing=0;a.snoozed=snooze;
-        if(snooze)a.due=now+a.snoozeMinutes*60_000L;
-        else {
-            a.enabled=a.days!=0;
+        scheduleSnooze(c,a,a.snoozeNumber+1,now+Alarm.SNOOZE_INTERVAL,now);
+        changed(c);return true;
+    }
+    static void expire(Context c,Alarm a,long now){
+        if(Countdown.ID.equals(a.id)){Countdown.read(c).dismiss(c,a.ringing);return;}
+        Alarm live=load(c,a.id);
+        if(live==null || live.ringing==0 || live.ringing!=a.ringing)return;
+        // An unanswered repeat gets one minute of sound within its five-minute slot.
+        long last=live.snoozeNumber==0?now:live.ringing;
+        scheduleSnooze(c,live,live.snoozeNumber+1,last+Alarm.SNOOZE_INTERVAL,now);
+        changed(c);
+    }
+    private static void scheduleSnooze(Context c,Alarm a,int number,long due,long now){
+        a.ringing=0;
+        // After a reboot or delayed delivery skip elapsed slots, without playing them in a burst.
+        long missed=now-due;
+        if(missed>=Alarm.SNOOZE_RING){
+            long skip=1+(missed-Alarm.SNOOZE_RING)/Alarm.SNOOZE_INTERVAL;
+            number+=(int)Math.min(skip,Alarm.SNOOZE_LIMIT+1);
+            due+=skip*Alarm.SNOOZE_INTERVAL;
+        }
+        if(number<=Alarm.SNOOZE_LIMIT){
+            a.snoozeNumber=number;a.due=due;
+        }else{
+            a.snoozeNumber=0;a.enabled=a.days!=0;
             a.due=a.enabled?a.next(Instant.ofEpochMilli(now),ZoneId.systemDefault()):0;
         }
-        install(c,a);changed(c);return true;
+        install(c,a);
     }
     static void reconcile(Context c,boolean wallClockChange){
         long now=System.currentTimeMillis();
         for(Alarm a:all(c)){
             if(!a.enabled)continue;
+            if(a.ringing!=0 && RingService.active(a.id,a.ringing))continue;
+            if(a.snoozeNumber>0){
+                long due=a.ringing!=0?a.ringing:a.due;
+                cancel(c,a);scheduleSnooze(c,a,a.snoozeNumber,due,now);continue;
+            }
             if(a.ringing!=0){
-                if(RingService.active(a.id,a.ringing))continue;
                 long old=a.ringing;a.ringing=0;
                 if(now>=old && now-old<MAX_RING){a.due=now+1000;install(c,a);continue;}
                 if(a.days==0){a.enabled=false;a.due=0;store(c,a);continue;}
@@ -95,8 +123,8 @@ final class Timetable {
                 if(now-a.due<MAX_RING){a.due=now+1000;install(c,a);continue;}
                 if(a.days==0){a.enabled=false;a.due=0;store(c,a);continue;}
             }
-            if(wallClockChange && !a.snoozed || a.due<=now){
-                cancel(c,a); a.due=a.next(Instant.ofEpochMilli(now),ZoneId.systemDefault());a.snoozed=false;
+            if(wallClockChange || a.due<=now){
+                cancel(c,a); a.due=a.next(Instant.ofEpochMilli(now),ZoneId.systemDefault());
             }
             install(c,a);
         }

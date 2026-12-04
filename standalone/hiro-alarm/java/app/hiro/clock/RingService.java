@@ -29,7 +29,7 @@ public final class RingService extends Service {
     private boolean musicNoticePending;
     private boolean vibrating;
     private AlarmScreenWake screenWake;
-    final Runnable expire=()->{if(current!=null)finishAlarm(false);};
+    final Runnable expire=()->{if(current!=null){Timetable.expire(this,current,System.currentTimeMillis());sync();}};
     static boolean active(String id,long stamp){return instance!=null && instance.current!=null && id.equals(instance.current.id)&&stamp==instance.current.ringing;}
     @Override public IBinder onBind(Intent i){return null;}
     @Override public void onCreate(){
@@ -73,12 +73,12 @@ public final class RingService extends Service {
         if(timer!=null)alarms.add(timer);
         for(Alarm a:alarms){
             if(a.ringing<=0)continue;
-            if(now-a.ringing>=Timetable.MAX_RING)Timetable.finish(this,a.id,a.ringing,false,now);
+            if(now-a.ringing>=a.ringDuration())Timetable.expire(this,a,now);
             else if(current==null || a.ringing<current.ringing)current=a;
         }
         if(current==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return;}
         lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"HiroAlarm:Ringing");
-        lock.acquire(Timetable.MAX_RING+2000);
+        lock.acquire(current.ringDuration()+2000);
         sound=new WakeAudio(this,current);
         boolean isTimer=Countdown.ID.equals(current.id);
         timedNotice=NOTICE;
@@ -90,7 +90,7 @@ public final class RingService extends Service {
         showWaitingTimer(timer);
         setVibrating(current.vibrate);
         sound.start();
-        handler.postDelayed(expire,Math.max(1000,Timetable.MAX_RING-(now-current.ringing)));
+        handler.postDelayed(expire,Math.max(1000,current.ringDuration()-(now-current.ringing)));
     }
     private void setVibrating(boolean enabled){
         if(vibrating==enabled)return;
@@ -139,7 +139,7 @@ public final class RingService extends Service {
         String message=current.playlist.isEmpty()?"アラーム":sound!=null && sound.state==WakeAudio.Result.TONE?
             "通常音 · "+sound.fallbackReason:"Apple Music  ·  "+current.playlist;
         Notification.Builder n=new Notification.Builder(this,alarmChannel()).setSmallIcon(R.drawable.mark)
-            .setContentTitle(current.time()+"  アラーム").setContentText(message)
+            .setContentTitle(current.time()+(current.snoozeNumber==0?"  アラーム":"  スヌーズ "+current.snoozeNumber+"/"+Alarm.SNOOZE_LIMIT)).setContentText(message)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true)
             .setOnlyAlertOnce(!show);
@@ -152,7 +152,8 @@ public final class RingService extends Service {
             return n.build();
         }
         n.setContentIntent(PendingIntent.getActivity(this,0,ringIntent(this,current),Timetable.FLAGS));
-        n.addAction(new Notification.Action.Builder(null,current.snoozeMinutes+"分スヌーズ",action(Timetable.SNOOZE)).build());
+        if(current.snoozeNumber<Alarm.SNOOZE_LIMIT)
+            n.addAction(new Notification.Action.Builder(null,Alarm.SNOOZE_MINUTES+"分スヌーズ",action(Timetable.SNOOZE)).build());
         n.addAction(new Notification.Action.Builder(null,"停止",action(Timetable.STOP)).build());
         if(!current.playlist.isEmpty() && sound!=null && (sound.state==WakeAudio.Result.TONE ||
                 (sound.state==WakeAudio.Result.WAITING && sound.controller==null))){

@@ -60,7 +60,7 @@ public final class Editor extends Page {
             CheckBox ck=new CheckBox(this);ck.setChecked((mask & (1<<n))!=0);ck.setContentDescription(day+"曜日");checks[n]=ck;col.addView(ck);
             col.setOnClickListener(v->ck.toggle());
         }
-        note("曜日を選ばない場合は1回だけ鳴ります。");space(6);
+        note("曜日を選ばない場合は今回のみです。停止後も5分おきに最大10回鳴ります。");space(6);
         enabled=new Switch(this);
         enabled.setText("アラームをオン");
         enabled.setTextColor(WHITE);

@@ -5,11 +5,15 @@ import java.util.*;
 import org.json.*;
 
 final class Alarm {
-    static final int DEFAULT_SNOOZE = 5, MAX_SNOOZE = 30;
+    static final int SNOOZE_MINUTES = 5, SNOOZE_LIMIT = 10;
+    static final long SNOOZE_INTERVAL = SNOOZE_MINUTES * 60_000L;
+    static final long SNOOZE_RING = 60_000L;
     final String id;
-    int snoozeMinutes = DEFAULT_SNOOZE;
+    // Zero for a normal occurrence, 1–10 for a scheduled or ringing snooze.
+    int snoozeNumber;
+    long ringDuration(){return snoozeNumber>0?SNOOZE_RING:Timetable.MAX_RING;}
     int hour, minute, days;
-    boolean enabled = true, vibrate = true, snoozed;
+    boolean enabled = true, vibrate = true;
     boolean wakeScreen; // Captured once when this occurrence fires.
     long due, ringing;
     String playlist = "";
@@ -45,7 +49,7 @@ final class Alarm {
     }
     String encode() {
         try { return new JSONObject().put("h",hour).put("m",minute).put("days",days)
-            .put("vibrate",vibrate).put("enabled",enabled).put("due",due).put("ringing",ringing).put("wakeScreen",wakeScreen).put("snoozed",snoozed).put("snoozeMinutes",snoozeMinutes)
+            .put("vibrate",vibrate).put("enabled",enabled).put("due",due).put("ringing",ringing).put("wakeScreen",wakeScreen).put("snoozed",snoozeNumber>0).put("snoozeNumber",snoozeNumber)
             .put("playlist",playlist).put("choice",choice==null?null:choice.json()).toString(); }
         catch(JSONException e){ throw new IllegalStateException(e); }
     }
@@ -53,10 +57,10 @@ final class Alarm {
         JSONObject j=new JSONObject(value);
         Alarm a=new Alarm(id); a.hour=j.getInt("h"); a.minute=j.getInt("m"); a.days=j.optInt("days");
         a.wakeScreen=j.optBoolean("wakeScreen",false);
-        a.snoozeMinutes=Math.max(1,Math.min(MAX_SNOOZE,j.optInt("snoozeMinutes",DEFAULT_SNOOZE)));
+        a.snoozeNumber=Math.max(0,Math.min(SNOOZE_LIMIT,j.optInt("snoozeNumber",j.optBoolean("snoozed")?1:0)));
         a.vibrate=j.optBoolean("vibrate",true);
         a.enabled=j.getBoolean("enabled");a.due=j.optLong("due");a.ringing=j.optLong("ringing");
-        a.snoozed=j.optBoolean("snoozed");a.playlist=j.optString("playlist","");a.choice=MusicChoice.parse(j.optJSONObject("choice"));
+        a.playlist=j.optString("playlist","");a.choice=MusicChoice.parse(j.optJSONObject("choice"));
         return a;
     }
 }
