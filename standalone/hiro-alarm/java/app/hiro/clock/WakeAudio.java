@@ -17,7 +17,7 @@ final class WakeAudio {
     MusicChoice choice;
     final AlarmVolume volume;
     NamedPlaylist resolver;
-    boolean resolving, corrected, sentId, retriedId;
+    boolean resolving, corrected, sentId, retriedId, resumeTried;
     int currentTrack=-1, requestedTrack=0;
     long mismatchAt=-1;
     final Handler h=new Handler(Looper.getMainLooper());
@@ -89,13 +89,13 @@ final class WakeAudio {
         return AppleSessions.state(c)==PlaybackState.STATE_PLAYING;
     }
     private void sent(){
-        if(!requestSent)sentAt=SystemClock.elapsedRealtime();
+        if(!requestSent){sentAt=SystemClock.elapsedRealtime();resumeTried=false;}
         requestSent=true;
     }
     private void playFromSession(){
         if(state!=Result.WAITING||controller==null||requestSent||resolving)return;
         try{
-            if(choice!=null && choice.sendId(controller,requestedTrack,!corrected,volume::holdMusic)){
+            if(choice!=null && choice.sendId(controller,requestedTrack,!corrected,volume::prepareMusic)){
                 sentId=true;retriedId=false;sent();return;
             }
             PlaybackState s=controller.getPlaybackState();
@@ -107,23 +107,20 @@ final class WakeAudio {
         }catch(RuntimeException ignored){}
     }
     private void sendSearch(Intent request){
-        volume.holdMusic();
+        volume.prepareMusic();
         controller.getTransportControls().playFromSearch(request.getStringExtra(android.app.SearchManager.QUERY),request.getExtras());
     }
     private void startMusicActivity(Context context,Intent request){
-        volume.holdMusic();
+        volume.prepareMusic();
         context.startActivity(request);
     }
-    private boolean matchesSelection(MediaController player,int track){
-        if(choice!=null)return track>=0;
-        try{return NamedPlaylist.key(playlist).equals(NamedPlaylist.key(player.getQueueTitle()));}
-        catch(RuntimeException disconnected){return false;}
-    }
-    private boolean selectedStillPlaying(){
-        if(state==Result.TONE || state==Result.ENDED)return false;
-        MediaController player=sessions.current(true,owned);
-        return isPlaying(player) && sessions.attributable(player)
-            && matchesSelection(player,choice==null?-1:choice.index(player));
+    private int selection(MediaController player){
+        if(choice!=null)return choice.index(player);
+        try{
+            String queue=NamedPlaylist.key(player.getQueueTitle());
+            if(queue.isEmpty())return MusicChoice.PENDING;
+            return NamedPlaylist.key(playlist).equals(queue)?0:MusicChoice.DIFFERENT;
+        }catch(RuntimeException disconnected){return MusicChoice.PENDING;}
     }
     private Intent musicRequest(){
         return choice==null?AppleMusicRequest.playlist(playlist):AppleMusicRequest.song(choice.tracks.get(requestedTrack));
@@ -155,12 +152,22 @@ final class WakeAudio {
             resolving=false;if(resolver!=null)resolver.close();playFromSession();
         }
         int playerState=AppleSessions.state(controller);
-        boolean playing=playerState==PlaybackState.STATE_PLAYING && sessions.attributable(controller);
-        int matched=choice!=null && playing ? choice.index(controller):-1;
-        boolean confirmed=playing && matchesSelection(controller,matched);
-        boolean wrong=requestSent && playing && !confirmed;
+        if(state==Result.WAITING && requestSent && !resumeTried && now-sentAt>=900 &&
+            playerState==PlaybackState.STATE_PAUSED && choice!=null && choice.index(controller)>=0){
+            // Some sessions select the requested item without starting its transport.
+            resumeTried=true;
+            try{controller.getTransportControls().play();}catch(RuntimeException disconnected){}
+            playerState=AppleSessions.state(controller);
+        }
+        boolean active=playerState==PlaybackState.STATE_PLAYING;
+        int matched=active?selection(controller):MusicChoice.PENDING;
+        // Reselecting the same registered song may produce no pause, seek, or metadata change.
+        if(active && requestSent && choice!=null && matched>=0)
+            sessions.acceptSelection(controller);
+        boolean playing=active && sessions.attributable(controller);
+        boolean wrong=requestSent && playing && matched==MusicChoice.DIFFERENT;
         if(state!=Result.TONE && wrong){
-            volume.holdMusic();
+            volume.silenceWrongMusic();
             if(mismatchAt<0)mismatchAt=now;
             if(now-mismatchAt>=(choice==null || (corrected&&!sentId)?3500:1500)){
                 if(choice==null){fallback("リスト名を確認できません。リストまたは再生中の曲を登録してください");return;}
@@ -169,8 +176,8 @@ final class WakeAudio {
                     pause(controller);
                     Intent song=musicRequest();
                     try{
-                        PlaybackState active=controller.getPlaybackState();
-                        if(active!=null && (active.getActions() & PlaybackState.ACTION_PLAY_FROM_SEARCH)!=0){
+                        PlaybackState capabilities=controller.getPlaybackState();
+                        if(capabilities!=null && (capabilities.getActions() & PlaybackState.ACTION_PLAY_FROM_SEARCH)!=0){
                             sendSearch(song);
                         }else startMusicActivity(owner,song.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     }catch(RuntimeException unavailable){}
@@ -188,8 +195,8 @@ final class WakeAudio {
                 h.removeCallbacks(poll);h.postDelayed(poll,300);return;
             }
         }else mismatchAt=-1;
-        boolean selectedPlaying=playing && confirmed;
-        if(state!=Result.TONE && requestSent && selectedPlaying)volume.fadeInMusic(this::selectedStillPlaying);
+        boolean selectedPlaying=playing && matched>=0;
+        boolean fading=state!=Result.TONE && requestSent && selectedPlaying && volume.raiseSelectedMusic();
         boolean muted=audio.getStreamVolume(AudioManager.STREAM_MUSIC)==0 || audio.isStreamMute(AudioManager.STREAM_MUSIC);
         if(state==Result.TONE){
             if(now-started>LOAD_TIMEOUT+STOP_TIMEOUT)return;
@@ -230,7 +237,8 @@ final class WakeAudio {
                 }
             }
         }
-        h.removeCallbacks(poll);h.postDelayed(poll,state==Result.WAITING?300:700);
+        long nextPoll=fading?55:(state==Result.WAITING?300:700);
+        h.removeCallbacks(poll);h.postDelayed(poll,nextPoll);
     }
     private void pause(MediaController c){
         if(c!=null && AppleMusicRequest.PLAYER.equals(c.getPackageName())){

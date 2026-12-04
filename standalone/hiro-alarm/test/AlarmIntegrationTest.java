@@ -18,7 +18,7 @@ import java.time.*;
 public class AlarmIntegrationTest {
     Context c; RingService s;
     final long now=System.currentTimeMillis();
-    @Before public void init(){MockTransport.pauses=0;c=RuntimeEnvironment.getApplication();Timetable.prefs(c).edit().clear().commit();
+    @Before public void init(){MockTransport.pauses=0;MockTransport.onMediaId=null;MockTransport.plays=0;MockTransport.onPlay=null;c=RuntimeEnvironment.getApplication();Timetable.prefs(c).edit().clear().commit();
         android.net.Uri sound=android.net.Uri.parse("android.resource://"+c.getPackageName()+"/"+R.raw.wake_tone);
         org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(
           org.robolectric.shadows.util.DataSource.toDataSource(c,sound),new org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(2000,5));
@@ -198,17 +198,52 @@ public class AlarmIntegrationTest {
         Shadows.shadowOf(ctrl).setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_MEDIA_ID,id)
             .putString(MediaMetadata.METADATA_KEY_TITLE,title).putString(MediaMetadata.METADATA_KEY_ARTIST,artist).build());
     }
-    @Test public void silencesBeforeMediaIdEvenIfAppleWasAlreadyPlaying(){
+    @Test public void playerThatWaitsForAudibleOutputStartsEvenFromVolumeZero(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,0,0);
+        meta(player,"track1","朝の曲","A");
+        MockTransport.onMediaId=()->{
+            if(MockTransport.volumeAtDispatch>0)setState(player,PlaybackState.STATE_PLAYING);
+        };
+        start(pinned());advance(1500);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        s.finishAlarm(false);assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+    }
+    @Test public void lateMetadataDoesNotPauseAStartingSong(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);start(pinned());
+        setState(player,PlaybackState.STATE_PLAYING);advance(6000);
+        assertEquals(0,MockTransport.pauses);
+        meta(player,"track1","朝の曲","A");advance(1200);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+    }
+    @Test public void alreadyPlayingRegisteredSongRemainsAudibleWhenPlayerKeepsItsPosition(){
+        MediaController player=apple(PlaybackState.STATE_PLAYING);
+        meta(player,"track1","朝の曲","A");start(pinned());advance(15000);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        assertNull(s.sound.tone);
+    }
+    @Test public void resumesOnlyTheRegisteredTrackIfAppleLeavesItPaused(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockTransport.onPlay=()->setState(player,PlaybackState.STATE_PLAYING);
+        meta(player,"old","前の曲","X");start(pinned());advance(1200);
+        assertEquals(0,MockTransport.plays);
+        meta(player,"track1","朝の曲","A");advance(1000);
+        assertEquals(1,MockTransport.plays);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        assertEquals(0,MockTransport.pauses);
+    }
+    @Test public void quietStartBeforeMediaIdEvenIfAppleWasAlreadyPlaying(){
         MediaController ctrl=apple(PlaybackState.STATE_PLAYING);
         meta(ctrl,"old","前の曲","X");
         AudioManager audio=c.getSystemService(AudioManager.class);
         audio.setStreamVolume(AudioManager.STREAM_MUSIC,6,0);
         MockTransport.volumeAtDispatch=-1;start(pinned());
-        assertEquals(0,MockTransport.volumeAtDispatch);
+        assertEquals(1,MockTransport.volumeAtDispatch);
         meta(ctrl,"track1","朝の曲","A");
-        advance(408);
-        assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
-        advance(65);
+        advance(200);
+        assertEquals(1,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        advance(120);
         int first=audio.getStreamVolume(AudioManager.STREAM_MUSIC);
         assertTrue(first>0 && first<audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
         advance(450);
@@ -216,14 +251,14 @@ public class AlarmIntegrationTest {
         assertNull(s.sound.tone);
         s.finishAlarm(false);assertEquals(6,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
     }
-    @Test public void silencePrecedesSearchAndActivityDispatch(){
+    @Test public void quietStartPrecedesSearchAndActivityDispatch(){
         MediaController ctrl=apple(PlaybackState.STATE_PAUSED);
         AudioManager audio=c.getSystemService(AudioManager.class);
         Shadows.shadowOf(ctrl).setPlaybackState(new PlaybackState.Builder().setState(PlaybackState.STATE_PAUSED,0,0)
             .setActions(PlaybackState.ACTION_PLAY_FROM_SEARCH).build());
         audio.setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
         MockTransport.volumeAtDispatch=-1;start(alarm("朝"));
-        assertEquals(0,MockTransport.volumeAtDispatch);
+        assertEquals(1,MockTransport.volumeAtDispatch);
         s.finishAlarm(false);assertEquals(5,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
         setState(ctrl,PlaybackState.STATE_PAUSED);
         start(alarm("朝"));assertFalse(s.sound.requestSent);
@@ -231,7 +266,7 @@ public class AlarmIntegrationTest {
         s.sound.launch(new ContextWrapper(s){
             @Override public void startActivity(Intent intent){atLaunch[0]=audio.getStreamVolume(AudioManager.STREAM_MUSIC);}
         },false);
-        assertEquals(0,atLaunch[0]);s.finishAlarm(false);
+        assertEquals(1,atLaunch[0]);s.finishAlarm(false);
         assertEquals(5,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
     }
     @Test public void staleMetadataDuringFadeRemutesAndDismissCancelsPendingSteps(){
@@ -347,14 +382,64 @@ public class AlarmIntegrationTest {
     }
     @Implements(MediaController.TransportControls.class)
     public static class MockTransport {
-        static int pauses, volumeAtDispatch; static String lastId;
+        static Runnable onMediaId,onPlay; static int pauses, plays, volumeAtDispatch; static String lastId;
         static void observeVolume(){
             volumeAtDispatch=RuntimeEnvironment.getApplication().getSystemService(AudioManager.class)
                 .getStreamVolume(AudioManager.STREAM_MUSIC);
         }
         @Implementation protected void playFromSearch(String text,Bundle extras){observeVolume();}
-        @Implementation protected void playFromMediaId(String id,Bundle extras){observeVolume();lastId=id;}
+        @Implementation protected void playFromMediaId(String id,Bundle extras){observeVolume();lastId=id;if(onMediaId!=null)onMediaId.run();}
+        @Implementation protected void play(){plays++;if(onPlay!=null)onPlay.run();}
         @Implementation protected void pause(){pauses++;}
+    }
+    Editor openFromWidget(Alarm a){
+        Intent intent=Shadows.shadowOf(Timetable.editor(c,a.id)).getSavedIntent();
+        assertEquals(Editor.class.getName(),intent.getComponent().getClassName());
+        return Robolectric.buildActivity(Editor.class,intent).setup().get();
+    }
+    android.widget.Button editorButton(Editor e,String text){
+        java.util.ArrayList<android.view.View> matches=new java.util.ArrayList<>();
+        e.getWindow().getDecorView().findViewsWithText(matches,text,android.view.View.FIND_VIEWS_WITH_TEXT);
+        for(android.view.View view:matches)if(view instanceof android.widget.Button &&
+            text.contentEquals(((android.widget.Button)view).getText()))return (android.widget.Button)view;
+        throw new AssertionError(text);
+    }
+    @Test public void widgetOpensDirectWheelsAndSaveReschedulesItsAlarm(){
+        Alarm a=pinned();a.days=31;Timetable.store(c,a);
+        Editor e=openFromWidget(a);
+        assertEquals(7,e.hours.getValue());assertEquals(30,e.minutes.getValue());
+        assertEquals(23,e.hours.getMaxValue());assertEquals(59,e.minutes.getMaxValue());
+        int inputId=e.getResources().getIdentifier("numberpicker_input","id","android");
+        assertEquals("07",((android.widget.EditText)e.hours.findViewById(inputId)).getText().toString());
+        assertTrue(e.hours.isShown() && e.minutes.isShown());
+        e.hours.setValue(0);e.minutes.setValue(1);
+        android.widget.Button save=editorButton(e,"保存");
+        for(android.view.ViewParent parent=save.getParent();parent!=null;parent=parent.getParent())
+            assertFalse(parent instanceof android.widget.ScrollView);
+        save.performClick();Alarm saved=Timetable.load(c,a.id);
+        assertEquals("00:01",saved.time());assertEquals(31,saved.days);assertEquals(a.choice.listId,saved.choice.listId);
+        assertEquals(saved.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+    }
+    @Test public void widgetSupportsNumericEntryAndCancelKeepsOldSchedule(){
+        Alarm a=pinned();Editor e=openFromWidget(a);
+        e.hours.setValue(23);
+        int fieldId=e.getResources().getIdentifier("numberpicker_input","id","android");
+        android.widget.EditText field=e.minutes.findViewById(fieldId);
+        assertNotNull(field);assertTrue(field.requestFocus());
+        field.setText("59");editorButton(e,"保存").performClick();
+        Alarm saved=Timetable.load(c,a.id);assertEquals("23:59",saved.time());
+        Editor again=openFromWidget(saved);again.hours.setValue(9);again.minutes.setValue(0);
+        editorButton(again,"キャンセル").performClick();
+        assertEquals("23:59",Timetable.load(c,a.id).time());assertEquals(saved.due,Timetable.load(c,a.id).due);
+    }
+    @Test public void wheelEditsSurviveActivityRecreationBeforeSave(){
+        Alarm a=pinned();Intent intent=Shadows.shadowOf(Timetable.editor(c,a.id)).getSavedIntent();
+        var screen=Robolectric.buildActivity(Editor.class,intent).setup();
+        screen.get().hours.setValue(11);screen.get().minutes.setValue(1);
+        screen.recreate();
+        assertEquals(11,screen.get().hours.getValue());assertEquals(1,screen.get().minutes.getValue());
+        editorButton(screen.get(),"保存").performClick();
+        assertEquals("11:01",Timetable.load(c,a.id).time());
     }
     @Test public void editorAndListOpen(){
         MainActivity list=Robolectric.buildActivity(MainActivity.class).setup().get();assertNotNull(list.body);

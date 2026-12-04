@@ -10,14 +10,22 @@ abstract class Page extends Activity {
     static final int WHITE=0xfff1f5f5,GRAY=0xffb7c1c2,MINT=0xff00d9b2,DARK=0xff191f21;
     LinearLayout body;
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    void page(String title){
+    void page(String title){page(title,null);}
+    void page(String title,View footer){
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
         body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(20),dp(22),dp(20),dp(24));scroll.addView(body);setContentView(scroll);
-        scroll.setOnApplyWindowInsetsListener((v,in)->{
+        body.setPadding(dp(20),dp(22),dp(20),dp(24));scroll.addView(body);
+        View content=scroll;
+        if(footer!=null){
+            LinearLayout column=new LinearLayout(this);column.setOrientation(LinearLayout.VERTICAL);
+            column.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            column.addView(footer,-1,-2);content=column;
+        }
+        setContentView(content);
+        content.setOnApplyWindowInsetsListener((v,in)->{
             android.graphics.Insets e=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
             v.setPadding(e.left,e.top,e.right,e.bottom);return in;
-        });scroll.requestApplyInsets();
+        });content.requestApplyInsets();
         TextView h=label(title,28,WHITE);h.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         body.addView(h);space(15);
     }
@@ -27,9 +35,12 @@ abstract class Page extends Activity {
     void space(int height){Space s=new Space(this);body.addView(s,-1,dp(height));}
     GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
     Button button(String text,boolean primary,Runnable r){
+        Button b=actionButton(text,primary,r);body.addView(b,-1,-2);return b;
+    }
+    Button actionButton(String text,boolean primary,Runnable r){
         Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextSize(16);
         b.setTextColor(primary?0xff052420:WHITE);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(primary?MINT:DARK));
-        b.setMinHeight(dp(50));b.setOnClickListener(v->r.run());body.addView(b,-1,-2);return b;
+        b.setMinHeight(dp(50));b.setOnClickListener(v->r.run());return b;
     }
     void note(String text){TextView n=label(text,14,GRAY);n.setPadding(0,dp(4),0,dp(6));body.addView(n);}
     void message(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}

@@ -67,6 +67,10 @@ final class AppleSessions {
         return c != null && !alreadyPlaying.containsKey(c.getSessionToken());
     }
 
+    void acceptSelection(MediaController player){
+        alreadyPlaying.remove(player.getSessionToken());
+    }
+
     MediaController current(boolean requested, MediaController preferred) {
         ArrayList<MediaController> players = new ArrayList<>();
         if (access) {

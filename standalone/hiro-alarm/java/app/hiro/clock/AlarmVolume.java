@@ -3,9 +3,6 @@ package app.hiro.clock;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.media.AudioManager;
-import android.os.Handler;
-import android.os.Looper;
-import java.util.function.BooleanSupplier;
 
 /** Keep the pre-alarm volume across retries and process restarts. */
 final class AlarmVolume {
@@ -14,9 +11,7 @@ final class AlarmVolume {
     private static final int FADE_STEPS = 5;
     private final SharedPreferences prefs;
     private final AudioManager audio;
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private boolean mediaHeld;
-    private Runnable fade;
+    private int musicStep;
 
     AlarmVolume(Context c){
         prefs=c.createDeviceProtectedStorageContext().getSharedPreferences("ring_volume",Context.MODE_PRIVATE);
@@ -30,38 +25,38 @@ final class AlarmVolume {
             .putBoolean(key+"mute",audio.isStreamMute(stream)).commit();
     }
 
-    void holdMusic(){
-        cancelFade();
+    void prepareMusic(){
+        musicStep=0;
         if(audio.isVolumeFixed())return;
         try{
             if(!remember(MUSIC))return;
-            if(!mediaHeld || audio.getStreamVolume(MUSIC)>0)
-                audio.setStreamVolume(MUSIC,0,QUIET_FLAGS);
-            mediaHeld=true;
+            int start=Math.max(1,audio.getStreamMinVolume(MUSIC));
+            setAudibleLevel(MUSIC,start);
         }catch(SecurityException denied){}
     }
 
-    void fadeInMusic(BooleanSupplier stillSelected){
-        if(!mediaHeld || fade!=null || audio.isVolumeFixed())return;
-        fade=new Runnable(){
-            int step;
-            @Override public void run(){
-                if(!stillSelected.getAsBoolean()){holdMusic();return;}
-                int max=audio.getStreamMaxVolume(MUSIC);
-                int level=Math.max(1,Math.round(max*(++step/(float)FADE_STEPS)));
-                try{
-                    setAudibleLevel(MUSIC,level);
-                }catch(SecurityException denied){fade=null;return;}
-                if(step==FADE_STEPS){mediaHeld=false;fade=null;}
-                else handler.postDelayed(this,55);
-            }
-        };
-        // Let the player switch its output buffer, then recheck the selection at each step.
-        handler.postDelayed(fade,120);
+    void silenceWrongMusic(){
+        musicStep=0;
+        if(audio.isVolumeFixed())return;
+        try{
+            if(remember(MUSIC) && audio.getStreamVolume(MUSIC)>0)
+                audio.setStreamVolume(MUSIC,0,QUIET_FLAGS);
+        }catch(SecurityException denied){}
     }
 
-    private void cancelFade(){
-        if(fade!=null){handler.removeCallbacks(fade);fade=null;}
+    /** Advance on a verified playback sample. Missing samples leave the last audible level intact. */
+    boolean raiseSelectedMusic(){
+        if(audio.isVolumeFixed())return false;
+        try{
+            if(!remember(MUSIC))return false;
+            if(musicStep==FADE_STEPS && audio.getStreamVolume(MUSIC)>0 && !audio.isStreamMute(MUSIC))return false;
+            int next=Math.min(FADE_STEPS,musicStep+1);
+            int max=audio.getStreamMaxVolume(MUSIC);
+            int level=Math.max(1,Math.round(max*(next/(float)FADE_STEPS)));
+            setAudibleLevel(MUSIC,level);
+            musicStep=next;
+            return musicStep<FADE_STEPS;
+        }catch(SecurityException denied){return false;}
     }
 
     private void setAudibleLevel(int stream,int level){
@@ -71,16 +66,15 @@ final class AlarmVolume {
     }
 
     void maximum(int stream){
-        if(audio.isVolumeFixed() || (prefs.contains(Integer.toString(stream)) && !(stream==MUSIC && mediaHeld)))return;
+        if(audio.isVolumeFixed())return;
         try{
             if(!remember(stream))return;
             setAudibleLevel(stream,audio.getStreamMaxVolume(stream));
-            if(stream==MUSIC)mediaHeld=false;
         }catch(SecurityException denied){}
     }
 
     void restore(int stream){
-        if(stream==MUSIC){cancelFade();mediaHeld=false;}
+        if(stream==MUSIC)musicStep=0;
         String key=Integer.toString(stream);
         if(!prefs.contains(key))return;
         int level=prefs.getInt(key,0);

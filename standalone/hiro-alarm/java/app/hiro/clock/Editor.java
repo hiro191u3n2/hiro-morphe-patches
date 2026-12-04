@@ -7,7 +7,7 @@ import android.widget.*;
 
 public final class Editor extends Page {
     Alarm a; EditText playlist; CheckBox[] checks=new CheckBox[7];
-    int hour,minute; Switch enabled;
+    NumberPicker hours,minutes; Switch enabled;
     MusicChoice choice; MusicPicker picker; String draft; TextView selectedLabel;
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
@@ -23,12 +23,22 @@ public final class Editor extends Page {
                 choice=MusicChoice.parse(new org.json.JSONObject(json));
             }catch(Exception ignored){}
         }
-        hour=b==null?a.hour:b.getInt("h");minute=b==null?a.minute:b.getInt("m");
-        page(id==null?"アラームを追加":"アラームを編集");
-        Button time=button("",false,()->{});
-        time.setTextSize(36);time.setText(time());time.setOnClickListener(v->new TimePickerDialog(this,(p,h,m)->{
-            hour=h;minute=m;time.setText(time());
-        },hour,minute,true).show());
+        LinearLayout actions=new LinearLayout(this);
+        actions.setPadding(dp(16),dp(4),dp(16),dp(8));
+        actions.addView(actionButton("キャンセル",false,this::finish),new LinearLayout.LayoutParams(0,-2,1));
+        actions.addView(new Space(this),dp(8),1);
+        actions.addView(actionButton("保存",true,()->save(id)),new LinearLayout.LayoutParams(0,-2,1));
+        page(id==null?"アラームを追加":"アラームを編集",actions);
+        body.setFocusableInTouchMode(true);body.requestFocus();
+        LinearLayout wheels=new LinearLayout(this);wheels.setGravity(Gravity.CENTER);
+        body.addView(wheels,-1,-2);
+        hours=timeWheel("時",23,b==null?a.hour:b.getInt("h"));
+        minutes=timeWheel("分",59,b==null?a.minute:b.getInt("m"));
+        wheels.addView(hours,dp(90),dp(158));
+        TextView separator=label(":",36,WHITE);separator.setGravity(Gravity.CENTER);
+        separator.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        wheels.addView(separator,dp(24),-2);
+        wheels.addView(minutes,dp(90),dp(158));
         space(8);body.addView(label("繰り返し",17,WHITE));
         LinearLayout days=new LinearLayout(this);body.addView(days,-1,-2);
         int mask=b==null?a.days:b.getInt("days");
@@ -73,19 +83,28 @@ public final class Editor extends Page {
             catch(ActivityNotFoundException e){message("Apple Musicをインストールしてサインインしてください");}
         });
         enabled=new Switch(this);enabled.setText("アラームをオン");enabled.setMinHeight(dp(48));enabled.setChecked(b==null?a.enabled:b.getBoolean("on"));body.addView(enabled);
-        button("保存",true,()->{
-            if(id!=null && Timetable.load(this,id)==null){message("このアラームは削除されました");finish();return;}
-            a.hour=hour;a.minute=minute;a.days=mask();a.playlist=playlist.getText().toString().trim();a.enabled=enabled.isChecked();a.choice=choice;
-            Timetable.save(this,a);setResult(RESULT_OK,new Intent().putExtra("id",a.id));finish();
-        });
         if(id!=null)button("削除",false,()->new AlertDialog.Builder(this).setMessage(a.time()+" のアラームを削除しますか？")
                 .setNegativeButton("キャンセル",null).setPositiveButton("削除",(d,w)->{Timetable.delete(this,a);finish();}).show());
+    }
+    private NumberPicker timeWheel(String label,int max,int value){
+        NumberPicker wheel=new NumberPicker(this);
+        wheel.setMinValue(0);wheel.setMaxValue(max);wheel.setWrapSelectorWheel(true);
+        wheel.setFormatter(n->String.format(java.util.Locale.ROOT,"%02d",n));
+        wheel.setValue(value);wheel.setContentDescription(label);
+        float size=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,36,getResources().getDisplayMetrics());
+        wheel.setTextSize(size);wheel.setTextColor(WHITE);return wheel;
+    }
+    private void save(String id){
+        if(id!=null && Timetable.load(this,id)==null){message("このアラームは削除されました");finish();return;}
+        hours.clearFocus();minutes.clearFocus();
+        a.hour=hours.getValue();a.minute=minutes.getValue();a.days=mask();
+        a.playlist=playlist.getText().toString().trim();a.enabled=enabled.isChecked();a.choice=choice;
+        Timetable.save(this,a);setResult(RESULT_OK,new Intent().putExtra("id",a.id));finish();
     }
     void selected(MusicChoice value){choice=value;playlist.setText(value.label);updateLabel();}
     void updateLabel(){selectedLabel.setText(choice==null?"名前で検索します。曲を確実に指定するには、下から選んでください。":"登録済み · "+choice.tracks.size()+"曲");}
     private java.nio.file.Path draftFile(){return new java.io.File(getCacheDir(),"music-"+draft).toPath();}
     @Override protected void onDestroy(){if(picker!=null)picker.close();if(isFinishing()&&draft!=null)draftFile().toFile().delete();super.onDestroy();}
-    String time(){return String.format(java.util.Locale.ROOT,"%02d:%02d",hour,minute);}
     int mask(){int v=0;for(int n=0;n<7;n++)if(checks[n].isChecked())v|=1<<n;return v;}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("draft",draft);
         if(choice!=a.choice){
@@ -93,5 +112,5 @@ public final class Editor extends Page {
                 b.putBoolean("pendingChoice",choice!=null);
             }catch(Exception ignored){}
         }
-        b.putInt("h",hour);b.putInt("m",minute);b.putInt("days",mask());b.putBoolean("on",enabled.isChecked());b.putString("playlist",playlist.getText().toString());}
+        hours.clearFocus();minutes.clearFocus();b.putInt("h",hours.getValue());b.putInt("m",minutes.getValue());b.putInt("days",mask());b.putBoolean("on",enabled.isChecked());b.putString("playlist",playlist.getText().toString());}
 }

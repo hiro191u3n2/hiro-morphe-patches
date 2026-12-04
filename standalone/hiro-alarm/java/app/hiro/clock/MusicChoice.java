@@ -41,13 +41,20 @@ final class MusicChoice {
             return !artist.isEmpty() && artist.equalsIgnoreCase(playing.artist);
         }
     }
+    static final int DIFFERENT=-1, PENDING=-2;
     int index(MediaController c){
-        if(c==null)return -1;
+        if(c==null)return PENDING;
         try{
             Track playing=Track.from(c.getMetadata());
-            for(int n=0;n<tracks.size();n++)if(tracks.get(n).matches(playing))return n;
-        }catch(RuntimeException ignored){}
-        return -1;
+            boolean incomplete=playing.title.isEmpty();
+            for(int n=0;n<tracks.size();n++){
+                Track candidate=tracks.get(n);
+                if(candidate.matches(playing))return n;
+                if(candidate.title.equalsIgnoreCase(playing.title) && playing.artist.isEmpty())
+                    incomplete=true;
+            }
+            return incomplete?PENDING:DIFFERENT;
+        }catch(RuntimeException disconnected){return PENDING;}
     }
     boolean sendId(MediaController player,int index,boolean useList,Runnable beforePlay){
         if(player==null)return false;
