@@ -288,11 +288,19 @@ final class Timetable {
         if(a.due>0 && a.due<=now){
             boolean dueLocally=calendarSlot || !zoneChange;
             if(dueLocally && now-a.due<MAX_RING){install(c,a);return true;}
-            if(a.days!=0 && !zoneChange && calendarSlot && now-a.due>=MAX_RING){
-                // A shutdown can span several scheduled days. Recover the most recent eligible slot.
-                long recent=a.next(Instant.ofEpochMilli(now-MAX_RING),zone);
-                if(recent<=now && recent>a.due){
-                    long previous=a.due;a.due=recent;
+            if(calendarSlot && now-a.due>=MAX_RING){
+                long replacement=0;
+                if(a.days==0){
+                    // An unplayed one-shot can still be due in the second half of a clock overlap.
+                    long later=Instant.ofEpochMilli(a.due).atZone(zone).withLaterOffsetAtOverlap().toInstant().toEpochMilli();
+                    if(now-later<MAX_RING)replacement=later;
+                }else{
+                    // A shutdown can span several scheduled days, including a change to an equivalent zone.
+                    long recent=a.next(Instant.ofEpochMilli(now-MAX_RING),zone);
+                    if(recent<=now && (!zoneChange || eligibleMovedDate(a,recent,zone)))replacement=recent;
+                }
+                if(replacement>a.due){
+                    long previous=a.due;a.due=replacement;
                     return replaceCalendarReservation(c,a,previous);
                 }
             }

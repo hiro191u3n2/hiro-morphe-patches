@@ -1289,4 +1289,130 @@ public class AlarmReliabilityTest {
         }
     }
 
+
+    @Test public void silentAlarmCanRaiseAndRestoreItsVolumeWhenTheVolumeFileRejectsTheBackup(){
+        int stream=AudioManager.STREAM_ALARM;
+        AudioManager audio=context.getSystemService(AudioManager.class);
+        audio.setStreamVolume(stream,0,0);
+        boolean originalMute=audio.isStreamMute(stream);
+        AlarmVolume starting=new AlarmVolume(refuseNextWrite("ring_volume"));
+        assertTrue("a writable secondary file can preserve the original volume",starting.maximum(stream));
+        assertEquals(audio.getStreamMaxVolume(stream),audio.getStreamVolume(stream));
+        assertFalse(audio.isStreamMute(stream));
+        // Simulate a fresh service object recovering the original level from storage.
+        new AlarmVolume(context).restore();
+        assertEquals(0,audio.getStreamVolume(stream));assertEquals(originalMute,audio.isStreamMute(stream));
+    }
+
+    @Test public void unplayedOneShotSurvivesRebootAtTheSecondOccurrenceOfItsLocalTime(){
+        for(String[] transition:new String[][]{
+            {"America/New_York","2026-11-01T01:30"},
+            {"Australia/Lord_Howe","2026-04-05T01:45"}}){
+            TimeZone.setDefault(TimeZone.getTimeZone(transition[0]));
+            ZoneId zone=ZoneId.systemDefault();
+            ZonedDateTime earlier=LocalDateTime.parse(transition[1]).atZone(zone).withEarlierOffsetAtOverlap();
+            long first=earlier.toInstant().toEpochMilli(),second=earlier.withLaterOffsetAtOverlap().toInstant().toEpochMilli();
+            assertTrue(second-first>=1800000);
+            for(String action:new String[]{Intent.ACTION_LOCKED_BOOT_COMPLETED,Intent.ACTION_BOOT_COMPLETED,null}){
+                for(long offset:new long[]{-120000,0,Timetable.MAX_RING-1,Timetable.MAX_RING}){
+                    Alarm a=weekly("once-in-overlap",first,0);Timetable.install(context,a);
+                    long now=second+offset;
+                    assertTrue(Timetable.reconcileAlarm(context,a,action,now));
+                    Alarm saved=Timetable.load(context,a.id);
+                    String at=transition[0]+" offset="+offset+" action="+action;
+                    assertEquals(at,offset<Timetable.MAX_RING,saved.enabled);
+                    assertEquals(at,offset<Timetable.MAX_RING?second:0,saved.due);
+                    if(saved.enabled){
+                        assertEquals(at,second,context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+                        assertFalse(at,Timetable.fire(context,a.id,first,Math.max(now,second)));
+                        Timetable.cancel(context,saved);
+                        assertTrue(at,Timetable.fire(context,a.id,second,Math.max(now,second)));
+                        assertFalse(at,Timetable.fire(context,a.id,second,Math.max(now,second)));
+                    }
+                    Timetable.delete(context,Timetable.load(context,a.id));
+                }
+            }
+        }
+    }
+
+    @Test public void sameOffsetTimezoneBroadcastRecoversTodaysUnplayedRepeatAfterLongShutdown(){
+        long recent=System.currentTimeMillis()/60000*60000;
+        for(long offset:new long[]{0,2000,Timetable.MAX_RING-1,Timetable.MAX_RING}){
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"));
+            int weekday=1<<(Instant.ofEpochMilli(recent).atZone(ZoneId.systemDefault()).getDayOfWeek().getValue()-1);
+            for(int days:new int[]{weekday,127}){
+                Alarm a=weekly("same-offset-repeat",recent-7*86400000L,days);Timetable.install(context,a);
+                TimeZone.setDefault(TimeZone.getTimeZone("Asia/Seoul"));
+                if(offset==0){
+                    new Reconcile().onReceive(context,new Intent(Intent.ACTION_TIMEZONE_CHANGED));
+                    new Reconcile().onReceive(context,new Intent(Intent.ACTION_LOCKED_BOOT_COMPLETED));
+                }else assertTrue(Timetable.reconcileAlarm(context,a,Intent.ACTION_TIMEZONE_CHANGED,recent+offset));
+                Alarm saved=Timetable.load(context,a.id);
+                long expected=offset<Timetable.MAX_RING?recent:recent+(days==127?1:7)*86400000L;
+                assertEquals("days="+days+" offset="+offset,expected,saved.due);
+                assertEquals(expected,context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+                assertFalse(Timetable.fire(context,a.id,recent-7*86400000L,recent+offset));
+                if(offset<Timetable.MAX_RING){
+                    Timetable.cancel(context,saved);
+                    assertTrue(Timetable.fire(context,a.id,recent,recent+offset));
+                    assertFalse(Timetable.fire(context,a.id,recent,recent+offset));
+                }
+                Timetable.delete(context,Timetable.load(context,a.id));
+            }
+        }
+    }
+
+    @Test public void unlockingAfterDirectBootDoesNotDiscardElapsedSnoozesOrCountdowns(){
+        for(long clockJump:new long[]{3600000L,-3600000L})checkTwoBootBroadcasts(-1,clockJump);
+    }
+
+    @Test public void bootCountBecomingReadableOnUnlockPreservesDirectBootDeadlines(){
+        for(long clockJump:new long[]{3600000L,-3600000L})checkTwoBootBroadcasts(12,clockJump);
+    }
+
+    private void checkTwoBootBroadcasts(int unlockedCount,long clockJump){
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);
+        long now=System.currentTimeMillis(),elapsed=android.os.SystemClock.elapsedRealtime();
+        Alarm snooze=new Alarm("direct-boot-snooze");
+        snooze.snoozeNumber=4;snooze.snoozeBoot=11;snooze.snoozeDeadline=elapsed+210000;snooze.due=now+90000;
+        Timetable.install(context,snooze);
+        assertTrue(Countdown.read(context).start(context,300000));
+        SharedPreferences settings=context.createDeviceProtectedStorageContext().getSharedPreferences("countdown",0);
+        settings.edit().putLong("deadline",elapsed+250000).putLong("wallDeadline",now+90000).commit();
+        new Reconcile().onReceive(context,new Intent(Intent.ACTION_LOCKED_BOOT_COMPLETED));
+        Alarm anchored=Timetable.load(context,snooze.id);
+        assertTrue(Math.abs(anchored.snoozeDeadline-(elapsed+90000))<1500);
+        Countdown timer=Countdown.read(context);
+        assertTrue(Math.abs(timer.left()-90000)<1500);
+        // Model a one-hour RTC adjustment without advancing the elapsed clock. Neither
+        // raw booking has been revised yet when the user's first unlock arrives.
+        Timetable.cancel(context,anchored);anchored.due-=clockJump;Timetable.install(context,anchored);
+        settings.edit().putLong("wallDeadline",timer.wallDeadline-clockJump).commit();
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,unlockedCount);
+        new Reconcile().onReceive(context,new Intent(Intent.ACTION_BOOT_COMPLETED));
+        Alarm restored=Timetable.load(context,snooze.id);
+        assertTrue("unlock canceled a snooze on this boot",restored.enabled);
+        assertEquals(4,restored.snoozeNumber);
+        assertEquals(anchored.snoozeDeadline,restored.snoozeDeadline);
+        assertTrue(Math.abs(restored.due-(now+90000))<1500);
+        Countdown after=Countdown.read(context);
+        assertEquals(Countdown.RUNNING,after.phase);assertEquals(timer.deadline,after.deadline);
+        assertEquals(2,Shadows.shadowOf(context.getSystemService(AlarmManager.class)).getScheduledAlarms().size());
+        Timetable.delete(context,restored);assertTrue(after.reset(context));
+    }
+
+    @Test public void aLaterBootWithADifferentCounterStillRestoresFromWallTime(){
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,11);
+        new Reconcile().onReceive(context,new Intent(Intent.ACTION_LOCKED_BOOT_COMPLETED));
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,12);
+        long now=System.currentTimeMillis(),elapsed=android.os.SystemClock.elapsedRealtime();
+        Alarm a=new Alarm("different-boot");
+        a.snoozeNumber=2;a.snoozeBoot=-1;a.snoozeDeadline=elapsed+220000;a.due=now+45000;
+        Timetable.install(context,a);
+        new Reconcile().onReceive(context,new Intent(Intent.ACTION_BOOT_COMPLETED));
+        Alarm restored=Timetable.load(context,a.id);
+        assertTrue(Math.abs(restored.snoozeDeadline-(elapsed+45000))<1500);
+        assertEquals(12,restored.snoozeBoot);
+    }
+
 }

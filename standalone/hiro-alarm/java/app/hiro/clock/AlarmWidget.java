@@ -76,6 +76,7 @@ public final class AlarmWidget extends AppWidgetProvider {
         }
     }
     @Override public void onUpdate(Context c,AppWidgetManager m,int[] ids){
+        Reconcile.onOpen(c);
         updateWidgets(c,m,ids);
     }
     static void updateWidgets(Context c,AppWidgetManager m,int[] ids){
@@ -129,10 +130,14 @@ public final class AlarmWidget extends AppWidgetProvider {
         if(!TOGGLE.equals(i.getAction())){super.onReceive(c,i);return;}
         int w=i.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,-1);
         String id=i.getStringExtra("id");
-        if(id==null || !id.equals(Timetable.string(c,key(w),"")))return;
-        Alarm a=Timetable.load(c,id);
-        if(a==null || i.getLongExtra("revision",a.switchRevision)!=a.switchRevision)return;
-        boolean enabled=i.getBooleanExtra("enabled",!a.enabled);
-        if(a.enabled!=enabled){a.enabled=enabled;Timetable.save(c,a);}
+        if(id==null || w<0)return;
+        Reconcile.onOpen(c);
+        Alarm a=id.equals(Timetable.string(c,key(w),""))?Timetable.load(c,id):null;
+        if(a!=null && i.getLongExtra("revision",a.switchRevision)==a.switchRevision){
+            boolean enabled=i.getBooleanExtra("enabled",!a.enabled);
+            if(a.enabled!=enabled){a.enabled=enabled;if(Timetable.save(c,a))return;}
+        }
+        // A launcher can replay an old card after missing the update that replaced it.
+        refresh(c);
     }
 }

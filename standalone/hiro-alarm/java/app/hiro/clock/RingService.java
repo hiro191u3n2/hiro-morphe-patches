@@ -123,7 +123,6 @@ public final class RingService extends Service {
     @Override public void onCreate(){
         super.onCreate();instance=this;new AlarmVolume(this).restore();
         migrateLegacyQueue(this);
-        registerAlarmChannel(this);
     }
     static void registerAlarmChannel(Context c){
         NotificationChannel ch=new NotificationChannel(CHANNEL,"アラーム",NotificationManager.IMPORTANCE_HIGH);
@@ -131,13 +130,19 @@ public final class RingService extends Service {
         c.getSystemService(NotificationManager.class).createNotificationChannel(ch);
     }
     @Override public int onStartCommand(Intent i,int flags,int startId){
+        // Another start can reach a service after an earlier promotion was refused.
+        instance=this;
         String action=i==null?null:i.getAction();
+        boolean restoring=current==null && (i==null || Reconcile.RESUME_RINGING.equals(action));
         if(Timetable.FIRE.equals(action)){
             Timetable.fire(this,i.getStringExtra("id"),i.getLongExtra("stamp",0),System.currentTimeMillis());
         }else if(i!=null && (Timetable.STOP.equals(action)||Timetable.SNOOZE.equals(action))){
             Timetable.finish(this,i.getStringExtra("id"),i.getLongExtra("stamp",0),Timetable.SNOOZE.equals(action),System.currentTimeMillis());
         }
         sync(Timetable.FIRE.equals(action) || Reconcile.RESUME_RINGING.equals(action));
+        // Android can consume a second one-shot alarm while the previous service is dying,
+        // before FIRE persists it. Rebook pending occurrences after reclaiming the speaker.
+        if(restoring && instance==this)Reconcile.restore(this,null);
         if(RETRY_MUSIC.equals(action))retryMusic(i.getStringExtra("id"),i.getLongExtra("stamp",0));
         return current==null?START_NOT_STICKY:START_STICKY;
     }
@@ -172,29 +177,40 @@ public final class RingService extends Service {
         }
         if(current==null){
             // Even a late, already-dismissed exact alarm was delivered as a foreground service.
-            if(foregroundStart)startForeground(NOTICE,new Notification.Builder(this,CHANNEL)
-                .setSmallIcon(R.drawable.mark).setContentTitle("アラーム").build());
+            if(foregroundStart)promote(NOTICE,false);
             stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return;
         }
         boolean isTimer=Countdown.ID.equals(current.id);
-        if(current.soundSince==Alarm.WAITING_FOR_SPEAKER){
+        boolean queued=current.soundSince==Alarm.WAITING_FOR_SPEAKER;
+        if(queued){
             current.soundSince=now;
             current.rememberSoundClock(this,now);
-            if(isTimer)countdown.beginQueuedSound(this,now);else Timetable.store(this,current);
         }
-        alarms.remove(current);
-        assignWaits(this,current,now,alarms,null);
         // Promotion or service recovery can occur long after the screen-off delivery.
         // Keep previously issued user controls valid, but do not automatically reopen
         // the lockscreen UI over an already unlocked foreground app.
-        if(!isTimer && current.wakeScreen && !TimerNotifications.lockedOrAsleep(this))current.wakeScreen=false;
+        boolean wakeScreen=current.wakeScreen && (isTimer || TimerNotifications.lockedOrAsleep(this));
+        timedNotice=NOTICE;
+        if(!promote(isTimer?TimerNotifications.FINISHED_ID:timedNotice,wakeScreen)){
+            // Keep the occurrence and its controls, including a queued turn that has
+            // not sounded. A subsequent alarm wake can start an eligible service.
+            current=null;
+            instance=null;
+            Reconcile.retryLater(this);
+            stopSelf();
+            return;
+        }
+        if(queued){
+            if(isTimer)countdown.beginQueuedSound(this,now);else Timetable.store(this,current);
+        }
+        current.wakeScreen=wakeScreen;
+        alarms.remove(current);
+        assignWaits(this,current,now,alarms,null);
         try{
             lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"HiroAlarm:Ringing");
             lock.acquire(current.ringDuration()+2000);
         }catch(RuntimeException unavailable){android.util.Log.w("RingService","Wake lock unavailable",unavailable);}
         sound=new WakeAudio(this,current);
-        timedNotice=NOTICE;
-        startForeground(isTimer?TimerNotifications.FINISHED_ID:timedNotice,notification(true));
         if(!isTimer && current.wakeScreen){
             screenWake=new AlarmScreenWake(this,current);
             screenWake.start();
@@ -204,6 +220,18 @@ public final class RingService extends Service {
         sound.start();
         if(!isTimer)notifyClockControls();
         handler.postDelayed(expire,Math.max(1000,current.ringDuration()-current.soundAge(this,now)));
+    }
+    private boolean promote(int noticeId,boolean wakeScreen){
+        try{
+            registerAlarmChannel(this);
+            Notification notice=current==null?new Notification.Builder(this,CHANNEL)
+                .setSmallIcon(R.drawable.mark).setContentTitle("アラーム").build():notification(true,wakeScreen);
+            startForeground(noticeId,notice);
+            return true;
+        }catch(RuntimeException unavailable){
+            android.util.Log.w("RingService","Alarm foreground notification unavailable",unavailable);
+            return false;
+        }
     }
     private void notifyClockControls(){
         // Promotion after a timer stop and sticky service recovery can happen without a clock edit.
@@ -257,7 +285,8 @@ public final class RingService extends Service {
     String alarmChannel(){
         return TimerNotifications.channelForVibration(this,CHANNEL,current.vibrate);
     }
-    Notification notification(boolean show){
+    Notification notification(boolean show){return notification(show,current.wakeScreen);}
+    private Notification notification(boolean show,boolean wakeScreen){
         if(Countdown.ID.equals(current.id))return TimerNotifications.finished(this,current);
         String message=current.playlist.isEmpty()?"アラーム":sound!=null && sound.state==WakeAudio.Result.TONE?
             "通常音 · "+sound.fallbackReason:"Apple Music  ·  "+current.playlist;
@@ -266,7 +295,7 @@ public final class RingService extends Service {
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true)
             .setOnlyAlertOnce(!show);
-        if(!current.wakeScreen){
+        if(!wakeScreen){
             n.setStyle(new Notification.BigTextStyle().bigText(message));
             n.addAction(new Notification.Action.Builder(null,"停止",action(Timetable.STOP)).build());
             if(!current.playlist.isEmpty() && sound!=null && sound.state==WakeAudio.Result.TONE){
@@ -278,7 +307,7 @@ public final class RingService extends Service {
         if(current.snoozeNumber<Alarm.SNOOZE_LIMIT)
             n.addAction(new Notification.Action.Builder(null,Alarm.SNOOZE_MINUTES+"分スヌーズ",action(Timetable.SNOOZE)).build());
         n.addAction(new Notification.Action.Builder(null,"停止",action(Timetable.STOP)).build());
-        if(!current.playlist.isEmpty() && sound!=null && (sound.state==WakeAudio.Result.TONE ||
+        if(!current.playlist.isEmpty() && (sound==null || sound.state==WakeAudio.Result.TONE ||
                 (sound.state==WakeAudio.Result.WAITING && sound.controller==null))){
             PendingIntent retry=PendingIntent.getActivity(this,0,ringIntent(this,current).setAction(RETRY_MUSIC),Timetable.FLAGS);
             n.addAction(new Notification.Action.Builder(null,"登録曲を再生",retry).build());

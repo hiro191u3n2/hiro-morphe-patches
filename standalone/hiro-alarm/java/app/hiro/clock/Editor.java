@@ -128,7 +128,8 @@ public final class Editor extends Page {
         Alarm latest=creating?new Alarm(a.id):Timetable.load(this,id);
         if(latest==null){message("このアラームは削除されました");finish();return;}
         hours.clearFocus();minutes.clearFocus();
-        if(creating || timeEdited()){latest.hour=hours.getValue();latest.minute=minutes.getValue();}
+        if(creating || hours.getValue()!=a.hour)latest.hour=hours.getValue();
+        if(creating || minutes.getValue()!=a.minute)latest.minute=minutes.getValue();
         int checkedDays=mask();
         latest.days=mergeDays(latest.days,checkedDays,creating?127:checkedDays^a.days);
         if(creating || enabled.isChecked()!=a.enabled)latest.enabled=enabled.isChecked();
@@ -140,7 +141,6 @@ public final class Editor extends Page {
     private static int mergeDays(int latest,int checked,int changed){
         return (latest & ~changed) | (checked & changed);
     }
-    private boolean timeEdited(){return hours.getValue()!=a.hour || minutes.getValue()!=a.minute;}
     private boolean musicEdited(){return choice!=a.choice || !a.playlist.contentEquals(playlist.getText());}
     void selected(MusicChoice value){choice=value;playlist.setText(value.label);updateLabel();}
     void updateLabel(){selectedLabel.setText(choice==null?"名前で検索します。曲を確実に指定するには、下から選んでください。":"登録済み · "+choice.tracks.size()+"曲");}
@@ -157,7 +157,8 @@ public final class Editor extends Page {
         }
         hours.clearFocus();minutes.clearFocus();
         boolean creating=getIntent().getStringExtra("id")==null;
-        if(creating || timeEdited()){b.putInt("h",hours.getValue());b.putInt("m",minutes.getValue());}
+        if(creating || hours.getValue()!=a.hour)b.putInt("h",hours.getValue());
+        if(creating || minutes.getValue()!=a.minute)b.putInt("m",minutes.getValue());
         int checkedDays=mask();
         if(creating || checkedDays!=a.days){
             b.putInt("days",checkedDays);

@@ -15,13 +15,15 @@ final class AlarmVolume {
     private static final int FADE_STEPS = 5;
     private static final Handler handler=new Handler(Looper.getMainLooper());
     private static final SparseArray<Runnable> pendingRestores=new SparseArray<>(2);
-    private final SharedPreferences prefs;
+    private final SharedPreferences prefs, recoveryPrefs;
     private final AudioManager audio;
     private final SparseIntArray partialMaximumWrites=new SparseIntArray(2);
     private int musicStep;
 
     AlarmVolume(Context c){
-        prefs=c.createDeviceProtectedStorageContext().getSharedPreferences("ring_volume",Context.MODE_PRIVATE);
+        Context storage=c.createDeviceProtectedStorageContext();
+        prefs=storage.getSharedPreferences("ring_volume",Context.MODE_PRIVATE);
+        recoveryPrefs=storage.getSharedPreferences("ring_volume_recovery",Context.MODE_PRIVATE);
         audio=c.getSystemService(AudioManager.class);
     }
 
@@ -36,10 +38,15 @@ final class AlarmVolume {
     private boolean remember(int stream){
         cancelRestore(stream);
         String key=Integer.toString(stream);
-        if(prefs.contains(key))return true;
-        if(prefs.edit().putInt(key,audio.getStreamVolume(stream))
-                .putBoolean(key+"mute",audio.isStreamMute(stream)).commit())return true;
+        if(prefs.contains(key) || recoveryPrefs.contains(key))return true;
+        int original=audio.getStreamVolume(stream);
+        boolean muted=audio.isStreamMute(stream);
+        if(prefs.edit().putInt(key,original).putBoolean(key+"mute",muted).commit())return true;
+        // A failed commit can still change the in-process map. Keep a durable
+        // original in a separate file before raising a silent alarm stream.
         prefs.edit().remove(key).remove(key+"mute").commit();
+        if(recoveryPrefs.edit().putInt(key,original).putBoolean(key+"mute",muted).commit())return true;
+        recoveryPrefs.edit().remove(key).remove(key+"mute").commit();
         return false;
     }
 
@@ -127,14 +134,15 @@ final class AlarmVolume {
         cancelRestore(stream);
         if(stream==MUSIC)musicStep=0;
         String key=Integer.toString(stream);
-        if(!prefs.contains(key))return;
+        SharedPreferences backup=recoveryPrefs.contains(key)?recoveryPrefs:prefs;
+        if(!backup.contains(key))return;
         int level;
         boolean mute;
         try{
-            level=prefs.getInt(key,0);
-            mute=prefs.getBoolean(key+"mute",false);
+            level=backup.getInt(key,0);
+            mute=backup.getBoolean(key+"mute",false);
         }catch(ClassCastException invalidBackup){
-            prefs.edit().remove(key).remove(key+"mute").commit();
+            backup.edit().remove(key).remove(key+"mute").commit();
             return;
         }
         try{
@@ -145,7 +153,7 @@ final class AlarmVolume {
             }
             int actual=audio.getStreamVolume(stream);
             if(mute==audio.isStreamMute(stream) && (actual==level || (mute && actual==0))){
-                prefs.edit().remove(key).remove(key+"mute").commit();
+                backup.edit().remove(key).remove(key+"mute").commit();
                 return;
             }
         }catch(RuntimeException unavailable){/* Keep the pre-alarm value until Android applies it. */}

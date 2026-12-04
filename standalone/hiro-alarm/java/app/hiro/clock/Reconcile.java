@@ -9,6 +9,8 @@ public final class Reconcile extends BroadcastReceiver {
     private static Context restoredApplication;
     private static final String RETRY_ACTION="retryAlarmRestoreAction";
     private static final String RETRY_TIMER_STATE="retryCountdownState";
+    private static final String LOCKED_BOOT_ELAPSED="lockedBootRestoreElapsed";
+    private static final String LOCKED_BOOT_COUNT="lockedBootRestoreCount";
     private static final String SYSTEM_RETRY="app.hiro.clock.RETRY_RESERVATIONS";
     private static long systemRetryAt;
     static final String RESUME_RINGING="app.hiro.clock.RESUME_RINGING";
@@ -49,7 +51,7 @@ public final class Reconcile extends BroadcastReceiver {
         if(RingService.instance==null)new AlarmVolume(c).restore();
         if(restoredApplication!=c.getApplicationContext())restore(c,null);
     }
-    private static void restore(Context c,String action){
+    static void restore(Context c,String action){
         android.content.SharedPreferences prefs=Timetable.prefs(c);
         if(prefs.contains("lastMusicFailure"))prefs.edit().remove("lastMusicFailure").apply();
         RingService.migrateLegacyQueue(c);
@@ -101,6 +103,25 @@ public final class Reconcile extends BroadcastReceiver {
             Timetable.prefs(c).edit().remove("timer_status_icon").remove("lastScreenWake").apply();
         }
         if(RingService.instance==null)new AlarmVolume(c).restore();
+        boolean lockedBoot=Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action);
+        boolean unlockedBoot=Intent.ACTION_BOOT_COMPLETED.equals(action);
+        if(!lockedBoot && !unlockedBoot){restore(c,action);return;}
+        android.content.SharedPreferences prefs=Timetable.prefs(c);
+        int boot=Countdown.bootCount(c);
+        long elapsed=android.os.SystemClock.elapsedRealtime();
+        // Direct-boot-aware clocks already switched to this boot's elapsed clock while
+        // locked. The first unlock is a second opportunity to register, not a second reboot.
+        if(unlockedBoot && restoredWhileLocked(prefs,boot,elapsed))action=null;
         restore(c,action);
+        if(lockedBoot)prefs.edit().putLong(LOCKED_BOOT_ELAPSED,elapsed).putInt(LOCKED_BOOT_COUNT,boot).commit();
+        else if(prefs.contains(LOCKED_BOOT_ELAPSED))
+            prefs.edit().remove(LOCKED_BOOT_ELAPSED).remove(LOCKED_BOOT_COUNT).apply();
+    }
+    private static boolean restoredWhileLocked(SharedPreferences prefs,int boot,long elapsed){
+        try{
+            long anchor=prefs.getLong(LOCKED_BOOT_ELAPSED,-1);
+            int previous=prefs.getInt(LOCKED_BOOT_COUNT,-1);
+            return anchor>=0 && elapsed>=anchor && (previous<0 || boot<0 || previous==boot);
+        }catch(ClassCastException damaged){return false;}
     }
 }

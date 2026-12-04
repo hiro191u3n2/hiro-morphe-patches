@@ -49,6 +49,9 @@ final class WakeAudio {
     MediaController controller,owned;
     MediaPlayer tone;
     Ringtone systemTone;
+    private ToneGenerator signal;
+    private long prepareUntil;
+    private boolean observedAlarmOutput, missingAlarmReport;
     private final Runnable checkTone=this::checkToneOutput;
     private boolean retryToneVolume;
     final boolean preferBundledTone;
@@ -105,9 +108,10 @@ final class WakeAudio {
         musicActiveAtStart=musicActive();
         controller=sessions.current(false,null);
         findBrowserServices();
-        if(choice==null && controller==null && services.isEmpty() &&
-            AppleMusicRequest.playlist(playlist).resolveActivity(owner.getPackageManager())==null &&
-            owner.getPackageManager().getLaunchIntentForPackage(AppleMusicRequest.PLAYER)==null){
+        PackageManager pm=owner.getPackageManager();
+        if(controller==null && services.isEmpty() && AppleMusicRequest.playlist(playlist).resolveActivity(pm)==null &&
+                pm.getLaunchIntentForPackage(AppleMusicRequest.PLAYER)==null &&
+                (choice==null || unavailablePlayerPackage(pm))){
             fallback("Apple Musicを開けませんでした");return;
         }
         resolving=choice==null && !services.isEmpty();
@@ -119,6 +123,16 @@ final class WakeAudio {
             if(userRetry && controller==null)tryVisibleAlarm(SystemClock.elapsedRealtime());
             inspect();
         },180);
+    }
+    private static boolean unavailablePlayerPackage(PackageManager pm){
+        try{
+            android.content.pm.ApplicationInfo app=pm.getApplicationInfo(AppleMusicRequest.PLAYER,0);
+            int setting=pm.getApplicationEnabledSetting(AppleMusicRequest.PLAYER);
+            return !app.enabled || setting==PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
+                setting==PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
+                setting==PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED;
+        }catch(PackageManager.NameNotFoundException removed){return true;}
+        catch(RuntimeException temporarilyUnavailable){return false;}
     }
     private void findBrowserServices(){
         for(ResolveInfo info:MusicPicker.services(owner)){
@@ -466,6 +480,30 @@ final class WakeAudio {
         try{return audio.getStreamVolume(AudioManager.STREAM_MUSIC)==0 || audio.isStreamMute(AudioManager.STREAM_MUSIC);}
         catch(RuntimeException unavailable){return true;}
     }
+    private enum OutputReport { EXPECTED, UNKNOWN, OTHER }
+
+    private OutputReport playbackUsages(int primary,AudioAttributes alternate){
+        try{
+            java.util.List<AudioPlaybackConfiguration> active=audio.getActivePlaybackConfigurations();
+            if(active.isEmpty())return OutputReport.UNKNOWN;
+            boolean unknown=false;
+            for(AudioPlaybackConfiguration config:active){
+                AudioAttributes attributes=config.getAudioAttributes();
+                int usage=attributes==null?AudioAttributes.USAGE_UNKNOWN:attributes.getUsage();
+                if(usage==AudioAttributes.USAGE_UNKNOWN)unknown=true;
+                else if(usage==primary || (alternate!=null && usage==alternate.getUsage()))return OutputReport.EXPECTED;
+            }
+            return unknown?OutputReport.UNKNOWN:OutputReport.OTHER;
+        }catch(RuntimeException unavailable){return OutputReport.UNKNOWN;}
+    }
+
+    private boolean onlyOtherPlaybackUsages(){
+        try{
+            MediaController.PlaybackInfo route=controller.getPlaybackInfo();
+            AudioAttributes expected=route==null?null:route.getAudioAttributes();
+            return playbackUsages(AudioAttributes.USAGE_MEDIA,expected)==OutputReport.OTHER;
+        }catch(RuntimeException unavailable){return false;}
+    }
     private boolean hasLocalOutput(){
         if(controller==null || !musicActive())return false;
         try{
@@ -538,9 +576,12 @@ final class WakeAudio {
             }
         }
         conflictSince=-1;pausedConflict=null;
+        // Android's device-wide music flag also includes games. A list containing only other
+        // usages is evidence against Apple output even when its session still says PLAYING.
+        boolean onlyOtherAudio=state!=Result.TONE && requestSent && matched>=0 && onlyOtherPlaybackUsages();
         if(state==Result.WAITING && requestSent){
             intro.observe(controller,matched,playerState,now);
-            if(choice!=null && intro.needsAudibleStart(controller,now)){
+            if(choice!=null && !onlyOtherAudio && intro.needsAudibleStart(controller,now)){
                 volume.prepareMusic();
                 if(playerState==PlaybackState.STATE_PAUSED){
                     resumeTried=true;
@@ -568,7 +609,7 @@ final class WakeAudio {
         boolean playing=active && sessions.attributable(controller);
         // Once the song has started, an interruption near timeout must still leave time for a local alarm.
         if(state==Result.MUSIC && ringEndElapsed-now<=TONE_RESERVE_MS &&
-                (!playing || matched<0 || musicMuted() || !hasLocalOutput())){
+                (!playing || matched<0 || onlyOtherAudio || musicMuted() || !hasLocalOutput())){
             fallback("鳴動終了前にApple Musicの音声出力が止まりました");return;
         }
         boolean wrong=requestSent && playing && matched==MusicChoice.DIFFERENT;
@@ -610,18 +651,19 @@ final class WakeAudio {
             if(!intro.open && !intro.audibleStart)volume.silenceUnverifiedMusic();
         }
         boolean canOutput=state!=Result.TONE && requestSent && selectedPlaying && intro.canFade(controller,choice!=null,now);
-        boolean fading=canOutput && volume.raiseSelectedMusic();
+        if(canOutput && onlyOtherAudio)volume.silenceUnverifiedMusic();
+        boolean fading=canOutput && !onlyOtherAudio && volume.raiseSelectedMusic();
         boolean muted=musicMuted();
         if(state==Result.TONE){
             if(now-Math.max(started,sentAt)>LOAD_TIMEOUT+STOP_TIMEOUT)return;
             if(requestSent && playing){pause(controller);return;}
         }else{
-            if(!muted || !canOutput)mutedAt=-1;
+            if(!muted || !canOutput || onlyOtherAudio)mutedAt=-1;
             else if(mutedAt<0)mutedAt=now;
             else if(now-mutedAt>=MUTE_TIMEOUT){fallback("メディア音量がゼロまたは消音");return;}
             boolean transition=AppleSessions.transitioning(playerState);
             boolean shouldBeAudible=canOutput && !muted;
-            boolean missingOutput=shouldBeAudible && !hasLocalOutput();
+            boolean missingOutput=canOutput && (onlyOtherAudio || (!muted && !hasLocalOutput()));
             if(missingOutput){
                 if(noOutputSince<0)noOutputSince=now;
                 boolean canRetry=state==Result.MUSIC ? !retriedInterruptedOutput : !retriedSilentPlayer;
@@ -749,12 +791,16 @@ final class WakeAudio {
             tone.setDataSource(owner,sound);tone.setLooping(true);
             MediaPlayer player=tone;
             player.setOnPreparedListener(p->{
-                if(p==tone && state==Result.TONE)try{p.start();}catch(RuntimeException e){recoverTone(p);}
+                if(p==tone && state==Result.TONE)try{
+                    prepareUntil=0;p.start();if(p.isPlaying())stopSignal();
+                }catch(RuntimeException e){recoverTone(p);}
             });
             player.setOnErrorListener((p,what,extra)->{recoverTone(p);return true;});
             player.setOnCompletionListener(this::recoverTone);
+            prepareUntil=SystemClock.elapsedRealtime()+5000;
             player.prepareAsync();
-            scheduleToneCheck(1600);
+            // A restored occurrence may have less time left than the normal decoder check.
+            scheduleToneCheck(Math.min(1600,Math.max(0,ringEndElapsed-SystemClock.elapsedRealtime()-1000)));
         }catch(Exception e){recoverTone(tone);}
     }
     private void scheduleToneCheck(long delay){
@@ -765,11 +811,13 @@ final class WakeAudio {
         if(state!=Result.TONE)return;
         if(retryToneVolume || !volume.audible(AudioManager.STREAM_ALARM))
             retryToneVolume=!volume.maximum(AudioManager.STREAM_ALARM);
-        try{
-            if((tone!=null && tone.isPlaying()) || (systemTone!=null && systemTone.isPlaying())){
-                scheduleToneCheck(3000);return;
-            }
-        }catch(RuntimeException unavailable){/* Reopen the local alarm after an audio-service failure. */}
+        if(tonePlaying() && !lostReportedAlarmOutput()){
+            stopSignal();scheduleToneCheck(missingAlarmReport?750:3000);return;
+        }
+        long remaining=prepareUntil-SystemClock.elapsedRealtime();
+        if(bundled && tone!=null && remaining>0){
+            playSignal();scheduleToneCheck(Math.min(1500,remaining));return;
+        }
         if(tone!=null)recoverTone(tone);
         else startTone(true);
     }
@@ -786,10 +834,37 @@ final class WakeAudio {
                 systemTone.setLooping(true);systemTone.setVolume(1f);systemTone.play();
             }
         }catch(RuntimeException unavailable){android.util.Log.w("HiroAlarm","System alarm sound unavailable",unavailable);}
-        scheduleToneCheck(3000);
+        if(tonePlaying()){stopSignal();scheduleToneCheck(3000);}
+        else{playSignal();scheduleToneCheck(1500);}
+    }
+    private boolean lostReportedAlarmOutput(){
+        OutputReport report=playbackUsages(AudioAttributes.USAGE_ALARM,null);
+        if(report==OutputReport.EXPECTED)observedAlarmOutput=true;
+        if(report!=OutputReport.OTHER || !observedAlarmOutput){missingAlarmReport=false;return false;}
+        // Confirm a previously observed alarm disappeared. An empty report cannot establish loss.
+        if(!missingAlarmReport){missingAlarmReport=true;return false;}
+        return true;
+    }
+    private boolean tonePlaying(){
+        try{return (tone!=null && tone.isPlaying()) || (systemTone!=null && systemTone.isPlaying());}
+        catch(RuntimeException unavailable){return false;}
+    }
+    // This alarm-stream signal needs neither a readable ringtone URI nor a media decoder.
+    private void playSignal(){
+        try{
+            if(signal==null)signal=new ToneGenerator(AudioManager.STREAM_ALARM,ToneGenerator.MAX_VOLUME);
+            if(!signal.startTone(ToneGenerator.TONE_SUP_RINGTONE,650))stopSignal();
+        }catch(RuntimeException unavailable){stopSignal();}
+    }
+    private void stopSignal(){
+        ToneGenerator old=signal;signal=null;
+        if(old==null)return;
+        try{old.stopTone();}catch(RuntimeException unavailable){}
+        try{old.release();}catch(RuntimeException unavailable){}
     }
     private void releaseTone(){
         h.removeCallbacks(checkTone);
+        prepareUntil=0;observedAlarmOutput=false;missingAlarmReport=false;
         MediaPlayer player=tone;tone=null;
         Ringtone ringtone=systemTone;systemTone=null;
         if(player!=null)try{player.release();}catch(RuntimeException unavailable){android.util.Log.w("HiroAlarm","Alarm player already unavailable",unavailable);}
@@ -809,6 +884,7 @@ final class WakeAudio {
             if(sessions.attributable(target))pause(target);
         }
         releaseTone();
+        stopSignal();
         if(toneFocus!=null)try{audio.abandonAudioFocusRequest(toneFocus);}catch(RuntimeException ignored){}
         // Apple may publish a session just after the user stops a still-pending search.
         if(pending)pauseLateSession(lastStart);

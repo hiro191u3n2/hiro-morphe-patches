@@ -2913,6 +2913,7 @@ public class AlarmIntegrationTest {
     }
 
     @Test public void clockAndSnoozeCanPlayTheSavedRecordingAcross72AppleStartConditions(){
+        installedAppleWithoutAnActivity();
         String[] routes={"playlist","search","track"};
         int checked=0;
         for(boolean sleeping:new boolean[]{false,true})for(int occurrence:new int[]{0,4})
@@ -4493,6 +4494,372 @@ public class AlarmIntegrationTest {
         setState(replacement,PlaybackState.STATE_PAUSED);advance(1400);
         assertEquals("cooperative alarm renderer paused, leave the user's pre-existing player alone",0,HandoffPause.firstPauses);
         s.finishAlarm(false);assertEquals(0,HandoffPause.firstPauses);
+    }
+
+
+    private void recoverClockReservationAfterInterruptedDelivery(boolean redeliveredResume){
+        Reconcile.onOpen(c);
+        Alarm first=alarm("");start(first);
+        Alarm next=alarm("");AlarmManager manager=c.getSystemService(AlarmManager.class);
+        Intent interrupted=consumeAlarmBooking(manager,next);
+        // The one-shot platform booking has left AlarmManager, but FIRE has not committed its occurrence.
+        assertEquals(0,Timetable.load(c,next.id).ringing);
+        s.onDestroy();s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(redeliveredResume?new Intent(Reconcile.RESUME_RINGING):null,0,2);
+        assertEquals(first.id,s.current.id);
+        Intent restored=consumeAlarmBooking(manager,next);
+        assertEquals(interrupted.getData(),restored.getData());
+        s.onStartCommand(restored,0,3);
+        long occurrence=Timetable.load(c,next.id).ringing;assertTrue(occurrence>0);
+        s.onStartCommand(interrupted,0,4);
+        assertEquals(occurrence,Timetable.load(c,next.id).ringing);
+        s.finishAlarm(false);advance(1300);
+        assertEquals(next.id,s.current.id);assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        assertTrue(s.sound.tone.isPlaying());
+    }
+    @Test public void stickyRestartRearmsAnInterruptedClockDeliveryWhileItsPredecessorRings(){
+        recoverClockReservationAfterInterruptedDelivery(false);
+    }
+    @Test public void coldResumeRearmsAnInterruptedClockDeliveryWhileItsPredecessorRings(){
+        recoverClockReservationAfterInterruptedDelivery(true);
+    }
+    @Test public void stickyRestartRearmsAnExpiredTimerWhoseSystemDeliveryWasInterrupted(){
+        Reconcile.onOpen(c);
+        Alarm first=alarm("");start(first);
+        Countdown timer=Countdown.read(c);assertTrue(timer.start(c,1000));
+        AlarmManager manager=c.getSystemService(AlarmManager.class);
+        PendingIntent original=PendingIntent.getForegroundService(c,0,timer.alarmIntent(c),Timetable.FLAGS);
+        manager.cancel(original);
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(1500));
+        s.onDestroy();s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(null,0,2);
+        Intent recovered=null;
+        for(var booking:Shadows.shadowOf(manager).getScheduledAlarms()){
+            Intent i=Shadows.shadowOf(booking.operation).getSavedIntent();
+            if(Countdown.ID.equals(i.getStringExtra("id")) && timer.generation==i.getLongExtra("stamp",0)){
+                recovered=i;manager.cancel(booking.operation);break;
+            }
+        }
+        assertNotNull("the still-running timer needs a replacement system delivery",recovered);
+        s.onStartCommand(recovered,0,3);s.finishAlarm(false);advance(1300);
+        assertEquals(Countdown.ID,s.current.id);assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        assertTrue(s.sound.tone.isPlaying());
+    }
+
+
+    private Intent reservedServiceAction(String action){
+        for(var booking:Shadows.shadowOf(c.getSystemService(AlarmManager.class)).getScheduledAlarms()){
+            Intent intent=Shadows.shadowOf(booking.operation).getSavedIntent();
+            if(action.equals(intent.getAction()))return intent;
+        }
+        return null;
+    }
+
+    @Test public void deniedForegroundPromotionCanRecoverTheOriginalClockAfterProcessDeath(){
+        Alarm a=alarm("");s=Robolectric.buildService(RingService.class).create().get();
+        Shadows.shadowOf(s).setThrowInStartForeground(new ForegroundServiceStartNotAllowedException("background"));
+        fire(a);
+        long token=Timetable.load(c,a.id).ringing;
+        assertTrue(token>0);assertFalse("no silent owner after denial",RingService.active(a.id,token));
+        assertTrue(Shadows.shadowOf(s).isStoppedBySelf());
+        Intent retry=reservedServiceAction("app.hiro.clock.RETRY_RESERVATIONS");
+        assertNotNull("there must be a recovery wake-up outside the dying service",retry);
+        s.onDestroy();s=null;
+        new Reconcile().onReceive(c,retry);
+        Intent resume=reservedServiceAction(Reconcile.RESUME_RINGING);assertNotNull(resume);
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(resume,0,2);
+        advance(100);assertTrue(s.sound.tone.isPlaying());assertEquals(token,s.current.ringing);
+        s.onStartCommand(Shadows.shadowOf(s.action(Timetable.STOP)).getSavedIntent(),0,3);assertNull(s.current);
+    }
+
+    @Test public void stoppingAQueuedTimerDuringForegroundDenialCannotResurrectItOnRetry(){
+        start(alarm(""));
+        Countdown timer=Countdown.read(c);assertTrue(timer.start(c,1000));advance(1000);
+        s.onStartCommand(timer.alarmIntent(c),0,2);
+        long token=Countdown.read(c).ringing;
+        Intent stop=Timetable.identity(c,RingService.class,Timetable.STOP,Countdown.ID,token);
+        Shadows.shadowOf(s).setThrowInStartForeground(new ForegroundServiceStartNotAllowedException("background"));
+        s.finishAlarm(false);
+        assertNull(s.current);assertFalse(RingService.speakerBusy());
+        Intent retry=reservedServiceAction("app.hiro.clock.RETRY_RESERVATIONS");assertNotNull(retry);
+        s.onDestroy();s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(stop,0,3);s.onDestroy();s=null;
+        new Reconcile().onReceive(c,retry);assertNull(reservedServiceAction(Reconcile.RESUME_RINGING));
+        assertEquals(Countdown.IDLE,Countdown.read(c).phase);
+    }
+
+    @Implements(NotificationManager.class)
+    public static class RefusingAlarmChannel extends org.robolectric.shadows.ShadowNotificationManager{
+        static boolean refuse;
+        @Implementation @Override protected void createNotificationChannel(NotificationChannel channel){
+            if(refuse && channel.getId().equals(RingService.CHANNEL))throw new IllegalStateException("notification service temporarily unavailable");
+            super.createNotificationChannel(channel);
+        }
+    }
+    @Test @Config(shadows=RefusingAlarmChannel.class)
+    public void alarmChannelFailureDuringServiceCreationKeepsTheOccurrenceRecoverable(){
+        Alarm a=alarm("");RefusingAlarmChannel.refuse=true;
+        try{fire(a);}finally{RefusingAlarmChannel.refuse=false;}
+        long token=Timetable.load(c,a.id).ringing;assertTrue(token>0);
+        Intent retry=reservedServiceAction("app.hiro.clock.RETRY_RESERVATIONS");assertNotNull(retry);
+        assertNull(s.current);s.onDestroy();s=null;
+        new Reconcile().onReceive(c,retry);
+        Intent resume=reservedServiceAction(Reconcile.RESUME_RINGING);assertNotNull(resume);
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(resume,0,2);
+        advance(100);assertTrue(s.sound.tone.isPlaying());assertEquals(token,s.current.ringing);
+    }
+
+
+
+    @Test public void removedAppleCannotSilenceAPreviouslyPinnedAlarmAtStartup(){
+        screenOff();
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
+        start(pinned());advance(350);
+        assertEquals("a removed player cannot become ready",WakeAudio.Result.TONE,s.sound.state);
+        assertTrue(s.sound.tone!=null && s.sound.tone.isPlaying());
+        assertEquals(5,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        assertTrue(appleButtons().isEmpty());
+        s.finishAlarm(false);
+    }
+
+    private void installedAppleWithoutAnActivity(){
+        PackageInfo info=new PackageInfo();info.packageName=AppleMusicRequest.PLAYER;
+        info.applicationInfo=new ApplicationInfo();info.applicationInfo.packageName=info.packageName;
+        info.applicationInfo.enabled=true;Shadows.shadowOf(c.getPackageManager()).installPackage(info);
+    }
+
+    @Test public void disabledAppleStartsTheLocalToneWithoutWaitingForAPlayer(){
+        installedAppleWithoutAnActivity();
+        c.getPackageManager().setApplicationEnabledSetting(AppleMusicRequest.PLAYER,
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,PackageManager.DONT_KILL_APP);
+        screenOff();start(pinned());advance(350);
+        assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        assertTrue(s.sound.tone!=null && s.sound.tone.isPlaying());
+        s.finishAlarm(false);
+    }
+
+    @Test public void installedAppleCanPublishItsFirstLocalSessionAfterTheAlarmBegins(){
+        installedAppleWithoutAnActivity();screenOff();start(pinned());
+        assertEquals(WakeAudio.Result.WAITING,s.sound.state);
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockTransport.onMediaId=()->selectedSong(player);advance(7500);
+        assertSongAudible(player);s.finishAlarm(false);
+    }
+
+    @Test public void separateHourAndMinuteEditsKeepBothChangesInTheActualReservation(){
+        for(boolean rotate:new boolean[]{false,true}){
+            Alarm original=Alarm.fresh();original.hour=7;original.minute=30;assertTrue(Timetable.save(c,original));
+            Intent intent=Shadows.shadowOf(Timetable.editor(c,original.id)).getSavedIntent();
+            var first=Robolectric.buildActivity(Editor.class,intent).setup();
+            first.get().minutes.setValue(45);
+            Editor second=openFromWidget(original);second.hours.setValue(9);editorButton(second,"保存").performClick();
+            if(rotate){
+                first.recreate();
+                assertEquals("unchanged hour follows the previously saved alarm",9,first.get().hours.getValue());
+            }
+            editorButton(first.get(),"保存").performClick();
+            Alarm saved=Timetable.load(c,original.id);assertEquals("09:45",saved.time());
+            assertEquals(saved.next(Instant.now(),ZoneId.systemDefault()),saved.due);
+            assertEquals(saved.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+            first.pause().stop().destroy();assertTrue(Timetable.delete(c,saved));
+        }
+    }
+
+    private void reportActiveUsages(int... usages){
+        java.util.List<AudioAttributes> configs=new java.util.ArrayList<>();
+        for(int usage:usages)configs.add(new AudioAttributes.Builder().setUsage(usage).build());
+        Shadows.shadowOf(c.getSystemService(AudioManager.class)).setActivePlaybackConfigurationsFor(configs);
+    }
+
+    @Test public void gameAudioAloneCannotRaiseMediaOrPreventFallbackForASilentAppleSession(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        AudioManager audio=c.getSystemService(AudioManager.class);int stream=AudioManager.STREAM_MUSIC;
+        audio.setStreamVolume(stream,3,0);
+        reportActiveUsages(AudioAttributes.USAGE_GAME);
+        MockTransport.onMediaId=()->selectedSong(player);
+        start(pinned());advance(3400);
+        assertEquals("the game is the only audible player",0,audio.getStreamVolume(stream));
+        advance(15000);assertEquals(WakeAudio.Result.TONE,s.sound.state);assertTrue(s.sound.tone.isPlaying());
+        assertEquals(3,audio.getStreamVolume(stream));s.finishAlarm(false);
+    }
+
+    @Test public void anUnrelatedActiveGameCannotMaskLosingVerifiedAppleOutput(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        reportActiveUsages(AudioAttributes.USAGE_MEDIA,AudioAttributes.USAGE_GAME);
+        MockTransport.onMediaId=()->selectedSong(player);
+        start(pinned());advance(3500);assertSongAudible(player);
+        reportActiveUsages(AudioAttributes.USAGE_GAME);
+        advance(5200);assertEquals(WakeAudio.Result.TONE,s.sound.state);assertTrue(s.sound.tone.isPlaying());
+        s.finishAlarm(false);
+    }
+
+    @Test public void compatibleMediaStartingAfterTheGameOnlyIntervalStillRecoversAppleMusic(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        reportActiveUsages(AudioAttributes.USAGE_GAME);
+        MockTransport.onMediaId=()->selectedSong(player);
+        start(pinned());advance(2600);
+        assertEquals(0,c.getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_MUSIC));
+        reportActiveUsages(AudioAttributes.USAGE_GAME,AudioAttributes.USAGE_MEDIA);
+        advance(4000);assertSongAudible(player);s.finishAlarm(false);
+    }
+
+    @Implements(MediaController.class)
+    public static class DetachedAppleController extends MockController{
+        static boolean denyPackage;
+        @Implementation protected String getPackageName(){
+            if(denyPackage)throw new SecurityException("player no longer accessible");
+            return AppleMusicRequest.PLAYER;
+        }
+    }
+
+    @Test @Config(shadows=DetachedAppleController.class)
+    public void inaccessibleSessionDuringAFailedAppleRequestCannotSuppressTheLocalAlarm(){
+        DetachedAppleController.denyPackage=false;
+        screenOff();apple(PlaybackState.STATE_PAUSED);start(pinned());assertTrue(s.sound.requestSent);
+        try{
+            DetachedAppleController.denyPackage=true;advance(33500);
+            assertEquals(WakeAudio.Result.TONE,s.sound.state);assertTrue(s.sound.tone.isPlaying());
+            s.finishAlarm(false);assertNull(s.current);advance(900);
+        }finally{DetachedAppleController.denyPackage=false;}
+    }
+
+
+    private org.robolectric.shadows.util.DataSource bundledAlarmSource(){
+        return org.robolectric.shadows.util.DataSource.toDataSource(c,android.net.Uri.parse(
+            "android.resource://"+c.getPackageName()+"/"+R.raw.wake_tone));
+    }
+
+    private int generatedAlarmSignals(){return org.robolectric.shadows.ShadowToneGenerator.getPlayedTones().size();}
+
+    @Test @Config(shadows=UnavailableSystemTone.class)
+    public void slowBundledAlarmCanFinishPreparingWithoutLeavingTheClockSilent(){
+        org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(bundledAlarmSource(),
+            new org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(2000,2600));
+        Alarm a=alarm("");a.vibrate=false;Timetable.store(c,a);start(a);
+        MediaPlayer preparing=s.sound.tone;
+        advance(1700);
+        assertTrue("an alarm signal while the decoder is still preparing",generatedAlarmSignals()>0);
+        advance(1200);assertSame(preparing,s.sound.tone);assertTrue(preparing.isPlaying());
+        int signals=generatedAlarmSignals();advance(3600);assertEquals(signals,generatedAlarmSignals());
+        s.finishAlarm(false);
+    }
+
+    @Test @Config(shadows=UnavailableSystemTone.class)
+    public void unreadableBundledAndSystemAlarmsStillRingAndStopWithoutVibration(){
+        org.robolectric.shadows.ShadowMediaPlayer.addException(bundledAlarmSource(),
+            new java.io.IOException("bundled decoder unavailable"));
+        Alarm a=alarm("");a.vibrate=false;Timetable.store(c,a);start(a);advance(3700);
+        assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        int signals=generatedAlarmSignals();
+        assertTrue("multiple independent alarm-stream signals during the outage",signals>=3);
+        s.finishAlarm(false);advance(6500);
+        assertEquals(signals,generatedAlarmSignals());assertNull(s.current);
+    }
+
+    @Test @Config(shadows=UnavailableSystemTone.class)
+    public void appleFallbackWithNoReadableToneStillSignalsAndCancelsOnStop(){
+        screenOff();
+        org.robolectric.shadows.ShadowMediaPlayer.addException(bundledAlarmSource(),
+            new java.io.IOException("decoder service disconnected"));
+        Alarm a=alarm("利用できないリスト");a.vibrate=false;Timetable.store(c,a);
+        start(a);advance(3000);assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        int signals=generatedAlarmSignals();assertTrue(signals>=2);
+        s.finishAlarm(false);advance(6000);assertEquals(signals,generatedAlarmSignals());
+    }
+
+    @Test @Config(shadows=UnavailableSystemTone.class)
+    public void recoveringSnoozeSignalsBeforeItsLastSecondOfDecoderPreparation(){
+        org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(bundledAlarmSource(),
+            new org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(2000,5000));
+        Alarm a=alarm("");Timetable.cancel(c,a);a.snoozeNumber=3;
+        a.ringing=System.currentTimeMillis()-Alarm.SNOOZE_RING+1500;
+        a.firedWall=a.ringing;a.soundSince=a.ringing;a.due=0;Timetable.store(c,a);
+        s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(new Intent(Reconcile.RESUME_RINGING),0,1);advance(850);
+        assertNotNull(s.current);assertTrue("signal before the persisted ring window expires",generatedAlarmSignals()>0);
+        s.finishAlarm(false);int signals=generatedAlarmSignals();advance(6000);assertEquals(signals,generatedAlarmSignals());
+    }
+
+    @Test public void revokedAppleAccessOnALockedPhoneLeavesTheAudibleLocalAlarmAndRestoresMediaVolume(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        Shadows.shadowOf(c.getSystemService(NotificationManager.class)).setNotificationListenerAccessGranted(
+                new ComponentName(c,PlaybackAccess.class),false);
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,4,0);audio.setStreamVolume(AudioManager.STREAM_ALARM,0,0);
+        screenOff();start(pinned());advance(13500);
+        assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        assertTrue(s.sound.tone!=null && s.sound.tone.isPlaying());assertTrue(s.sound.bundled);
+        assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_ALARM),audio.getStreamVolume(AudioManager.STREAM_ALARM));
+        assertEquals(4,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        assertEquals(PlaybackState.STATE_PAUSED,player.getPlaybackState().getState());
+        s.finishAlarm(false);
+    }
+
+    @Test public void refusedForegroundHandoffDoesNotSpendAQueuedSnoozesAudibleWindow(){
+        start(alarm(""));
+        Alarm waiting=alarm("");waiting.snoozeNumber=2;Timetable.store(c,waiting);fire(waiting);
+        long token=Timetable.load(c,waiting.id).ringing;
+        Shadows.shadowOf(s).setThrowInStartForeground(new ForegroundServiceStartNotAllowedException("background"));
+        s.finishAlarm(false);
+        assertEquals(Alarm.WAITING_FOR_SPEAKER,Timetable.load(c,waiting.id).soundSince);
+        Intent retry=reservedServiceAction("app.hiro.clock.RETRY_RESERVATIONS");assertNotNull(retry);
+        s.onDestroy();s=null;
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMinutes(4));
+        new Reconcile().onReceive(c,retry);
+        Intent resume=reservedServiceAction(Reconcile.RESUME_RINGING);assertNotNull(resume);
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(resume,0,3);
+        advance(100);
+        assertEquals(waiting.id,s.current.id);assertEquals(token,s.current.ringing);assertTrue(s.sound.tone.isPlaying());
+        assertTrue(s.current.soundAge(c,System.currentTimeMillis())<1000);
+    }
+
+    @Test public void firstSleepingClockNotificationIncludesItsMusicRetryBeforeAudioStarts(){
+        Alarm a=pinned();startFromAod(a);
+        Notification first=Shadows.shadowOf(s).getLastForegroundNotification();
+        assertNotNull(first.fullScreenIntent);
+        Intent retry=Shadows.shadowOf(first.actions[first.actions.length-1].actionIntent).getSavedIntent();
+        assertEquals(RingService.RETRY_MUSIC,retry.getAction());assertEquals(a.id,retry.getStringExtra("id"));
+        assertEquals(s.current.ringing,retry.getLongExtra("stamp",0));assertEquals(RingService.CHANNEL,first.getChannelId());
+    }
+
+
+    @Test public void exactClockDeliveryStillSoundsWhileIdleBeforeFirstUnlockWithNotificationsOff(){
+        Reconcile.onOpen(c);screenOff();
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsDeviceIdleMode(true);
+        Shadows.shadowOf(c.getSystemService(UserManager.class)).setUserUnlocked(false);
+        Shadows.shadowOf(c.getSystemService(NotificationManager.class)).setNotificationsEnabled(false);
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_ALARM,0,0);
+        Alarm a=pinned();a.vibrate=false;Timetable.store(c,a);
+        AlarmManager manager=c.getSystemService(AlarmManager.class);
+        Intent delivery=consumeAlarmBooking(manager,a);
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(delivery,0,1);
+        advance(1200);
+        assertEquals(a.id,s.current.id);assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        assertTrue(s.sound.bundled);assertTrue(s.sound.tone.isPlaying());
+        assertTrue(audio.getStreamVolume(AudioManager.STREAM_ALARM)>0);
+        s.finishAlarm(false);assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_ALARM));
+    }
+
+
+    @Test @Config(shadows=UnavailableSystemTone.class)
+    public void aLocalAlarmWhoseVerifiedOutputDisappearsRecoversOnceDespiteStalePlayingState(){
+        var service=Shadows.shadowOf(c.getSystemService(AudioManager.class));
+        var alarmUsage=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build();
+        var game=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build();
+        service.setActivePlaybackConfigurationsFor(java.util.List.of(alarmUsage,game));
+        start(alarm(""));advance(2200);MediaPlayer first=s.sound.tone;assertTrue(first.isPlaying());
+        service.setActivePlaybackConfigurationsFor(java.util.List.of(game));advance(2600);
+        service.setActivePlaybackConfigurationsFor(java.util.Collections.emptyList());advance(900);
+        assertSame("a short or inconclusive output report does not restart the tone",first,s.sound.tone);
+        assertEquals(0,generatedAlarmSignals());
+        service.setActivePlaybackConfigurationsFor(java.util.List.of(alarmUsage,game));advance(3100);
+        service.setActivePlaybackConfigurationsFor(java.util.List.of(game));advance(4000);
+        assertTrue("the local renderer vanished even though the player claimed PLAYING",generatedAlarmSignals()>0);
+        service.setActivePlaybackConfigurationsFor(java.util.Collections.emptyList());advance(4000);
+        MediaPlayer recovered=s.sound.tone;assertNotNull(recovered);assertNotSame(first,recovered);assertTrue(recovered.isPlaying());
+        int signals=generatedAlarmSignals();advance(6200);assertSame(recovered,s.sound.tone);assertEquals(signals,generatedAlarmSignals());
+        s.finishAlarm(false);advance(3000);assertEquals(signals,generatedAlarmSignals());
     }
 
 }

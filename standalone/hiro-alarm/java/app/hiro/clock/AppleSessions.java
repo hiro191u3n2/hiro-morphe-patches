@@ -65,6 +65,11 @@ final class AppleSessions {
             || state == PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM;
     }
 
+    private static boolean belongsToApple(MediaController player){
+        try{return AppleMusicRequest.PLAYER.equals(player.getPackageName());}
+        catch(RuntimeException inaccessible){return false;}
+    }
+
     static boolean remote(MediaController player){
         MediaController.PlaybackInfo route=player.getPlaybackInfo();
         return route!=null && route.getPlaybackType()==MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE;
@@ -121,7 +126,7 @@ final class AppleSessions {
                 players.addAll(manager.getActiveSessions(new ComponentName(service, PlaybackAccess.class)));
             } catch (SecurityException denied) { access=false;nextAccessCheck=now+1000; }
             catch (RuntimeException unavailable) { /* The media service can restart. Retry on the next sample. */ }
-            if(access && browserPlayer==null && players.stream().noneMatch(p->AppleMusicRequest.PLAYER.equals(p.getPackageName()))){
+            if(access && browserPlayer==null && players.stream().noneMatch(AppleSessions::belongsToApple)){
                 try{
                     MediaSession.Token token=manager.getMediaKeyEventSession();
                     if(token!=null){
