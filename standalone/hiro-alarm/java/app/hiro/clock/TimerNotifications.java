@@ -36,19 +36,30 @@ final class TimerNotifications {
     // when an occurrence asks for no vibration and its normal channel would buzz.
     static String channelForVibration(Context c, String id, boolean vibrate) {
         if (vibrate) return id;
-        NotificationManager manager = c.getSystemService(NotificationManager.class);
-        NotificationChannel original = manager.getNotificationChannel(id);
-        if (original == null || !original.shouldVibrate() || original.getImportance() == NotificationManager.IMPORTANCE_NONE)
+        try {
+            NotificationManager manager = c.getSystemService(NotificationManager.class);
+            NotificationChannel original = manager.getNotificationChannel(id);
+            if (original == null || !original.shouldVibrate() || original.getImportance() == NotificationManager.IMPORTANCE_NONE)
+                return id;
+            String quietId = id + "_no_vibration";
+            NotificationChannel quiet = new NotificationChannel(quietId, original.getName() + "（振動なし）", original.getImportance());
+            quiet.enableVibration(false);
+            quiet.setSound(null, null);
+            quiet.setLockscreenVisibility(original.getLockscreenVisibility());
+            quiet.setShowBadge(original.canShowBadge());
+            quiet.setGroup(original.getGroup());
+            try {
+                manager.createNotificationChannel(quiet);
+            } catch (RuntimeException refused) {
+                NotificationChannel existing = manager.getNotificationChannel(quietId);
+                if (existing == null || existing.getImportance() > original.getImportance() ||
+                        !java.util.Objects.equals(existing.getGroup(), original.getGroup()))return id;
+            }
+            return quietId;
+        } catch (RuntimeException unavailable) {
+            // The base channel is already registered. An optional quiet category must not stop the alarm.
             return id;
-        String quietId = id + "_no_vibration";
-        NotificationChannel quiet = new NotificationChannel(quietId, original.getName() + "（振動なし）", original.getImportance());
-        quiet.enableVibration(false);
-        quiet.setSound(null, null);
-        quiet.setLockscreenVisibility(original.getLockscreenVisibility());
-        quiet.setShowBadge(original.canShowBadge());
-        quiet.setGroup(original.getGroup());
-        manager.createNotificationChannel(quiet);
-        return quietId;
+        }
     }
 
     static Notification finished(Context c, Alarm timer) {

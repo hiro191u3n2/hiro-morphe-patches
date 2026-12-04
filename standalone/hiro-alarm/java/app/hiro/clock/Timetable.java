@@ -108,13 +108,29 @@ final class Timetable {
         android.widget.Toast.makeText(c,"アラームの変更を保存できませんでした",android.widget.Toast.LENGTH_LONG).show();
         return false;
     }
+    private static boolean keepOccurrenceAfterWeekdayEdit(Alarm previous,int days,long now,ZoneId zone){
+        long regular=previous.lastRegularSlot;
+        if(previous.snoozeNumber==0 && previous.ringing==0){
+            regular=previous.due;
+            if(regular<=0 || regular>now || now-regular>=MAX_RING || !matchesBookedSlot(previous,zone))return false;
+        }
+        // The weekday belongs to the original regular occurrence, even for a snooze after midnight.
+        if(regular<=0)return false;
+        long day=previous.bookedDay!=Long.MIN_VALUE?previous.bookedDay:
+            Instant.ofEpochMilli(regular).atZone(zone).toLocalDate().toEpochDay();
+        int weekday=(int)Math.floorMod(day+3,7L); // 1970-01-01 was Thursday, index 3.
+        return days==0 || (days & (1<<weekday))!=0;
+    }
     static boolean save(Context c,Alarm a) {
         Alarm previous=load(c,a.id);
         String backup=previous==null?null:previous.encode();
-        if(previous!=null && previous.enabled==a.enabled && previous.hour==a.hour &&
-                previous.minute==a.minute && previous.days==a.days &&
-                (!a.enabled || previous.ringing!=0 || previous.due!=0)){
-            // Changing sound or vibration must not consume an occurrence or its next snooze.
+        Instant now=Instant.now();
+        ZoneId zone=ZoneId.systemDefault();
+        if(previous!=null && previous.enabled==a.enabled && previous.hour==a.hour && previous.minute==a.minute &&
+                (!a.enabled || previous.ringing!=0 || previous.due!=0) &&
+                (previous.days==a.days || (a.enabled && keepOccurrenceAfterWeekdayEdit(previous,a.days,now.toEpochMilli(),zone)))){
+            // Keep the delivered occurrence and any pending snoozes while updating the user's choices.
+            if(previous.days!=a.days){previous.days=a.days;previous.switchRevision++;}
             previous.playlist=a.playlist;previous.choice=a.choice;previous.vibrate=a.vibrate;
             if(!writeUserChange(c,a.id,previous.encode(),backup))return false;
             changed(c);return true;
@@ -125,7 +141,7 @@ final class Timetable {
         }
         a.lastRegularSlot=0;a.firedWall=0;a.sharedWakeSlot=0;
         a.ringing=0;a.soundSince=0;a.snoozeNumber=0;a.snoozeDeadline=0;
-        a.due=a.enabled?a.next(Instant.now(),ZoneId.systemDefault()):0;
+        a.due=a.enabled?a.next(now,zone):0;
         try{
             register(c,a);
         }catch(SecurityException | IllegalStateException refused){
@@ -149,6 +165,10 @@ final class Timetable {
     private static boolean matchesLocalSlot(Alarm a,ZoneId zone){
         return a.next(Instant.ofEpochMilli(a.due-1),zone)==a.due;
     }
+    private static boolean matchesBookedSlot(Alarm a,ZoneId zone){
+        return matchesLocalSlot(a,zone) && (a.bookedDay==Long.MIN_VALUE ||
+            a.bookedDay==Instant.ofEpochMilli(a.due).atZone(zone).toLocalDate().toEpochDay());
+    }
     static boolean fire(Context c,String id,long stamp,long now){
         if(Countdown.ID.equals(id))return Countdown.read(c).fire(c,stamp,now);
         Alarm a=load(c,id);
@@ -164,7 +184,7 @@ final class Timetable {
         }
         if(a.snoozeNumber==0 && stamp%60000==0){
             ZoneId zone=ZoneId.systemDefault();
-            if(!matchesLocalSlot(a,zone)){
+            if(!matchesBookedSlot(a,zone)){
                 rebookMovedAlarm(c,a,zone,now);changed(c);return false;
             }
         }
@@ -302,7 +322,7 @@ final class Timetable {
         ZoneId zone=ZoneId.systemDefault();
         // User-set times are whole minutes. Older versions could also store an immediate recovery wake.
         boolean calendarSlot=a.due>0 && a.due%60000==0;
-        if(calendarSlot && !matchesLocalSlot(a,zone))return rebookMovedAlarm(c,a,zone,now);
+        if(calendarSlot && !matchesBookedSlot(a,zone))return rebookMovedAlarm(c,a,zone,now);
         if(a.due>0 && a.due<=now){
             boolean dueLocally=calendarSlot || !zoneChange;
             if(dueLocally && now-a.due<MAX_RING){install(c,a);return true;}
@@ -334,7 +354,14 @@ final class Timetable {
     }
     private static boolean rebookMovedAlarm(Context c,Alarm a,ZoneId zone,long now){
         long old=a.due;
-        long recent=a.next(Instant.ofEpochMilli(now-MAX_RING),zone);
+        long from=now-MAX_RING;
+        // Crossing the date line can preserve the hour and minute while changing the local date.
+        // A booking may now be more than a day ahead of the time at our destination.
+        if(a.bookedDay!=Long.MIN_VALUE && a.bookedDay>Instant.ofEpochMilli(from).atZone(zone).toLocalDate().toEpochDay() &&
+                a.bookedDay<=Instant.ofEpochMilli(old).atOffset(ZoneOffset.MAX).toLocalDate().toEpochDay()){
+            from=LocalDate.ofEpochDay(a.bookedDay).atStartOfDay(zone).toInstant().toEpochMilli()-1;
+        }
+        long recent=a.next(Instant.ofEpochMilli(from),zone);
         a.due=recent<=now && !eligibleMovedDate(a,recent,zone) ? a.next(Instant.ofEpochMilli(now),zone) : recent;
         return replaceCalendarReservation(c,a,old);
     }

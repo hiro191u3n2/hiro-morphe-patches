@@ -11,12 +11,16 @@ public final class Editor extends Page {
     Alarm a; EditText playlist; CheckBox[] checks=new CheckBox[7];
     NumberPicker hours,minutes; Switch enabled, vibration;
     MusicChoice choice; MusicPicker picker; String draft; TextView selectedLabel;
+    private long openedSwitchRevision;
+    private boolean enabledEdited;
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
         if(!AlarmWidget.editTargetIsCurrent(this,getIntent())){finish();return;}
         String id=getIntent().getStringExtra("id");
         a=id==null?Alarm.fresh():Timetable.load(this,id);
         if(a==null){finish();return;}
+        openedSwitchRevision=b==null?a.switchRevision:b.getLong("openedSwitchRevision",a.switchRevision);
+        enabledEdited=b!=null && b.containsKey("on");
         choice=a.choice;
         draft=b==null?java.util.UUID.randomUUID().toString():b.getString("draft");
         boolean missingChoice=false;
@@ -72,7 +76,9 @@ public final class Editor extends Page {
         enabled.setText("アラームをオン");
         enabled.setTextColor(WHITE);
         enabled.setMinHeight(dp(48));
-        enabled.setChecked(b==null?a.enabled:b.getBoolean("on",a.enabled));
+        // A fresh edit defaults to on. Preserve newer schedule changes when restoring an untouched draft.
+        enabled.setChecked(enabledEdited?b.getBoolean("on"):a.switchRevision==openedSwitchRevision || a.enabled);
+        enabled.setOnCheckedChangeListener((button,checked)->enabledEdited=true);
         body.addView(enabled,-1,-2);
         vibration=vibrationSwitch(b==null?a.vibrate:b.getBoolean("vibrate",a.vibrate));
         body.addView(vibration,-1,-2);
@@ -132,7 +138,7 @@ public final class Editor extends Page {
         if(creating || minutes.getValue()!=a.minute)latest.minute=minutes.getValue();
         int checkedDays=mask();
         latest.days=mergeDays(latest.days,checkedDays,creating?127:checkedDays^a.days);
-        if(creating || enabled.isChecked()!=a.enabled)latest.enabled=enabled.isChecked();
+        if(creating || enabledEdited || latest.switchRevision==openedSwitchRevision)latest.enabled=enabled.isChecked();
         if(creating || vibration.isChecked()!=a.vibrate)latest.vibrate=vibration.isChecked();
         if(creating || musicEdited()){latest.playlist=playlist.getText().toString().trim();latest.choice=choice;}
         if(!Timetable.save(this,latest))return;
@@ -165,7 +171,8 @@ public final class Editor extends Page {
             b.putInt("changedDays",creating?127:checkedDays^a.days);
         }
         if(creating || vibration.isChecked()!=a.vibrate)b.putBoolean("vibrate",vibration.isChecked());
-        if(creating || enabled.isChecked()!=a.enabled)b.putBoolean("on",enabled.isChecked());
+        b.putLong("openedSwitchRevision",openedSwitchRevision);
+        if(enabledEdited)b.putBoolean("on",enabled.isChecked());
         if(creating || musicEdited())b.putString("playlist",playlist.getText().toString());
     }
 }

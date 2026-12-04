@@ -46,6 +46,12 @@ final class MusicChoice {
                 text(m.getText(MediaMetadata.METADATA_KEY_ARTIST)));
         }
         String displayLabel(){return artist.isEmpty()?title:title+" · "+artist;}
+        boolean agreesWithQueueDetails(MediaDescription description){
+            String listedTitle=text(description.getTitle());
+            String listedArtist=explicitArtist(description);
+            return (listedTitle.isEmpty() || sameLabel(title,listedTitle)) &&
+                (listedArtist.isEmpty() || artist.isEmpty() || sameLabel(artist,listedArtist));
+        }
         boolean matches(Track playing){
             if(!id.isEmpty() && id.equals(playing.id)){
                 if(!title.isEmpty() && !sameLabel(title,playing.title))return false;
@@ -93,9 +99,7 @@ final class MusicChoice {
             Track row=Track.from(description);
             if(!playing.id.isEmpty() && playing.id.equals(row.id)){
                 playbackIdListed=true;
-                if(!row.title.isEmpty() && !sameLabel(row.title,selected.title))return false;
-                String artist=Track.explicitArtist(description);
-                if(!artist.isEmpty() && !selected.artist.isEmpty() && !sameLabel(artist,selected.artist))return false;
+                if(!selected.agreesWithQueueDetails(description))return false;
             }
             if(!selected.id.isEmpty() && selected.id.equals(row.id))selectedIdListed=true;
             if(!exact && selected.matches(row)){
@@ -185,14 +189,17 @@ final class MusicChoice {
             boolean ambiguous=false;
             if(queue!=null)for(QueueItem item:queue){
                 if(item==null)continue;
-                Track queued=Track.from(item.getDescription());
+                MediaDescription description=item.getDescription();
+                Track queued=Track.from(description);
                 boolean exact=!selected.id.isEmpty() && selected.id.equals(queued.id);
-                if(!selected.matches(queued)){
-                    if(exact)ambiguous=true;
+                if(exact){
+                    // A queue subtitle may identify the album. The exact media ID can
+                    // select under mute even when the queue omits the track's labels.
+                    if(selected.agreesWithQueueDetails(description))return item.getQueueId();
+                    ambiguous=true;
                     continue;
                 }
-                if(exact)return item.getQueueId();
-                if(hasTrackId(queued.id))continue;
+                if(!selected.matches(queued) || hasTrackId(queued.id))continue;
                 if(fallback==QueueItem.UNKNOWN_ID){fallback=item.getQueueId();fallbackId=queued.id;}
                 else if(queued.id.isEmpty() || !fallbackId.equals(queued.id))ambiguous=true;
             }

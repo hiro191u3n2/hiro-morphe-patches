@@ -15,6 +15,7 @@ final class Countdown {
     static final long MAX_DURATION = (100L * 3600 - 1) * 1000;
     static final int IDLE = 0, RUNNING = 1, PAUSED = 2, RINGING = 3;
     private static boolean retryOccurrenceWrite;
+    private static Alarm pendingSoundWindow;
     boolean bootConversionPending;
     boolean vibrate, wakeScreen;
     int phase, boot;
@@ -101,7 +102,7 @@ final class Countdown {
 
     static int bootCount(Context c) {
         try { return Settings.Global.getInt(c.getContentResolver(), Settings.Global.BOOT_COUNT, -1); }
-        catch (SecurityException unavailable) { return -1; }
+        catch (RuntimeException unavailable) { return -1; }
     }
 
     Intent alarmIntent(Context c) {
@@ -225,8 +226,7 @@ final class Countdown {
         ringing = generation;
         Alarm occurrence=ringingAlarm();
         RingService.prepareDelivery(c,occurrence,now,now);
-        soundSince=occurrence.soundSince;waitWindow=occurrence.waitWindow;
-        soundDeadline=occurrence.soundDeadline;waitUntil=occurrence.waitUntil;boot=occurrence.soundBoot;
+        copySoundWindow(occurrence);
         if (!saveOccurrence(c)) return false;
         cancel(c, alarmIntent(c));
         Timetable.notifyScreens(c,true);
@@ -249,8 +249,22 @@ final class Countdown {
         return a;
     }
 
+    private void copySoundWindow(Alarm timer){
+        soundSince=timer.soundSince;waitWindow=timer.waitWindow;
+        soundDeadline=timer.soundDeadline;waitUntil=timer.waitUntil;boot=timer.soundBoot;
+    }
+
     static void updateWait(Context c,Alarm timer){
-        prefs(c).edit().putLong("soundSince",timer.soundSince).putLong("waitUntil",timer.waitUntil).putLong("waitWindow",timer.waitWindow).putLong("soundDeadline",timer.soundDeadline)
+        if(writeSoundWindow(c,timer) || writeSoundWindow(c,timer)){
+            pendingSoundWindow=null;
+        }else{
+            pendingSoundWindow=timer;
+            Reconcile.retryLater(c);
+        }
+    }
+
+    private static boolean writeSoundWindow(Context c,Alarm timer){
+        return prefs(c).edit().putLong("soundSince",timer.soundSince).putLong("waitUntil",timer.waitUntil).putLong("waitWindow",timer.waitWindow).putLong("soundDeadline",timer.soundDeadline)
             .putInt("boot",timer.soundBoot).commit();
     }
 
@@ -259,7 +273,7 @@ final class Countdown {
         soundDeadline = SystemClock.elapsedRealtime() + Timetable.MAX_RING;
         boot = bootCount(c);
         waitUntil=0;waitWindow=0;
-        prefs(c).edit().putLong("waitUntil",0).putLong("waitWindow",0).putLong("soundSince", now).putLong("soundDeadline", soundDeadline).putInt("boot", boot).commit();
+        updateWait(c,ringingAlarm());
     }
 
     boolean dismiss(Context c, long stamp) {
@@ -281,14 +295,20 @@ final class Countdown {
             if (!read(c).write(c)) throw new IllegalStateException("カウントダウンの保存を再試行します");
             retryOccurrenceWrite=false;
         }
+        if(pendingSoundWindow!=null){
+            if(phase==RINGING && ringing==pendingSoundWindow.ringing){
+                if(!writeSoundWindow(c,pendingSoundWindow))throw new IllegalStateException("タイマーの鳴動時間を再保存します");
+                copySoundWindow(pendingSoundWindow);
+            }
+            pendingSoundWindow=null;
+        }
         long now = System.currentTimeMillis(), elapsed = SystemClock.elapsedRealtime();
         if (phase == RINGING) {
             Alarm alarm = ringingAlarm();
             if(alarm.updateSoundWallTime(c,now,action)){
-                soundSince=alarm.soundSince;
-                waitUntil=alarm.waitUntil;
-                soundDeadline=alarm.soundDeadline;boot=alarm.soundBoot;
+                copySoundWindow(alarm);
                 updateWait(c,alarm);
+                if(pendingSoundWindow!=null)throw new IllegalStateException("タイマーの鳴動時間を再保存します");
             }
             if (RingService.instance != null) return;
             if (!Timetable.canResumeSound(c, alarm, now)) { dismiss(c, ringing); return; }

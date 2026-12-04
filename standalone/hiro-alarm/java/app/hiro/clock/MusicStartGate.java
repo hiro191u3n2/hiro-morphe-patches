@@ -11,9 +11,14 @@ final class MusicStartGate {
     private static final long STALLED_START_MS=3000;
     private static final long SEEK_ACK_MS=850;
     private MediaSession.Token session;
-    private MediaSession.Token priorSession;
-    private long priorPosition, priorTime;
-    private float priorSpeed;
+    private static final int MAX_PRIOR_PLAYERS=8;
+    private static final class PriorPosition{
+        final long position,time;
+        final float speed;
+        PriorPosition(long position,long time,float speed){this.position=position;this.time=time;this.speed=speed;}
+    }
+    private final java.util.Map<MediaSession.Token,PriorPosition> priorPositions=new java.util.HashMap<>();
+    private boolean untrackedHistory;
     private int track, state;
     private MediaController watchedPlayer;
     private final MediaController.Callback queueChanges=new MediaController.Callback(){
@@ -43,10 +48,13 @@ final class MusicStartGate {
                     if(position<5000)return;
                     anchor=now;
                 }
-                priorSession=player.getSessionToken();
-                priorPosition=position;
-                priorSpeed=Math.max(1,forwardSpeed(playback));
-                priorTime=previousState==PlaybackState.STATE_PLAYING && anchor>0 && anchor<=now?anchor:now;
+                MediaSession.Token token=player.getSessionToken();
+                if(priorPositions.size()>=MAX_PRIOR_PLAYERS && !priorPositions.containsKey(token)){
+                    untrackedHistory=true;
+                    return;
+                }
+                long time=previousState==PlaybackState.STATE_PLAYING && anchor>0 && anchor<=now?anchor:now;
+                priorPositions.put(token,new PriorPosition(position,time,Math.max(1,forwardSpeed(playback))));
             }
         }catch(RuntimeException disconnected){/* No reliable position from this player. */}
     }
@@ -63,10 +71,14 @@ final class MusicStartGate {
     }
 
     private boolean stillAtForeignPosition(PlaybackState playback,long now){
-        if(priorSession==null || !priorSession.equals(session) || playback==null)return false;
-        long low=priorPosition-1200;
-        double high=priorPosition+(double)(now-priorTime)*priorSpeed+1500;
+        if(playback==null)return false;
         long raw=playback.getPosition(),estimated=positionAt(playback,now);
+        PriorPosition prior=priorPositions.get(session);
+        // If an unusual number of players appeared, require a fresh start for a
+        // player whose old clock could not be kept. All history is per occurrence.
+        if(prior==null)return untrackedHistory && (raw<0 || estimated>=5000);
+        long low=prior.position-1200;
+        double high=prior.position+(double)(now-prior.time)*prior.speed+1500;
         return (raw>=low && raw<=high) || (estimated>=low && estimated<=high);
     }
 

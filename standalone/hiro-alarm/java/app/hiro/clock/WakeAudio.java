@@ -53,6 +53,7 @@ final class WakeAudio {
     private long prepareUntil;
     private boolean observedAlarmOutput, missingAlarmReport;
     private final Runnable checkTone=this::checkToneOutput;
+    private final Runnable stalledToneBuffer=()->{if(tone!=null)recoverTone(tone);};
     private boolean retryToneVolume;
     final boolean preferBundledTone;
     private final long ringEndElapsed;
@@ -380,7 +381,8 @@ final class WakeAudio {
         if(playback==PlaybackState.STATE_PLAYING && selection(controller)>=0)return;
         if(commandedSessions.contains(controller.getSessionToken())){
             if(state!=Result.WAITING || now-firstCommandAt<7000)return;
-            MediaController alternate=sessions.current(true,null,p->!commandedSessions.contains(p.getSessionToken()));
+            MediaController alternate=sessions.current(true,null,p->!commandedSessions.contains(p.getSessionToken()) &&
+                !AppleSessions.transitioning(AppleSessions.state(p)));
             if(alternate==null)return;
             if(AppleSessions.transitioning(AppleSessions.state(alternate)))return;
             controller=alternate;
@@ -817,13 +819,23 @@ final class WakeAudio {
                     prepareUntil=0;p.start();if(p.isPlaying())stopSignal();
                 }catch(RuntimeException e){recoverTone(p);}
             });
+            player.setOnInfoListener((p,what,extra)->{
+                if(p!=tone || state!=Result.TONE)return false;
+                if(what==MediaPlayer.MEDIA_INFO_BUFFERING_START && !h.hasCallbacks(stalledToneBuffer))
+                    h.postDelayed(stalledToneBuffer,localCheckDelay(1500));
+                else if(what==MediaPlayer.MEDIA_INFO_BUFFERING_END)h.removeCallbacks(stalledToneBuffer);
+                return false;
+            });
             player.setOnErrorListener((p,what,extra)->{recoverTone(p);return true;});
             player.setOnCompletionListener(this::recoverTone);
             prepareUntil=SystemClock.elapsedRealtime()+5000;
             player.prepareAsync();
-            // A restored occurrence may have less time left than the normal decoder check.
-            scheduleToneCheck(Math.min(1600,Math.max(0,ringEndElapsed-SystemClock.elapsedRealtime()-1000)));
+            scheduleToneCheck(localCheckDelay(1600));
         }catch(Exception e){recoverTone(tone);}
+    }
+    // Leave time for the backup sound even when restoring a nearly finished occurrence.
+    private long localCheckDelay(long delay){
+        return Math.min(delay,Math.max(0,ringEndElapsed-SystemClock.elapsedRealtime()-1000));
     }
     private void scheduleToneCheck(long delay){
         h.removeCallbacks(checkTone);
@@ -834,10 +846,10 @@ final class WakeAudio {
         if(retryToneVolume || !volume.audible(AudioManager.STREAM_ALARM))
             retryToneVolume=!volume.maximum(AudioManager.STREAM_ALARM);
         if(tonePlaying() && !lostReportedAlarmOutput()){
-            stopSignal();scheduleToneCheck(missingAlarmReport?750:3000);return;
+            prepareUntil=0;stopSignal();scheduleToneCheck(missingAlarmReport?750:3000);return;
         }
         long remaining=prepareUntil-SystemClock.elapsedRealtime();
-        if(bundled && tone!=null && remaining>0){
+        if((bundled && tone!=null || systemTone!=null) && remaining>0){
             playSignal();scheduleToneCheck(Math.min(1500,remaining));return;
         }
         if(tone!=null)recoverTone(tone);
@@ -854,9 +866,10 @@ final class WakeAudio {
                 systemTone.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
                 systemTone.setLooping(true);systemTone.setVolume(1f);systemTone.play();
+                prepareUntil=SystemClock.elapsedRealtime()+5000;
             }
         }catch(RuntimeException unavailable){android.util.Log.w("HiroAlarm","System alarm sound unavailable",unavailable);}
-        if(tonePlaying()){stopSignal();scheduleToneCheck(3000);}
+        if(tonePlaying()){prepareUntil=0;stopSignal();scheduleToneCheck(3000);}
         else{playSignal();scheduleToneCheck(1500);}
     }
     private boolean lostReportedAlarmOutput(){
@@ -885,7 +898,7 @@ final class WakeAudio {
         try{old.release();}catch(RuntimeException unavailable){}
     }
     private void releaseTone(){
-        h.removeCallbacks(checkTone);
+        h.removeCallbacks(checkTone);h.removeCallbacks(stalledToneBuffer);
         prepareUntil=0;observedAlarmOutput=false;missingAlarmReport=false;
         MediaPlayer player=tone;tone=null;
         Ringtone ringtone=systemTone;systemTone=null;

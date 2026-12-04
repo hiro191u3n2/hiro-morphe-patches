@@ -88,10 +88,10 @@ final class AlarmVolume {
     private String backupKey(int stream,String output){
         String legacy=Integer.toString(stream);
         if(output.endsWith("?"))return null;
+        if(legacy.equals(output) && hasOutputBackup(stream))return null;
         if(prefs.contains(legacy) || recoveryPrefs.contains(legacy)){
             if(output.equals(legacy) || (!prefs.contains(legacy+"unrouted") && !recoveryPrefs.contains(legacy+"unrouted")))return legacy;
         }
-        if(legacy.equals(output) && hasOutputBackup(stream))return null;
         return output;
     }
     private boolean remember(int stream){
@@ -126,25 +126,52 @@ final class AlarmVolume {
         return e.commit();
     }
     private static void forget(SharedPreferences backup,String key){
-        backup.edit().remove(key).remove(key+"mute").remove(key+"last").remove(key+"lastMute").remove(key+"unrouted").commit();
+        backup.edit().remove(key).remove(key+"mute").remove(key+"last").remove(key+"lastMute")
+            .remove(key+"wanted").remove(key+"unrouted").commit();
     }
     private boolean newlyRoutedMuteIsAmbiguous(){
         // An app-induced stream mute and a previously muted headset look the same.
         return mutedMusicOutput!=null && !mutedMusicOutput.equals(outputKey(MUSIC)) && audio.isStreamMute(MUSIC);
     }
     private boolean unchangedSinceWrite(SharedPreferences backup,String key,int stream){
-        return backup.contains(key+"last") && backup.getInt(key+"last",-1)==audio.getStreamVolume(stream) &&
-            backup.getBoolean(key+"lastMute",false)==audio.isStreamMute(stream);
-    }
-    private void recordWrite(int stream){
-        String key=activeOutputs.get(stream);
-        if(key==null || !key.contains("."))return;
-        SharedPreferences backup=recoveryPrefs.contains(key)?recoveryPrefs:prefs;
-        if(!backup.contains(key))return;
         int level=audio.getStreamVolume(stream);
-        boolean muted=audio.isStreamMute(stream);
-        if(backup.getInt(key+"last",-1)!=level || backup.getBoolean(key+"lastMute",!muted)!=muted)
-            backup.edit().putInt(key+"last",level).putBoolean(key+"lastMute",muted).apply();
+        boolean mute=audio.isStreamMute(stream);
+        return (backup.getInt(key+"wanted",-1)==level && (level==0 || !mute)) ||
+            (backup.getInt(key+"last",-1)==level && backup.getBoolean(key+"lastMute",!mute)==mute);
+    }
+    private boolean prepareWrite(int stream,int wanted){
+        String output=activeOutputs.get(stream);
+        if(output==null || !output.equals(outputKey(stream)))return false;
+        String key=backupKey(stream,output);
+        if(key==null)return false;
+        SharedPreferences backup=recoveryPrefs.contains(key)?recoveryPrefs:prefs;
+        return saveRequest(backup,key,wanted);
+    }
+    private static boolean saveRequest(SharedPreferences backup,String key,int wanted){
+        // Keep the requested index across process death between the write and its readback.
+        String field=key+"wanted";
+        int previous=backup.getInt(field,-1);
+        if(backup.edit().putInt(field,wanted).commit())return true;
+        SharedPreferences.Editor undo=backup.edit();
+        if(previous<0)undo.remove(field);else undo.putInt(field,previous);
+        undo.commit();return false;
+    }
+    private void recordWrite(int stream,String output,String key){
+        if(key==null)return;
+        SharedPreferences backup=recoveryPrefs.contains(key)?recoveryPrefs:prefs;
+        try{
+            int level=audio.getStreamVolume(stream);
+            boolean muted=audio.isStreamMute(stream);
+            if(output.equals(outputKey(stream)) && backup.contains(key)){
+                SharedPreferences.Editor state=backup.edit().putInt(key+"last",level).putBoolean(key+"lastMute",muted);
+                if(level==backup.getInt(key+"wanted",-1) && muted==(level==0))state.remove(key+"wanted");
+                state.apply();
+            }
+        }catch(RuntimeException unavailable){/* The pending request can still be recognized on recovery. */}
+    }
+    private void recordActiveWrite(int stream){
+        String output=activeOutputs.get(stream);
+        recordWrite(stream,output,backupKey(stream,output));
     }
 
     void prepareMusic(){
@@ -167,13 +194,14 @@ final class AlarmVolume {
             int level=audio.getStreamVolume(MUSIC);
             if(muted && level==0){cancelRestore(MUSIC);return true;}
             if(audio.isVolumeFixed() || !remember(MUSIC))return muted;
-            if(level!=0)audio.setStreamVolume(MUSIC,0,QUIET_FLAGS);
-            // The rounded media index can already be zero on a fine-volume output route.
-            if(!audio.isStreamMute(MUSIC))audio.adjustStreamVolume(MUSIC,AudioManager.ADJUST_MUTE,QUIET_FLAGS);
-            if(!muted && audio.isStreamMute(MUSIC) && activeOutputs.get(MUSIC).contains("."))
-                mutedMusicOutput=activeOutputs.get(MUSIC);
-            recordWrite(MUSIC);
-            return audio.isStreamMute(MUSIC) || audio.getStreamVolume(MUSIC)==0;
+            if(!prepareWrite(MUSIC,0))return muted;
+            try{
+                if(level!=0)audio.setStreamVolume(MUSIC,0,QUIET_FLAGS);
+                // The rounded media index can already be zero on a fine-volume output route.
+                if(!muted && activeOutputs.get(MUSIC).contains("."))mutedMusicOutput=activeOutputs.get(MUSIC);
+                if(!audio.isStreamMute(MUSIC))audio.adjustStreamVolume(MUSIC,AudioManager.ADJUST_MUTE,QUIET_FLAGS);
+                return audio.isStreamMute(MUSIC) || audio.getStreamVolume(MUSIC)==0;
+            }finally{recordActiveWrite(MUSIC);}
         }catch(RuntimeException unavailable){return false;}
     }
 
@@ -192,18 +220,21 @@ final class AlarmVolume {
                 return false;
             }
             int level=Math.max(1,Math.round(max*(next/(float)FADE_STEPS)));
-            setAudibleLevel(MUSIC,level);
+            if(!setAudibleLevel(MUSIC,level))return false;
             musicStep=next;
             return true;
         }catch(RuntimeException unavailable){return false;}
     }
 
-    private void setAudibleLevel(int stream,int level){
-        audio.setStreamVolume(stream,level,QUIET_FLAGS);
-        if(level>0 && audio.isStreamMute(stream))
-            audio.adjustStreamVolume(stream,AudioManager.ADJUST_UNMUTE,QUIET_FLAGS);
-        if(stream==MUSIC && !audio.isStreamMute(MUSIC))mutedMusicOutput=null;
-        recordWrite(stream);
+    private boolean setAudibleLevel(int stream,int level){
+        if(!prepareWrite(stream,level))return false;
+        try{
+            audio.setStreamVolume(stream,level,QUIET_FLAGS);
+            if(level>0 && audio.isStreamMute(stream))
+                audio.adjustStreamVolume(stream,AudioManager.ADJUST_UNMUTE,QUIET_FLAGS);
+            if(stream==MUSIC && !audio.isStreamMute(MUSIC))mutedMusicOutput=null;
+            return true;
+        }finally{recordActiveWrite(stream);}
     }
 
     boolean audible(int stream){
@@ -216,12 +247,19 @@ final class AlarmVolume {
     }
 
     private boolean applyMaximum(int stream,int max){
-        setAudibleLevel(stream,max);
+        if(!setAudibleLevel(stream,max))return false;
         int level=audio.getStreamVolume(stream);
         if(level<=0 || audio.isStreamMute(stream))return false;
         // A route change can discard a write. Give a persistent hardware ceiling precedence.
         if(level>=max || partialMaximumWrites.get(stream)>=3){
             partialMaximumWrites.delete(stream);
+            if(level<max){
+                String output=activeOutputs.get(stream),key=backupKey(stream,output);
+                if(key!=null && output.equals(outputKey(stream))){
+                    SharedPreferences backup=recoveryPrefs.contains(key)?recoveryPrefs:prefs;
+                    backup.edit().remove(key+"wanted").apply();
+                }
+            }
             return true;
         }
         partialMaximumWrites.put(stream,partialMaximumWrites.get(stream)+1);
@@ -236,9 +274,9 @@ final class AlarmVolume {
         }catch(RuntimeException unavailable){return false;}
     }
 
-    void restore(int stream){restore(stream,0,null);}
+    void restore(int stream){restore(stream,0);}
 
-    private void restore(int stream,int attempt,String retrying){
+    private void restore(int stream,int attempt){
         cancelRestore(stream);
         if(stream==MUSIC)musicStep=0;
         String output=outputKey(stream);
@@ -256,11 +294,16 @@ final class AlarmVolume {
             forget(backup,key);
             retryOtherOutputs(stream,attempt);return;
         }
+        boolean attempted=false;
         try{
-            if(!key.equals(retrying) && key.contains(".") && !key.equals(previous) && !unchangedSinceWrite(backup,key,stream)){
+            boolean observed=key.contains(".") || backup.contains(key+"last") || backup.contains(key+"wanted");
+            if(observed && !output.equals(previous) && !unchangedSinceWrite(backup,key,stream)){
                 // A user or the returning device chose a different setting while disconnected.
                 forget(backup,key);retryOtherOutputs(stream,attempt);return;
             }
+            if(!output.equals(outputKey(stream))){retry(stream,attempt);return;}
+            saveRequest(backup,key,level);
+            attempted=true;
             audio.setStreamVolume(stream,level,QUIET_FLAGS);
             if(mute!=audio.isStreamMute(stream)){
                 audio.adjustStreamVolume(stream,mute?AudioManager.ADJUST_MUTE:AudioManager.ADJUST_UNMUTE,QUIET_FLAGS);
@@ -272,15 +315,16 @@ final class AlarmVolume {
                 retryOtherOutputs(stream,attempt);return;
             }
         }catch(RuntimeException unavailable){/* Keep the pre-alarm value until Android applies it. */}
-        retry(stream,attempt,key);
+        if(attempted)recordWrite(stream,output,key);
+        retry(stream,attempt);
     }
     private void retryOtherOutputs(int stream,int attempt){
-        if(hasOutputBackup(stream))retry(stream,attempt,null);
+        if(hasOutputBackup(stream))retry(stream,attempt);
     }
-    private void retry(int stream,int attempt,String key){
+    private void retry(int stream,int attempt){
         if(attempt>=3)return;
         // Later reconnects are also checked on the next app open or alarm.
-        Runnable retry=()->restore(stream,attempt+1,key);
+        Runnable retry=()->restore(stream,attempt+1);
         pendingRestores.put(stream,retry);
         handler.postDelayed(retry,250L<<attempt);
     }

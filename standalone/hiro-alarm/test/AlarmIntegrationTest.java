@@ -1847,6 +1847,7 @@ public class AlarmIntegrationTest {
         assertFalse(Timetable.load(c,first.id).enabled);
         assertWidgetIcon(host.getViewFor(widgets[0]),R.drawable.widget_vibration_off);
         Editor reopened=openFromWidget(first);reopened.vibration.performClick();
+        reopened.enabled.performClick();
         editorButton(reopened,"保存").performClick();
         assertFalse(Timetable.load(c,first.id).enabled);
         assertWidgetIcon(host.getViewFor(widgets[0]),R.drawable.widget_vibration_on);
@@ -6068,5 +6069,344 @@ public class AlarmIntegrationTest {
         assertTrue("a queued activity retry must honor the subsequent explicit unlock",late.get().isFinishing());
         assertFalse(Shadows.shadowOf(late.get()).getTurnScreenOn());late.destroy();
         assertNotNull(s.sound);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+    }
+    private Alarm disabledEditorAlarm(){
+        Alarm a=Alarm.fresh();a.hour=6;a.minute=28;a.enabled=false;
+        assertTrue(Timetable.save(c,a));return a;
+    }
+
+    @Test public void newAlarmOpensOnFromTheAddButtonAndIsScheduledOnlyWhenSaved(){
+        var main=Robolectric.buildActivity(MainActivity.class).setup();
+        editorButton(main.get(),"＋  アラームを追加").performClick();
+        Intent add=Shadows.shadowOf(main.get()).getNextStartedActivity();
+        assertEquals(Editor.class.getName(),add.getComponent().getClassName());
+        var screen=Robolectric.buildActivity(Editor.class,add).setup();
+        assertTrue(screen.get().enabled.isChecked());assertTrue(Timetable.all(c).isEmpty());
+        screen.get().enabled.performClick();screen.recreate();assertFalse(screen.get().enabled.isChecked());
+        editorButton(screen.get(),"キャンセル").performClick();assertTrue(Timetable.all(c).isEmpty());
+        screen.pause().stop().destroy();
+        screen=Robolectric.buildActivity(Editor.class,add).setup();
+        assertTrue(screen.get().enabled.isChecked());String id=screen.get().a.id;
+        editorButton(screen.get(),"保存").performClick();
+        Alarm saved=Timetable.load(c,id);assertTrue(saved.enabled);
+        assertEquals(saved.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+        screen.pause().stop().destroy();main.pause().stop().destroy();
+    }
+
+    @Test public void disabledAlarmOpenedFromTheListShowsOnWithoutArmingOnCancel(){
+        Alarm a=disabledEditorAlarm();
+        var main=Robolectric.buildActivity(MainActivity.class).setup();
+        var views=new java.util.ArrayList<android.view.View>();
+        main.get().body.findViewsWithText(views,a.time(),android.view.View.FIND_VIEWS_WITH_TEXT);
+        android.view.View row=views.get(0);
+        while(!row.hasOnClickListeners())row=(android.view.View)row.getParent();
+        row.performClick();Intent edit=Shadows.shadowOf(main.get()).getNextStartedActivity();
+        assertEquals(a.id,edit.getStringExtra("id"));
+        var screen=Robolectric.buildActivity(Editor.class,edit).setup();
+        assertTrue(screen.get().enabled.isChecked());
+        assertFalse(Timetable.load(c,a.id).enabled);
+        assertNull(c.getSystemService(AlarmManager.class).getNextAlarmClock());
+        editorButton(screen.get(),"キャンセル").performClick();
+        assertFalse(Timetable.load(c,a.id).enabled);
+        screen.pause().stop().destroy();main.pause().stop().destroy();
+    }
+
+    @Test public void disabledWidgetAlarmDefaultsOnAndOnlySaveArmsTheAssignedAlarm(){
+        Alarm a=disabledEditorAlarm(),other=disabledEditorAlarm();
+        AppWidgetManager manager=AppWidgetManager.getInstance(c);var host=Shadows.shadowOf(manager);
+        int w=host.createWidget(AlarmWidget.class,R.layout.widget_empty);
+        Timetable.prefs(c).edit().putString(AlarmWidget.key(w),a.id).commit();
+        AlarmWidget.update(c,manager,w);
+        host.getViewFor(w).findViewById(R.id.hiro_alarm_card).performClick();
+        Intent edit=Shadows.shadowOf((Application)c).getNextStartedActivity();
+        assertNotNull(edit);assertEquals(w,edit.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,-1));
+        var screen=Robolectric.buildActivity(Editor.class,edit).setup();
+        assertTrue(screen.get().enabled.isChecked());screen.recreate();
+        assertTrue(screen.get().enabled.isChecked());assertFalse(Timetable.load(c,a.id).enabled);
+        editorButton(screen.get(),"保存").performClick();Alarm saved=Timetable.load(c,a.id);
+        assertTrue(saved.enabled);assertFalse(Timetable.load(c,other.id).enabled);
+        assertEquals(saved.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+        screen.pause().stop().destroy();
+    }
+
+    @Test public void explicitlyTurningTheEditDraftOffSurvivesRotationAndAnExternalEnable(){
+        Alarm a=disabledEditorAlarm();Intent edit=new Intent(c,Editor.class).putExtra("id",a.id);
+        var screen=Robolectric.buildActivity(Editor.class,edit).setup();
+        assertTrue(screen.get().enabled.isChecked());screen.get().enabled.performClick();
+        assertFalse(screen.get().enabled.isChecked());screen.recreate();
+        assertFalse(screen.get().enabled.isChecked());
+        Alarm latest=Timetable.load(c,a.id);latest.enabled=true;assertTrue(Timetable.save(c,latest));
+        editorButton(screen.get(),"保存").performClick();
+        assertFalse(Timetable.load(c,a.id).enabled);assertNull(c.getSystemService(AlarmManager.class).getNextAlarmClock());
+        screen.pause().stop().destroy();
+    }
+
+    @Test public void untouchedDefaultOnCannotUndoANewerOffDecisionEvenAfterRotation(){
+        Alarm a=disabledEditorAlarm();Intent edit=new Intent(c,Editor.class).putExtra("id",a.id);
+        var screen=Robolectric.buildActivity(Editor.class,edit).setup();
+        assertTrue(screen.get().enabled.isChecked());
+        Alarm latest=Timetable.load(c,a.id);latest.enabled=true;assertTrue(Timetable.save(c,latest));
+        latest=Timetable.load(c,a.id);latest.enabled=false;assertTrue(Timetable.save(c,latest));
+        screen.recreate();assertFalse(screen.get().enabled.isChecked());
+        editorButton(screen.get(),"保存").performClick();assertFalse(Timetable.load(c,a.id).enabled);
+        assertNull(c.getSystemService(AlarmManager.class).getNextAlarmClock());
+        screen.pause().stop().destroy();
+    }
+
+    @Test public void sleepingAlarmSkipsToItsRegisteredAppleIdWhenQueueSubtitleIsAnAlbum(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);meta(player,"old","無関係の曲","B");
+        MockController shadow=org.robolectric.shadow.api.Shadow.extract(player);
+        shadow.queue=java.util.List.of(new MediaSession.QueueItem(new MediaDescription.Builder()
+            .setMediaId("track1").setTitle("朝の曲").setSubtitle("朝のアルバム").build(),29));
+        screenOff();start(pinned());advance(6500);
+        assertEquals("Apple's queue can label the exact recording with its album",29,MockTransport.queueSelection);
+        assertEquals(0,MockTransport.volumeAtDispatch);
+        meta(player,"track1","朝の曲","A");MockTransport.onPlay=()->selectedSong(player);
+        advance(4000);assertSongAudible(player);s.finishAlarm(false);assertNull(s.current);
+    }
+
+    @Test public void exactQueueIdWithMissingTitleCanSelectUnderMuteButContradictoryExplicitArtistCannot(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        MockController shadow=org.robolectric.shadow.api.Shadow.extract(player);
+        MusicChoice selected=myList();
+        Bundle incorrect=new Bundle();incorrect.putCharSequence(MediaMetadata.METADATA_KEY_ARTIST,"別の歌手");
+        shadow.queue=java.util.List.of(new MediaSession.QueueItem(new MediaDescription.Builder()
+            .setMediaId("track1").setTitle("朝の曲").setSubtitle("A").setExtras(incorrect).build(),7));
+        assertEquals(MediaSession.QueueItem.UNKNOWN_ID,selected.queueId(player,0));
+        shadow.queue=java.util.List.of(new MediaSession.QueueItem(new MediaDescription.Builder()
+            .setMediaId("track1").build(),11));
+        assertEquals(11,selected.queueId(player,0));
+        meta(player,"wrong","朝の曲","別の歌手");assertTrue(selected.startIndex(player,null)<0);
+    }
+
+    @Test public void twoStalledAppleSessionsCannotHideAThirdReadyHandsetWhileScreenIsOff(){
+        MediaController first=apple(PlaybackState.STATE_BUFFERING);meta(first,"old1","前の曲","B");
+        MediaController stalled=apple(PlaybackState.STATE_BUFFERING);meta(stalled,"old2","停止中の曲","C");
+        MediaController phone=apple(PlaybackState.STATE_PAUSED);meta(phone,"old3","以前の再生","D");
+        var manager=Shadows.shadowOf(c.getSystemService(MediaSessionManager.class));
+        manager.clearControllers();manager.addController(first);manager.addController(stalled);
+        screenOff();fire(pinned());s.sound.sessions.browserPlayer=phone;
+        MockTransport.onMediaId=()->{if(s.sound.controller==phone)selectedSong(phone);};
+        MockTransport.onSearch=()->{if(s.sound.controller==phone)selectedSong(phone);};
+        advance(17000);assertSongAudible(phone);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        s.finishAlarm(false);assertNull(s.current);
+    }
+    @Test @Config(shadows=UnavailableSystemTone.class)
+    public void aBufferingBundledAlarmRecoversWhileThePlayerStillClaimsPlaying(){
+        var info=new org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(2000,5);
+        info.scheduleBufferUnderrunAtOffset(450,20000);
+        org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(bundledAlarmSource(),info);
+        start(alarm(""));MediaPlayer original=s.sound.tone;advance(700);
+        assertTrue(original.isPlaying());assertFalse(Shadows.shadowOf(original).isReallyPlaying());
+        org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(bundledAlarmSource(),
+            new org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(2000,5));
+        advance(4500);assertTrue("an independent alarm signal covered the underrun",generatedAlarmSignals()>0);
+        assertNotSame(original,s.sound.tone);assertTrue(Shadows.shadowOf(s.sound.tone).isReallyPlaying());
+    }
+
+    @Test @Config(shadows=UnavailableSystemTone.class)
+    public void transientLocalBufferingCanResumeTheSameAlarmPlayer(){
+        var info=new org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(9000,5);
+        info.scheduleBufferUnderrunAtOffset(450,550);
+        org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(bundledAlarmSource(),info);
+        start(alarm(""));MediaPlayer original=s.sound.tone;advance(500);
+        assertTrue(original.isPlaying());assertFalse(Shadows.shadowOf(original).isReallyPlaying());
+        advance(3400);assertSame(original,s.sound.tone);assertTrue(Shadows.shadowOf(original).isReallyPlaying());
+        assertEquals(0,generatedAlarmSignals());
+    }
+
+    @Implements(RingtoneManager.class)
+    public static class DelayedSystemToneManager {
+        @Implementation protected static android.net.Uri getActualDefaultRingtoneUri(Context c,int type){return null;}
+        @Implementation protected static Ringtone getRingtone(Context c,android.net.Uri uri){
+            return org.robolectric.util.ReflectionHelpers.callConstructor(Ringtone.class,
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(Context.class,c),
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(boolean.class,false));
+        }
+    }
+    @Implements(Ringtone.class)
+    public static class DelayedSystemTone {
+        static int delay;
+        long requestTime=-1;
+        @Implementation protected void setAudioAttributes(AudioAttributes attrs){}
+        @Implementation protected void setLooping(boolean loop){}
+        @Implementation protected void setVolume(float gain){}
+        @Implementation protected void play(){requestTime=SystemClock.elapsedRealtime();}
+        @Implementation protected void stop(){requestTime=-1;}
+        @Implementation protected boolean isPlaying(){
+            return requestTime>=0 && SystemClock.elapsedRealtime()-requestTime>=delay;
+        }
+    }
+
+    @Test @Config(shadows={DelayedSystemToneManager.class,DelayedSystemTone.class})
+    public void aSlowSystemRingtoneCanStartWhileTheNativeSignalCoversIt(){
+        DelayedSystemTone.delay=2200;
+        org.robolectric.shadows.ShadowMediaPlayer.addException(bundledAlarmSource(),
+            new java.io.IOException("decoder disconnected"));
+        start(alarm(""));Ringtone first=s.sound.systemTone;assertNotNull(first);
+        advance(1500);assertTrue(generatedAlarmSignals()>0);
+        advance(2200);assertSame("the service needs time to finish starting",first,s.sound.systemTone);
+        assertTrue(first.isPlaying());int signals=generatedAlarmSignals();
+        advance(3500);assertEquals(signals,generatedAlarmSignals());
+        s.finishAlarm(false);assertFalse(first.isPlaying());
+    }
+
+    @Test @Config(shadows={DelayedSystemToneManager.class,DelayedSystemTone.class})
+    public void aSystemRingtoneThatNeverStartsIsRetriedAndStopsWithTheAlarm(){
+        DelayedSystemTone.delay=60000;
+        org.robolectric.shadows.ShadowMediaPlayer.addException(bundledAlarmSource(),
+            new java.io.IOException("decoder disconnected"));
+        start(alarm(""));Ringtone first=s.sound.systemTone;assertNotNull(first);
+        advance(6100);assertNotSame(first,s.sound.systemTone);assertFalse(first.isPlaying());
+        int signals=generatedAlarmSignals();assertTrue(signals>=3);
+        s.finishAlarm(false);advance(6100);assertEquals(signals,generatedAlarmSignals());
+    }
+    @Implements(android.provider.Settings.Global.class)
+    public static class RecoveringBootCount extends org.robolectric.shadows.ShadowSettings.ShadowGlobal{
+        static boolean unavailable;
+        @Implementation protected static int getInt(ContentResolver resolver,String name,int fallback){
+            if(unavailable && android.provider.Settings.Global.BOOT_COUNT.equals(name))
+                throw new IllegalStateException("settings provider restarting");
+            try{return android.provider.Settings.Global.getInt(resolver,name);}
+            catch(android.provider.Settings.SettingNotFoundException absent){return fallback;}
+        }
+    }
+
+    @Test @Config(shadows={RecoveringBootCount.class,HandoffPause.class})
+    public void unavailableBootCountDoesNotSilenceTwoScheduledAppleAlarmsAndAQueuedTimer() throws Exception{
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        HandoffPause.first=player.getTransportControls();HandoffPause.firstPauses=0;
+        HandoffPause.onFirstPause=()->setState(player,PlaybackState.STATE_PAUSED);
+        Alarm first=alarm("A"),second=alarm("B");
+        for(Alarm item:new Alarm[]{first,second}){
+            item.choice=new MusicChoice(item.playlist,"",java.util.List.of(new MusicChoice.Track(item.id,item.playlist,"歌手")));
+            Timetable.store(c,item);
+        }
+        java.util.List<String> played=new java.util.ArrayList<>();
+        MockTransport.onMediaId=()->{
+            String id=MockTransport.lastId;assertTrue(first.id.equals(id)||second.id.equals(id));
+            assertEquals(0,MockTransport.volumeAtDispatch);played.add(id);
+            meta(player,id,first.id.equals(id)?"A":"B","歌手");setState(player,PlaybackState.STATE_PLAYING);
+        };
+        Countdown timer=Countdown.read(c);assertTrue(timer.start(c,1000));
+        AlarmManager manager=c.getSystemService(AlarmManager.class);
+        s=Robolectric.buildService(RingService.class).create().get();
+        try{
+            RecoveringBootCount.unavailable=true;
+            sendBookedClock(manager,first);sendBookedClock(manager,second);
+            advance(Math.toIntExact(timer.deadline-SystemClock.elapsedRealtime()));
+            var expiry=Shadows.shadowOf(manager).getScheduledAlarms().stream().filter(b->
+                Countdown.ID.equals(Shadows.shadowOf(b.operation).getSavedIntent().getStringExtra("id"))).findFirst().get();
+            manager.cancel(expiry.operation);expiry.operation.send();
+            s.onStartCommand(Shadows.shadowOf(s).getNextStartedService(),0,2);
+            assertEquals(Alarm.WAITING_FOR_SPEAKER,Countdown.read(c).soundSince);
+            advance(3500);assertSongAudible(player);assertEquals(first.id,s.current.id);
+            s.finishAlarm(false);advance(3500);assertSongAudible(player);assertEquals(second.id,s.current.id);
+        }finally{RecoveringBootCount.unavailable=false;}
+        s.finishAlarm(false);advance(750);assertEquals(Countdown.ID,s.current.id);
+        assertTrue(s.sound.tone.isPlaying());assertEquals(java.util.List.of(first.id,second.id),played);
+        s.finishAlarm(false);assertNull(s.current);assertEquals(Countdown.IDLE,Countdown.read(c).phase);
+    }
+
+    @Test public void failedAppleSessionCannotConsumeTheRemainingTimeOfALateScreenOffSnooze(){
+        MediaController first=apple(PlaybackState.STATE_PAUSED),second=apple(PlaybackState.STATE_PAUSED);
+        MediaSessionManager sessions=c.getSystemService(MediaSessionManager.class);
+        var manager=Shadows.shadowOf(sessions);manager.clearControllers();manager.addController(first);manager.addController(second);
+        var players=sessions.getActiveSessions(new ComponentName(c,PlaybackAccess.class));
+        MediaController failed=players.get(0),phone=players.get(1);
+        setState(failed,PlaybackState.STATE_ERROR);meta(failed,"failed","再生できなかった曲","別の歌手");
+        meta(phone,"old","前の曲","B");
+        MockTransport.onMediaId=()->{if(s.sound.controller==phone)selectedSong(phone);};
+        MockTransport.onSearch=()->{if(s.sound.controller==phone)selectedSong(phone);};
+        screenOff();Alarm late=pinned();Timetable.cancel(c,late);
+        late.snoozeNumber=Alarm.SNOOZE_LIMIT;late.due=System.currentTimeMillis()-Alarm.SNOOZE_RING+11000;
+        Timetable.install(c,late);start(late);advance(6500);
+        assertSongAudible(phone);assertTrue(s.current.snoozeNumber==Alarm.SNOOZE_LIMIT);
+        s.finishAlarm(false);assertNull(s.current);
+    }
+
+    @Test public void onlyLocalAppleSessionMayRecoverFromItsPreviousErrorOnNewSelection(){
+        MediaController phone=apple(PlaybackState.STATE_ERROR);meta(phone,"failed","前の曲","B");
+        MockTransport.onMediaId=()->selectedSong(phone);
+        screenOff();start(pinned());advance(4000);assertSongAudible(phone);
+        s.finishAlarm(false);assertNull(s.current);
+    }
+    @Implements(NotificationManager.class)
+    public static class FailingOptionalQuietChannel extends org.robolectric.shadows.ShadowNotificationManager{
+        static boolean refuseLookup,refuseCreate;
+        @Implementation @Override protected NotificationChannel getNotificationChannel(String id){
+            if(refuseLookup && RingService.CHANNEL.equals(id))throw new IllegalStateException("channel lookup unavailable");
+            return super.getNotificationChannel(id);
+        }
+        @Implementation @Override protected void createNotificationChannel(NotificationChannel channel){
+            if(refuseCreate && (RingService.CHANNEL+"_no_vibration").equals(channel.getId()))
+                throw new SecurityException("optional channel registration refused");
+            super.createNotificationChannel(channel);
+        }
+    }
+
+    private void checkOptionalClockChannelFailure(boolean lookup){
+        NotificationManager manager=c.getSystemService(NotificationManager.class);
+        NotificationChannel primary=new NotificationChannel(RingService.CHANNEL,"既存のアラーム",NotificationManager.IMPORTANCE_HIGH);
+        primary.setSound(null,null);primary.enableVibration(true);manager.createNotificationChannel(primary);
+        Alarm target=alarm("");target.vibrate=false;Timetable.store(c,target);
+        FailingOptionalQuietChannel.refuseLookup=lookup;FailingOptionalQuietChannel.refuseCreate=!lookup;
+        try{
+            screenOff();start(target);advance(150);
+            assertNotNull("optional notification channel cannot cancel ringing",s.current);
+            assertEquals(WakeAudio.Result.TONE,s.sound.state);assertTrue(s.sound.tone.isPlaying());
+            Notification notice=timerNotice(RingService.NOTICE);assertNotNull(notice);
+            assertEquals(RingService.CHANNEL,notice.getChannelId());
+            assertFalse(Shadows.shadowOf(c.getSystemService(VibratorManager.class).getDefaultVibrator()).isVibrating());
+            s.finishAlarm(false);
+        }finally{FailingOptionalQuietChannel.refuseLookup=false;FailingOptionalQuietChannel.refuseCreate=false;}
+    }
+
+    @Test @Config(shadows=FailingOptionalQuietChannel.class)
+    public void quietClockRingsWhenTheOptionalChannelLookupIsUnavailable(){checkOptionalClockChannelFailure(true);}
+
+    @Test @Config(shadows=FailingOptionalQuietChannel.class)
+    public void quietClockRingsWhenTheOptionalChannelCreationIsRefused(){checkOptionalClockChannelFailure(false);}
+
+    @Test public void quietClockNeverUsesAnAlternateChannelToBypassABlockedOriginal(){
+        NotificationManager manager=c.getSystemService(NotificationManager.class);
+        NotificationChannel blocked=new NotificationChannel(RingService.CHANNEL,"無効",NotificationManager.IMPORTANCE_NONE);
+        blocked.enableVibration(true);manager.createNotificationChannel(blocked);
+        assertEquals(RingService.CHANNEL,TimerNotifications.channelForVibration(c,RingService.CHANNEL,false));
+        assertNull(manager.getNotificationChannel(RingService.CHANNEL+"_no_vibration"));
+    }
+
+    @Test @Config(shadows=FailingOptionalQuietChannel.class)
+    public void aRegistrationRefusalPreservesAnAlreadyInstalledQuietChannel(){
+        NotificationManager manager=c.getSystemService(NotificationManager.class);
+        String id=RingService.CHANNEL,quiet=id+"_no_vibration";
+        NotificationChannel original=new NotificationChannel(id,"既存",NotificationManager.IMPORTANCE_HIGH);
+        original.enableVibration(true);manager.createNotificationChannel(original);
+        manager.createNotificationChannel(new NotificationChannel(quiet,"既存の静音",NotificationManager.IMPORTANCE_NONE));
+        FailingOptionalQuietChannel.refuseCreate=true;
+        try{assertEquals(quiet,TimerNotifications.channelForVibration(c,id,false));}
+        finally{FailingOptionalQuietChannel.refuseCreate=false;}
+    }
+
+    @Test public void rememberingAnotherHandsetsOldPositionCannotUnmuteTheOriginalPlayersPreviousSong(){
+        MediaController first=apple(PlaybackState.STATE_PAUSED),second=apple(PlaybackState.STATE_PAUSED);
+        meta(first,"old-first","前の収録","B");meta(second,"old-second","別の収録","C");
+        Shadows.shadowOf(first).setPlaybackState(new PlaybackState.Builder().setState(
+            PlaybackState.STATE_PAUSED,67000,0,SystemClock.elapsedRealtime()).build());
+        Shadows.shadowOf(second).setPlaybackState(new PlaybackState.Builder().setState(
+            PlaybackState.STATE_PAUSED,41000,0,SystemClock.elapsedRealtime()).build());
+        var sessions=Shadows.shadowOf(c.getSystemService(MediaSessionManager.class));
+        sessions.clearControllers();sessions.addController(first);
+        screenOff();fire(pinned());s.sound.sessions.browserPlayer=second;
+        advance(9000);assertSame("the alternate local session was also asked to select",second,s.sound.controller);
+        meta(first,"track1","朝の曲","A");simulateOutput(first,PlaybackState.STATE_PLAYING);
+        Shadows.shadowOf(first).setPlaybackState(new PlaybackState.Builder().setState(
+            PlaybackState.STATE_PLAYING,67000,1,SystemClock.elapsedRealtime()).build());
+        advance(2800);assertSame(first,s.sound.controller);
+        assertEquals("metadata switched but the original handset still has its old playhead",0,
+            c.getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_MUSIC));
+        assertNotEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        setState(first,PlaybackState.STATE_PLAYING);advance(3000);assertSongAudible(first);
+        s.finishAlarm(false);assertNull(s.current);
     }
 }

@@ -59,7 +59,10 @@ public class AlarmReliabilityTest {
         Alarm off=Timetable.load(context,alarm.id); off.enabled=false; assertTrue(Timetable.save(context,off));
         Alarm on=Timetable.load(context,alarm.id); on.enabled=true; assertTrue(Timetable.save(context,on));
         // The user rolled the clock back and explicitly armed the same local slot again.
-        Alarm rearmed=Timetable.load(context,alarm.id); rearmed.due=slot; Timetable.store(context,rearmed);
+        Alarm rearmed=Timetable.load(context,alarm.id);
+        Timetable.cancel(context,rearmed);
+        rearmed.due=slot;Timetable.install(context,rearmed);
+        assertEquals(slot,context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
         assertTrue(Timetable.fire(context,alarm.id,slot,slot));
         Alarm second=Timetable.load(context,alarm.id);
         assertFalse("previous notification stopped the newly armed occurrence",Timetable.finish(context,alarm.id,oldStop,false,slot));
@@ -1414,5 +1417,168 @@ public class AlarmReliabilityTest {
         assertTrue(Math.abs(restored.snoozeDeadline-(elapsed+45000))<1500);
         assertEquals(12,restored.snoozeBoot);
     }
+    @Test public void editingOtherWeekdaysWhileTodayIsBeingDeliveredDoesNotLoseThisAlarm(){
+        checkWeekdayEdit(0);
+    }
 
+    @Test public void editingOtherWeekdaysWhileRingingKeepsThePlayingOccurrence(){
+        checkWeekdayEdit(1);
+    }
+
+    @Test @Config(instrumentedPackages={"app.hiro.clock.Timetable"})
+    public void editingOtherWeekdaysKeepsThePendingSnooze(){
+        checkWeekdayEdit(2);
+    }
+
+    private void checkWeekdayEdit(int phase){
+        long now=System.currentTimeMillis(),slot=now/60000*60000-60000;
+        ZonedDateTime local=Instant.ofEpochMilli(slot).atZone(ZoneId.systemDefault());
+        if(phase==2)assertTrue(android.os.SystemClock.setCurrentTimeMillis(now));
+        int today=1<<(local.getDayOfWeek().getValue()-1);
+        int another=1<<(local.plusDays(2).getDayOfWeek().getValue()-1);
+        Alarm a=weekly("day-change",slot,today);
+        Timetable.install(context,a);
+        if(phase>0){
+            Timetable.cancel(context,a);
+            assertTrue(Timetable.fire(context,a.id,slot,now));
+            if(phase==2)assertTrue(Timetable.finish(context,a.id,Timetable.load(context,a.id).ringing,true,now));
+        }
+        Alarm before=Timetable.load(context,a.id);
+        Alarm edit=Timetable.load(context,a.id);edit.days|=another;edit.vibrate=false;
+        assertTrue(Timetable.save(context,edit));
+        Alarm saved=Timetable.load(context,a.id);
+        assertEquals(today|another,saved.days);assertFalse(saved.vibrate);
+        assertEquals(before.ringing,saved.ringing);assertEquals(before.snoozeNumber,saved.snoozeNumber);
+        assertEquals(before.due,saved.due);assertEquals(before.snoozeDeadline,saved.snoozeDeadline);
+        if(phase!=1){
+            AlarmManager manager=context.getSystemService(AlarmManager.class);
+            assertEquals(before.due,manager.getNextAlarmClock().getTriggerTime());
+            var bookings=Shadows.shadowOf(manager).getScheduledAlarms();
+            assertEquals(1,bookings.size());
+            Intent delivery=Shadows.shadowOf(bookings.get(0).operation).getSavedIntent();
+            assertEquals(Timetable.FIRE,delivery.getAction());
+            assertEquals(a.id,delivery.getStringExtra("id"));assertEquals(before.due,delivery.getLongExtra("stamp",0));
+            if(phase==2)ShadowSystemClock.advanceBy(Duration.ofMillis(Alarm.SNOOZE_INTERVAL));
+            assertTrue(Timetable.fire(context,a.id,before.due,phase==2?now+Alarm.SNOOZE_INTERVAL:now));
+        }
+    }
+
+    @Test public void anExcludedWeekdayStillCancelsTheUnplayedRegularAlarm(){
+        long now=System.currentTimeMillis(),slot=now/60000*60000-60000;
+        ZonedDateTime local=Instant.ofEpochMilli(slot).atZone(ZoneId.systemDefault());
+        Alarm a=weekly("remove-today",slot,127);Timetable.install(context,a);
+        a.days=1<<(local.plusDays(1).getDayOfWeek().getValue()-1);
+        assertTrue(Timetable.save(context,a));
+        assertEquals(local.plusDays(1).toInstant().toEpochMilli(),Timetable.load(context,a.id).due);
+        assertFalse(Timetable.fire(context,a.id,slot,now));
+    }
+
+    @Test public void crossingTheDateLineCanBringAnAlreadyBookedWeekendAlarmDueToday(){
+        ZoneId before=ZoneId.of("Pacific/Pago_Pago"),after=ZoneId.of("Pacific/Apia");
+        LocalDateTime local=LocalDateTime.of(2026,12,5,7,30);
+        long old=local.atZone(before).toInstant().toEpochMilli(),target=local.atZone(after).toInstant().toEpochMilli();
+        assertEquals(86400000L,old-target);
+        for(String action:new String[]{Intent.ACTION_TIMEZONE_CHANGED,null}){
+            TimeZone.setDefault(TimeZone.getTimeZone(before));
+            Alarm a=weekly("weekend",old,96);Timetable.install(context,a);
+            TimeZone.setDefault(TimeZone.getTimeZone(after));
+            assertTrue(Timetable.reconcileAlarm(context,Timetable.load(context,a.id),action,target+2000));
+            assertEquals(target,Timetable.load(context,a.id).due);
+            assertEquals(target,context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+            assertTrue(Timetable.fire(context,a.id,target,target+2000));
+            assertFalse(Timetable.fire(context,a.id,old,target+2000));
+            Timetable.cancel(context,weekly(a.id,target,96));
+            Timetable.delete(context,Timetable.load(context,a.id));
+        }
+    }
+
+    @Test public void anOldOneShotFireOnTheOtherSideOfTheDateLineWaitsForItsBookedDate(){
+        ZoneId before=ZoneId.of("Pacific/Apia"),after=ZoneId.of("Pacific/Pago_Pago");
+        LocalDateTime local=LocalDateTime.of(2026,12,5,7,30);
+        long old=local.atZone(before).toInstant().toEpochMilli(),target=local.atZone(after).toInstant().toEpochMilli();
+        TimeZone.setDefault(TimeZone.getTimeZone(before));
+        Alarm a=weekly("dateline-one-shot",old,0);Timetable.install(context,a);
+        TimeZone.setDefault(TimeZone.getTimeZone(after));
+        Timetable.cancel(context,a);
+        assertFalse(Timetable.fire(context,a.id,old,old+2000));
+        assertEquals(target,Timetable.load(context,a.id).due);
+        assertEquals(target,context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+        assertTrue(Timetable.fire(context,a.id,target,target+2000));
+    }
+
+    @Test public void dateLineChangeBeforeYesterdaysLocalHourCannotMoveTomorrowToToday(){
+        ZoneId before=ZoneId.of("Pacific/Apia"),after=ZoneId.of("Pacific/Pago_Pago");
+        LocalDateTime local=LocalDateTime.of(2026,12,5,7,30);
+        long old=local.atZone(before).toInstant().toEpochMilli(),target=local.atZone(after).toInstant().toEpochMilli();
+        TimeZone.setDefault(TimeZone.getTimeZone(before));
+        Alarm a=weekly("tomorrow-on-arrival",old,0);Timetable.install(context,a);
+        TimeZone.setDefault(TimeZone.getTimeZone(after));
+        assertTrue(Timetable.reconcileAlarm(context,Timetable.load(context,a.id),null,old-60000));
+        assertEquals(target,Timetable.load(context,a.id).due);
+        assertFalse(Timetable.fire(context,a.id,old,old+2000));
+        assertTrue(Timetable.fire(context,a.id,target,target+2000));
+    }
+    private Countdown timerWaitingBehindAClock(){
+        long now=System.currentTimeMillis();if(now%60_000==0)now--;
+        Alarm owner=new Alarm("active");owner.due=now;Timetable.install(context,owner);
+        assertTrue(Timetable.fire(context,owner.id,owner.due,now));
+        Countdown timer=Countdown.read(context);assertTrue(timer.start(context,1000));
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1));
+        assertTrue(timer.fire(context,timer.generation,now+1000));
+        assertEquals(Alarm.WAITING_FOR_SPEAKER,timer.soundSince);
+        return timer;
+    }
+
+    @Test public void timerQueueExtensionSurvivesOneRejectedWriteAndAColdRead(){
+        Countdown timer=timerWaitingBehindAClock();
+        long oldLimit=timer.soundDeadline;
+        FailedTimerWrites storage=new FailedTimerWrites(context,1);
+        Alarm inserted=new Alarm("earlier-delivered-late");
+        long earlier=timer.wallDeadline-1;if(earlier%60_000==0)earlier--;
+        inserted.due=earlier;Timetable.install(context,inserted);
+        assertTrue(Timetable.fire(storage,inserted.id,earlier,System.currentTimeMillis()));
+        Countdown restored=Countdown.read(context);
+        assertTrue("the earlier alarm adds a complete turn",restored.soundDeadline>=oldLimit+Timetable.MAX_RING-1000);
+        ShadowSystemClock.advanceBy(Duration.ofMillis(oldLimit-android.os.SystemClock.elapsedRealtime()+1));
+        assertTrue(Timetable.canResumeSound(context,restored.ringingAlarm(),System.currentTimeMillis()));
+    }
+
+    @Test public void promotedTimerCannotRestartItsFullWaitAfterATransientWriteFailure(){
+        Countdown timer=timerWaitingBehindAClock();
+        FailedTimerWrites storage=new FailedTimerWrites(context,1);
+        long now=System.currentTimeMillis();
+        timer.beginQueuedSound(storage,now);
+        Countdown restored=Countdown.read(context);
+        assertEquals("a promoted timer must retain its real start",now,restored.soundSince);
+        assertEquals(0,restored.waitUntil);assertEquals(0,restored.waitWindow);
+        ShadowSystemClock.advanceBy(Duration.ofMillis(Timetable.MAX_RING));
+        assertFalse(Timetable.canResumeSound(context,restored.ringingAlarm(),System.currentTimeMillis()));
+    }
+    @Test public void retryPersistsThePromotedTimerWindowWithoutExtendingIt(){
+        Countdown timer=timerWaitingBehindAClock();
+        FailedTimerWrites storage=new FailedTimerWrites(context,2);
+        long started=System.currentTimeMillis();
+        timer.beginQueuedSound(storage,started);
+        long limit=timer.soundDeadline;
+        Intent retry=consumeTimerReservation(context,"app.hiro.clock.RETRY_RESERVATIONS");
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(25));
+        new Reconcile().onReceive(context,retry);
+        Countdown saved=Countdown.read(context);
+        assertEquals(timer.ringing,saved.ringing);
+        assertTrue(saved.soundSince>0);assertEquals(limit,saved.soundDeadline);
+        assertEquals(25_000,saved.ringingAlarm().soundAge(context,System.currentTimeMillis()));
+        assertEquals(0,saved.waitUntil);
+    }
+
+    @Test public void deferredQueueWriteCannotReplaceTheNextCountdown(){
+        Countdown timer=timerWaitingBehindAClock();
+        timer.beginQueuedSound(new FailedTimerWrites(context,2),System.currentTimeMillis());
+        Intent retry=consumeTimerReservation(context,"app.hiro.clock.RETRY_RESERVATIONS");
+        assertTrue(Countdown.read(context).dismiss(context,timer.ringing));
+        Countdown later=Countdown.read(context);assertTrue(later.start(context,120000));
+        new Reconcile().onReceive(context,retry);
+        Countdown saved=Countdown.read(context);
+        assertEquals(Countdown.RUNNING,saved.phase);assertEquals(later.generation,saved.generation);
+        assertEquals(later.deadline,saved.deadline);assertEquals(0,saved.ringing);
+    }
 }
