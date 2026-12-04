@@ -62,7 +62,7 @@ public final class MainActivity extends Page {
             info.addView(label(a.pattern()+(a.playlist.isEmpty()?"":"  ·  "+a.playlist)+(a.snoozeNumber>0?"  ·  スヌーズ "+a.snoozeNumber+"/"+Alarm.SNOOZE_LIMIT:""),14,GRAY));
             row.setOnClickListener(v->startActivity(new Intent(this,Editor.class).putExtra("id",a.id)));
             Switch sw=new Switch(this);sw.setContentDescription(a.time()+"のアラーム");sw.setChecked(a.enabled);
-            sw.setMinHeight(dp(48));sw.setOnCheckedChangeListener((v,on)->{a.enabled=on;Timetable.save(this,a);});row.addView(sw);space(8);
+            sw.setMinHeight(dp(48));sw.setOnCheckedChangeListener((v,on)->{a.enabled=on;if(!Timetable.save(this,a))draw();});row.addView(sw);space(8);
         }
         button("＋  アラームを追加",true,()->startActivity(new Intent(this,Editor.class)));
         Switch wakePanel=new Switch(this);

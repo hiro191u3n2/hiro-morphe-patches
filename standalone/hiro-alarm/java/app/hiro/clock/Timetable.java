@@ -41,37 +41,60 @@ final class Timetable {
         return PendingIntent.getForegroundService(c,0,identity(c,RingService.class,FIRE,a.id,a.due),FLAGS);
     }
     static void cancel(Context c,Alarm a){
-        if(a.due!=0){
-            PendingIntent op=operation(c,a);
-            c.getSystemService(AlarmManager.class).cancel(op);op.cancel();
-        }
+        if(a.due!=0)cancel(c,a.id,a.due);
+    }
+    private static void cancel(Context c,String id,long stamp){
+        PendingIntent op=PendingIntent.getForegroundService(c,0,identity(c,RingService.class,FIRE,id,stamp),
+                PendingIntent.FLAG_NO_CREATE|PendingIntent.FLAG_IMMUTABLE);
+        if(op!=null){c.getSystemService(AlarmManager.class).cancel(op);op.cancel();}
     }
     static void install(Context c,Alarm a) {
-        store(c,a);
         if(a.enabled && a.due>0) {
             AlarmManager manager=c.getSystemService(AlarmManager.class);
             manager.setAlarmClock(new AlarmManager.AlarmClockInfo(a.due,editor(c,a.id)),operation(c,a));
         }
+        store(c,a);
     }
-    static void save(Context c,Alarm a) {
-        Alarm previous=load(c,a.id); if(previous!=null)cancel(c,previous);
-        a.ringing=0;a.snoozeNumber=0;
+    static boolean save(Context c,Alarm a) {
+        Alarm previous=load(c,a.id);
+        a.ringing=0;a.soundSince=0;a.snoozeNumber=0;a.snoozeDeadline=0;
         a.due=a.enabled?a.next(Instant.now(),ZoneId.systemDefault()):0;
-        install(c,a);changed(c);
+        try{
+            install(c,a);
+        }catch(SecurityException | IllegalStateException refused){
+            android.util.Log.w("Timetable","Alarm registration refused",refused);
+            android.widget.Toast.makeText(c,"アラームを予約できませんでした",android.widget.Toast.LENGTH_LONG).show();
+            return false;
+        }
+        if(previous!=null && previous.due!=a.due)cancel(c,previous);
+        changed(c);return true;
     }
     static void delete(Context c,Alarm a) {
-        cancel(c,a);prefs(c).edit().remove("alarm."+a.id).commit();changed(c);
+        Alarm saved=load(c,a.id);if(saved!=null)cancel(c,saved);
+        prefs(c).edit().remove("alarm."+a.id).commit();changed(c);
     }
     static boolean fire(Context c,String id,long stamp,long now){
         if(Countdown.ID.equals(id))return Countdown.read(c).fire(c,stamp,now);
         Alarm a=load(c,id);
         if(a==null||!a.enabled||stamp<=0||a.due!=stamp||a.ringing!=0)return false;
+        if(a.snoozeNumber>0){
+            long adjusted=snoozeDue(c,a);
+            if(Math.abs(adjusted-stamp)>1000){
+                // The old RTC intent can arrive before Android broadcasts its clock correction.
+                scheduleSnooze(c,a,a.snoozeNumber,adjusted,now);
+                if(a.due!=stamp)cancel(c,id,stamp);
+                changed(c);return false;
+            }
+        }
         if(now+1000<stamp){install(c,a);return false;}
         if(a.snoozeNumber>0 && now-stamp>=Alarm.SNOOZE_RING){
             scheduleSnooze(c,a,a.snoozeNumber,stamp,now);changed(c);return false;
         }
         a.wakeScreen=AlarmScreenWake.asleep(c);
-        a.due=0;a.ringing=stamp;store(c,a);changed(c);return true;
+        a.due=0;a.ringing=stamp;
+        a.soundSince=RingService.speakerBusy()?Alarm.WAITING_FOR_SPEAKER:
+            (a.snoozeNumber==0 && now-stamp>=MAX_RING?now:stamp);
+        store(c,a);changed(c);return true;
     }
     static boolean finish(Context c,String id,long stamp,boolean snooze,long now){
         if(Countdown.ID.equals(id))return !snooze && Countdown.read(c).dismiss(c,stamp);
@@ -84,12 +107,16 @@ final class Timetable {
         Alarm live=load(c,a.id);
         if(live==null || live.ringing==0 || live.ringing!=a.ringing)return;
         // Keep an unanswered repeat on its original five-minute cadence.
-        long last=live.snoozeNumber==0?now:live.ringing;
+        long last=live.snoozeNumber==0?now:live.soundStart();
         scheduleSnooze(c,live,live.snoozeNumber+1,last+Alarm.SNOOZE_INTERVAL,now);
         changed(c);
     }
+    private static long snoozeDue(Context c,Alarm a){
+        if(a.snoozeDeadline<=0 || a.snoozeBoot!=Countdown.bootCount(c))return a.due;
+        return System.currentTimeMillis()+(a.snoozeDeadline-android.os.SystemClock.elapsedRealtime());
+    }
     private static void scheduleSnooze(Context c,Alarm a,int number,long due,long now){
-        a.ringing=0;
+        a.ringing=0;a.soundSince=0;
         // After a reboot or delayed delivery skip elapsed slots, without playing them in a burst.
         long missed=now-due;
         if(missed>=Alarm.SNOOZE_RING){
@@ -99,28 +126,37 @@ final class Timetable {
         }
         if(number<=Alarm.SNOOZE_LIMIT){
             a.snoozeNumber=number;a.due=due;
+            a.snoozeDeadline=android.os.SystemClock.elapsedRealtime()+(due-System.currentTimeMillis());
+            a.snoozeBoot=Countdown.bootCount(c);
         }else{
-            a.snoozeNumber=0;a.enabled=a.days!=0;
+            a.snoozeNumber=0;a.snoozeDeadline=0;a.enabled=a.days!=0;
             a.due=a.enabled?a.next(Instant.ofEpochMilli(now),ZoneId.systemDefault()):0;
         }
         install(c,a);
     }
-    static void reconcile(Context c,boolean wallClockChange){
+    static void reconcile(Context c,String action){
+        boolean zoneChange=Intent.ACTION_TIMEZONE_CHANGED.equals(action);
+        boolean wallClockChange=zoneChange || Intent.ACTION_TIME_CHANGED.equals(action);
         long now=System.currentTimeMillis();
         for(Alarm a:all(c)){
             if(!a.enabled)continue;
-            if(a.ringing!=0 && RingService.active(a.id,a.ringing))continue;
+            if(a.ringing!=0 && (RingService.active(a.id,a.ringing) ||
+                    (a.soundSince==Alarm.WAITING_FOR_SPEAKER && RingService.speakerBusy())))continue;
             if(a.snoozeNumber>0){
-                long due=a.ringing!=0?a.ringing:a.due;
-                cancel(c,a);scheduleSnooze(c,a,a.snoozeNumber,due,now);continue;
+                long due=a.ringing!=0?a.soundStart():a.due;
+                if(a.ringing==0 && wallClockChange)due=snoozeDue(c,a);
+                long old=a.due;
+                scheduleSnooze(c,a,a.snoozeNumber,due,now);
+                if(old!=0 && old!=a.due)cancel(c,a.id,old);
+                continue;
             }
             if(a.ringing!=0){
-                long old=a.ringing;a.ringing=0;
+                long old=a.soundStart();a.ringing=0;a.soundSince=0;
                 if(now>=old && now-old<MAX_RING){a.due=now+1000;install(c,a);continue;}
                 if(a.days==0){a.enabled=false;a.due=0;store(c,a);continue;}
             }
-            if(a.due>0 && a.due<=now && !wallClockChange){
-                if(now-a.due<MAX_RING){a.due=now+1000;install(c,a);continue;}
+            if(a.due>0 && a.due<=now && !zoneChange && (!wallClockChange || now-a.due<MAX_RING)){
+                if(now-a.due<MAX_RING){install(c,a);continue;}
                 if(a.days==0){a.enabled=false;a.due=0;store(c,a);continue;}
             }
             if(wallClockChange || a.due<=now){
@@ -131,8 +167,9 @@ final class Timetable {
         changed(c);
     }
     static void changed(Context c) {
-        AlarmWidget.refresh(c);
         notifyScreens(c,false);
+        try{AlarmWidget.refresh(c);}
+        catch(RuntimeException hostError){android.util.Log.w("Timetable","Widget update deferred",hostError);}
     }
     static void notifyScreens(Context c,boolean countdownOnly) {
         RingService.postSync();

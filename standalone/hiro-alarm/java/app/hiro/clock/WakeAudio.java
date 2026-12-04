@@ -48,7 +48,7 @@ final class WakeAudio {
     MediaController controller,owned;
     MediaPlayer tone;
     Ringtone systemTone;
-    final boolean verifyLocalOutput;
+    final boolean preferBundledTone;
     boolean retriedSilentPlayer;
     long noOutputSince=-1;
     final Runnable outputDeadline=this::finishStalledStart;
@@ -64,7 +64,7 @@ final class WakeAudio {
     final Runnable poll=this::inspect;
     WakeAudio(RingService owner,Alarm alarm){
         this.owner=owner;this.playlist=alarm.playlist;this.choice=alarm.choice;this.volume=new AlarmVolume(owner);sessions=new AppleSessions(owner);audio=owner.getSystemService(AudioManager.class);
-        verifyLocalOutput=!owner.getSystemService(PowerManager.class).isInteractive() ||
+        preferBundledTone=!owner.getSystemService(PowerManager.class).isInteractive() ||
             owner.getSystemService(KeyguardManager.class).isKeyguardLocked();
     }
     static void userPreview(){generation++;}
@@ -77,7 +77,7 @@ final class WakeAudio {
         started=SystemClock.elapsedRealtime();
         if(playlist.isEmpty()){fallback("");return;}
         if(!owner.getSystemService(UserManager.class).isUserUnlocked()){fallback("再起動後の初回ロック解除前");return;}
-        if(verifyLocalOutput)h.postDelayed(outputDeadline,LOAD_TIMEOUT+START_TIMEOUT);
+        h.postDelayed(outputDeadline,LOAD_TIMEOUT+START_TIMEOUT);
         sessions.access=hasAccess(owner);
         musicActiveAtStart=audio.isMusicActive();
         controller=sessions.current(false,null);
@@ -507,7 +507,7 @@ final class WakeAudio {
             else if(now-mutedAt>=MUTE_TIMEOUT){fallback("メディア音量がゼロまたは消音");return;}
             boolean transition=AppleSessions.transitioning(playerState);
             boolean shouldBeAudible=canOutput && !muted;
-            boolean missingOutput=verifyLocalOutput && shouldBeAudible && !hasLocalOutput();
+            boolean missingOutput=shouldBeAudible && !hasLocalOutput();
             if(missingOutput){
                 if(noOutputSince<0)noOutputSince=now;
                 if(state==Result.WAITING && !retriedSilentPlayer && choice!=null && now-noOutputSince>=2500){
@@ -592,7 +592,7 @@ final class WakeAudio {
         }catch(RuntimeException ignored){}
         h.removeCallbacks(outputDeadline);
         startTone(!owner.getSystemService(UserManager.class).isUserUnlocked() ||
-            (verifyLocalOutput && !playlist.isEmpty()));
+            (preferBundledTone && !playlist.isEmpty()));
         if(requestSent){h.removeCallbacks(poll);h.postDelayed(poll,500);}
         else if(coldWakeAt>=0 || searchActivityStarted)pauseLateSession(Math.max(coldWakeAt,searchActivityAt));
     }

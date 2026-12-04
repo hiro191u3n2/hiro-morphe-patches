@@ -22,6 +22,6 @@ public final class Reconcile extends BroadcastReceiver {
         }
         if(RingService.instance==null)new AlarmVolume(c).restore();
         Countdown.read(c).reconcile(c,action);
-        Timetable.reconcile(c,Intent.ACTION_TIME_CHANGED.equals(action)||Intent.ACTION_TIMEZONE_CHANGED.equals(action));
+        Timetable.reconcile(c,action);
     }
 }

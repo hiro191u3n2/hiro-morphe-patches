@@ -16,7 +16,7 @@ final class Countdown {
     static final int IDLE = 0, RUNNING = 1, PAUSED = 2, RINGING = 3;
     boolean vibrate;
     int phase, boot;
-    long duration, remaining, deadline, wallDeadline, generation, ringing;
+    long duration, remaining, deadline, wallDeadline, generation, ringing, soundSince;
 
     private static SharedPreferences prefs(Context c) {
         return c.createDeviceProtectedStorageContext().getSharedPreferences("countdown", Context.MODE_PRIVATE);
@@ -33,6 +33,7 @@ final class Countdown {
         t.wallDeadline = p.getLong("wallDeadline", 0);
         t.generation = p.getLong("generation", 0);
         t.ringing = p.getLong("ringing", 0);
+        t.soundSince = p.getLong("soundSince", 0);
         t.boot = p.getInt("boot", -1);
         return t;
     }
@@ -46,7 +47,7 @@ final class Countdown {
         prefs(c).edit().putInt("phase", phase).putLong("duration", duration)
             .putLong("remaining", remaining).putLong("deadline", deadline)
             .putLong("wallDeadline", wallDeadline).putLong("generation", generation)
-            .putLong("ringing", ringing).putInt("boot", boot).commit();
+            .putLong("ringing", ringing).putLong("soundSince", soundSince).putInt("boot", boot).commit();
         CountdownOverlay.sync(c, this);
     }
 
@@ -59,7 +60,7 @@ final class Countdown {
         return phase == RUNNING ? Math.max(0, deadline - SystemClock.elapsedRealtime()) : remaining;
     }
 
-    private static int bootCount(Context c) {
+    static int bootCount(Context c) {
         return Settings.Global.getInt(c.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
     }
 
@@ -69,8 +70,10 @@ final class Countdown {
 
     private void schedule(Context c) {
         PendingIntent op = PendingIntent.getForegroundService(c, 0, alarmIntent(c), Timetable.FLAGS);
-        c.getSystemService(AlarmManager.class).setExactAndAllowWhileIdle(
-            AlarmManager.ELAPSED_REALTIME_WAKEUP, Math.max(SystemClock.elapsedRealtime(), deadline), op);
+        // Keep elapsed time authoritative, but wake as a user-set alarm even in deep idle.
+        long trigger=System.currentTimeMillis()+Math.max(0,deadline-SystemClock.elapsedRealtime());
+        PendingIntent show=PendingIntent.getActivity(c,0,TimerSettingsActivity.open(c),Timetable.FLAGS);
+        c.getSystemService(AlarmManager.class).setAlarmClock(new AlarmManager.AlarmClockInfo(trigger,show),op);
     }
 
     private void cancel(Context c, Intent intent) {
@@ -139,6 +142,7 @@ final class Countdown {
         phase = RINGING;
         remaining = 0;
         ringing = now - late;
+        soundSince = RingService.speakerBusy() ? Alarm.WAITING_FOR_SPEAKER : ringing;
         save(c);
         cancel(c, alarmIntent(c));
         Timetable.notifyScreens(c,true);
@@ -149,8 +153,14 @@ final class Countdown {
         if (phase != RINGING) return null;
         Alarm a = new Alarm(ID);
         a.ringing = ringing;
+        a.soundSince = soundSince;
         a.vibrate = vibrate;
         return a;
+    }
+
+    void beginQueuedSound(Context c, long now) {
+        soundSince = now;
+        prefs(c).edit().putLong("soundSince", now).commit();
     }
 
     boolean dismiss(Context c, long stamp) {
@@ -168,9 +178,10 @@ final class Countdown {
         long now = System.currentTimeMillis(), elapsed = SystemClock.elapsedRealtime();
         if (phase == RINGING) {
             if (RingService.instance != null) return;
-            if (now - ringing >= Timetable.MAX_RING) { dismiss(c, ringing); return; }
+            long start = soundSince > 0 ? soundSince : ringing;
+            if (now - start >= Timetable.MAX_RING) { dismiss(c, ringing); return; }
             phase = RUNNING;
-            deadline = elapsed - Math.max(0, now - ringing);
+            deadline = elapsed - Math.max(0, now - start);
             generation++;
             ringing = 0;
         } else if (phase == RUNNING) {

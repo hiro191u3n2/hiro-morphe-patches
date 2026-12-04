@@ -141,8 +141,8 @@ final class CountdownPanel {
                 page.message("1秒以上の時間を指定してください");
                 return;
             }
-        } catch (SecurityException denied) {
-            page.message("端末の設定で正確なアラームを許可してください");
+        } catch (SecurityException | IllegalStateException denied) {
+            page.message("カウントダウンを予約できませんでした");
             return;
         }
         refresh(true);
@@ -218,8 +218,8 @@ final class CountdownPanel {
                     page.message("1秒以上の時間を指定してください");
                     return;
                 }
-            } catch (SecurityException denied) {
-                page.message("端末の設定で正確なアラームを許可してください");
+            } catch (SecurityException | IllegalStateException denied) {
+                page.message("カウントダウンを予約できませんでした");
                 return;
             }
         }

@@ -109,7 +109,8 @@ public final class Editor extends Page {
         hours.clearFocus();minutes.clearFocus();
         a.hour=hours.getValue();a.minute=minutes.getValue();a.days=mask();
         a.playlist=playlist.getText().toString().trim();a.enabled=enabled.isChecked();a.vibrate=vibration.isChecked();a.choice=choice;
-        Timetable.save(this,a);setResult(RESULT_OK,new Intent().putExtra("id",a.id));finish();
+        if(!Timetable.save(this,a))return;
+        setResult(RESULT_OK,new Intent().putExtra("id",a.id));finish();
     }
     void selected(MusicChoice value){choice=value;playlist.setText(value.label);updateLabel();}
     void updateLabel(){selectedLabel.setText(choice==null?"名前で検索します。曲を確実に指定するには、下から選んでください。":"登録済み · "+choice.tracks.size()+"曲");}

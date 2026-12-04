@@ -16,6 +16,14 @@ final class Alarm {
     boolean enabled = true, vibrate = true;
     boolean wakeScreen; // Captured once when this occurrence fires.
     long due, ringing;
+    // Monotonic deadline for a pending snooze on this boot.
+    long snoozeDeadline;
+    int snoozeBoot=-1;
+    // Keep the occurrence token stable while another alarm owns the speaker.
+    static final long WAITING_FOR_SPEAKER = -1;
+    long soundSince;
+    long soundStart(){return soundSince>0?soundSince:ringing;}
+    long soundAge(long now){return soundSince==WAITING_FOR_SPEAKER?0:Math.max(0,now-soundStart());}
     String playlist = "";
     MusicChoice choice;
 
@@ -49,18 +57,22 @@ final class Alarm {
     }
     String encode() {
         try { return new JSONObject().put("h",hour).put("m",minute).put("days",days)
-            .put("vibrate",vibrate).put("enabled",enabled).put("due",due).put("ringing",ringing).put("wakeScreen",wakeScreen).put("snoozed",snoozeNumber>0).put("snoozeNumber",snoozeNumber)
+            .put("vibrate",vibrate).put("enabled",enabled).put("due",due).put("ringing",ringing).put("soundSince",soundSince).put("wakeScreen",wakeScreen).put("snoozed",snoozeNumber>0).put("snoozeNumber",snoozeNumber).put("snoozeDeadline",snoozeDeadline).put("snoozeBoot",snoozeBoot)
             .put("playlist",playlist).put("choice",choice==null?null:choice.json()).toString(); }
         catch(JSONException e){ throw new IllegalStateException(e); }
     }
     static Alarm decode(String id,String value) throws JSONException {
         JSONObject j=new JSONObject(value);
-        Alarm a=new Alarm(id); a.hour=j.getInt("h"); a.minute=j.getInt("m"); a.days=j.optInt("days");
+        Alarm a=new Alarm(id); a.hour=j.getInt("h"); a.minute=j.getInt("m"); a.days=j.optInt("days") & 127;
+        if(a.hour<0 || a.hour>23 || a.minute<0 || a.minute>59)throw new JSONException("Invalid alarm time");
+        a.snoozeDeadline=j.optLong("snoozeDeadline");a.snoozeBoot=j.optInt("snoozeBoot",-1);
         a.wakeScreen=j.optBoolean("wakeScreen",false);
         a.snoozeNumber=Math.max(0,Math.min(SNOOZE_LIMIT,j.optInt("snoozeNumber",j.optBoolean("snoozed")?1:0)));
         a.vibrate=j.optBoolean("vibrate",true);
-        a.enabled=j.getBoolean("enabled");a.due=j.optLong("due");a.ringing=j.optLong("ringing");
-        a.playlist=j.optString("playlist","");a.choice=MusicChoice.parse(j.optJSONObject("choice"));
+        a.enabled=j.getBoolean("enabled");a.due=j.optLong("due");a.ringing=j.optLong("ringing");a.soundSince=j.optLong("soundSince");
+        a.playlist=j.optString("playlist","");
+        try{a.choice=MusicChoice.parse(j.optJSONObject("choice"));}
+        catch(JSONException | IllegalArgumentException invalidSelection){a.playlist="";}
         return a;
     }
 }
