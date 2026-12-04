@@ -1316,4 +1316,87 @@ public class AlarmIntegrationTest {
         sessions.addController(player);advance(2800);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
         page.pause().stop().destroy();
     }
+    @Implements(NotificationManager.class)
+    public static class AlarmNotificationManager extends org.robolectric.shadows.ShadowNotificationManager{
+        static boolean fullscreen;
+        @Implementation protected boolean canUseFullScreenIntent(){return fullscreen;}
+    }
+    private void grantAlarmPresentation(){
+        allowAlarmScreen();screenOff();
+        AlarmNotificationManager.fullscreen=true;
+        var manager=Shadows.shadowOf(c.getSystemService(NotificationManager.class));
+        manager.setNotificationsEnabled(true);
+        c.getSystemService(NotificationManager.class).setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL);
+    }
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void sleepingPhoneGetsOneVisibleAlarmIfSystemDidNotWakeIt(){
+        grantAlarmPresentation();MediaController player=apple(PlaybackState.STATE_PAUSED);start(pinned());
+        WakeAudio sound=s.sound;Intent expected=Shadows.shadowOf(s.notification(true).fullScreenIntent).getSavedIntent();
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        advance(2200);Intent fallback=Shadows.shadowOf(s).getNextStartedActivity();
+        assertNotNull(fallback);assertTrue(expected.filterEquals(fallback));assertSame(sound,s.sound);
+        meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);
+        Shadows.shadowOf(c.getSystemService(AudioManager.class)).setIsMusicActive(true);
+        advance(3300);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+    }
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void noSecondLaunchAfterScreenWakesOrAlarmStops(){
+        grantAlarmPresentation();start(pinned());
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        c.sendBroadcast(new Intent(Intent.ACTION_SCREEN_ON));advance(100);
+        screenOff();advance(2500);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        s.finishAlarm(false);start(pinned());s.finishAlarm(true);advance(2500);
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+    }
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void blockedFullscreenOrDisabledNotificationCannotLaunchOverLockscreen(){
+        grantAlarmPresentation();AlarmNotificationManager.fullscreen=false;
+        start(pinned());advance(2300);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        s.finishAlarm(false);AlarmNotificationManager.fullscreen=true;
+        Shadows.shadowOf(c.getSystemService(NotificationManager.class)).setNotificationsEnabled(false);
+        start(pinned());advance(2300);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+    }
+    @Test public void fullscreenTokenIsImmutableAndScopedToOneRingingOccurrence(){
+        screenOff();start(pinned());PendingIntent token=s.notification(true).fullScreenIntent;
+        assertTrue(token.isImmutable());
+        Bundle options=Shadows.shadowOf(token).getOptions();assertNotNull(options);
+        assertEquals(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+            ActivityOptions.fromBundle(options).getPendingIntentCreatorBackgroundActivityStartMode());
+        var ring=openRing();
+        assertTrue(Shadows.shadowOf(ring.get()).getShowWhenLocked());
+        assertTrue(Shadows.shadowOf(ring.get()).getTurnScreenOn());
+        assertTrue((ring.get().getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)!=0);
+        advance(31000);
+        assertEquals(0,ring.get().getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        ring.pause().stop().destroy();
+    }
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void dozingDisplayUsesOnlyTheSleepingScreenRoute(){
+        grantAlarmPresentation();
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        Shadows.shadowOf(c.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
+        android.view.Display display=c.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(android.view.Display.DEFAULT_DISPLAY);
+        Shadows.shadowOf(display).setState(android.view.Display.STATE_DOZE);
+        start(pinned());assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        advance(2300);assertNotNull(Shadows.shadowOf(s).getNextStartedActivity());
+        advance(3000);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+    }
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void silentOrBlockedAlarmChannelLeavesLockScreenPresentationToSystem(){
+        grantAlarmPresentation();NotificationManager manager=c.getSystemService(NotificationManager.class);
+        manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE);
+        start(pinned());advance(2500);
+        assertNotNull(s.notification(true).fullScreenIntent);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        s.finishAlarm(false);manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL);
+        manager.createNotificationChannel(new NotificationChannel(RingService.CHANNEL,"アラーム",NotificationManager.IMPORTANCE_LOW));
+        start(pinned());advance(2500);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        s.finishAlarm(false);
+        var page=Robolectric.buildActivity(MainActivity.class).setup();
+        editorButton(page.get(),"アラームの通知カテゴリ設定").performClick();
+        Intent settings=Shadows.shadowOf(page.get()).getNextStartedActivity();
+        assertEquals(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS,settings.getAction());
+        assertEquals(RingService.CHANNEL,settings.getStringExtra(android.provider.Settings.EXTRA_CHANNEL_ID));
+        page.pause().stop().destroy();
+    }
 }

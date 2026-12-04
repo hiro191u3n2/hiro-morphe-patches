@@ -7,10 +7,11 @@ import android.widget.*;
 
 public final class RingActivity extends Page {
     String id;long stamp;boolean registered;
+    private final Runnable releaseDisplay=()->getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     TextView musicStatus;
     Button retryButton;
     final BroadcastReceiver updates=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){check();}};
-    @Override protected void onCreate(Bundle b){super.onCreate(b);setShowWhenLocked(true);setTurnScreenOn(true);draw();}
+    @Override protected void onCreate(Bundle b){super.onCreate(b);draw();}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);draw();retryIfRequested();}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)retryIfRequested();}
     private void retryIfRequested(){
@@ -19,10 +20,18 @@ public final class RingActivity extends Page {
         RingService service=RingService.instance;
         if(service!=null)service.retryMusic(id,stamp);
     }
+    @Override protected void onDestroy(){getWindow().getDecorView().removeCallbacks(releaseDisplay);super.onDestroy();}
     void draw(){
+        String previousId=id;long previousStamp=stamp;
         id=getIntent().getStringExtra("id");stamp=getIntent().getLongExtra("stamp",0);
         Alarm a=Timetable.occurrence(this,id);if(a==null||a.ringing!=stamp||stamp==0){finish();return;}
+        setShowWhenLocked(true);setTurnScreenOn(true);
         boolean timer=Countdown.ID.equals(id);
+        if(!timer && (!id.equals(previousId) || stamp!=previousStamp)){
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            getWindow().getDecorView().removeCallbacks(releaseDisplay);
+            getWindow().getDecorView().postDelayed(releaseDisplay,30_000);
+        }
         page(timer?"カウントダウン終了":"アラーム");space(28);
         body.addView(label(timer?Countdown.format(Countdown.read(this).duration):a.time(),timer?48:64,WHITE));
         musicStatus=null;retryButton=null;

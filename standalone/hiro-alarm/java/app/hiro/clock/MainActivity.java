@@ -17,6 +17,7 @@ public final class MainActivity extends Page {
     }};
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
+        RingService.registerAlarmChannel(this);
         TimerNotifications.registerRunningChannel(this);
         countdown=new CountdownPanel(this,b==null?-1:b.getLong("timerDraft",-1));
     }
@@ -44,6 +45,13 @@ public final class MainActivity extends Page {
         if(Build.VERSION.SDK_INT>=34 && !getSystemService(NotificationManager.class).canUseFullScreenIntent()){
             note("ロック画面に停止ボタンを出すには、全画面通知を許可してください。");
             button("全画面通知の設定",false,()->launchSettings(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:"+getPackageName()))));
+        }
+        NotificationManager manager=getSystemService(NotificationManager.class);
+        NotificationChannel alarmChannel=manager.getNotificationChannel(RingService.CHANNEL);
+        if(manager.areNotificationsEnabled() && alarmChannel!=null && alarmChannel.getImportance()<NotificationManager.IMPORTANCE_HIGH){
+            note("画面オフで停止画面を表示するには、通知カテゴリ「アラーム」の通知とポップアップを許可してください。");
+            button("アラームの通知カテゴリ設定",false,()->launchSettings(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()).putExtra(Settings.EXTRA_CHANNEL_ID,RingService.CHANNEL)));
         }
         java.util.List<Alarm> alarms=Timetable.all(this);
         for(Alarm ringing:alarms)if(RingService.active(ringing.id,ringing.ringing)){
@@ -73,7 +81,7 @@ public final class MainActivity extends Page {
                     launchSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));
             });
             body.addView(foreground,-1,-2);
-            note("音楽アラームの時刻に停止画面を開き、Apple Musicに登録曲を依頼できます。端末の「他のアプリの上に表示」を使用します。");
+            note("音楽アラームの時刻に停止画面を開きます。画面オフのままのときも、この許可で停止画面の表示を再試行します。");
         }
         space(16);countdown.attach();
         String failure=Timetable.prefs(this).getString("lastMusicFailure","");
