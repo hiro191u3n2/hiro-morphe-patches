@@ -62,7 +62,11 @@ public final class MainActivity extends Page {
             info.addView(label(a.pattern()+(a.playlist.isEmpty()?"":"  ·  "+a.playlist)+(a.snoozeNumber>0?"  ·  スヌーズ "+a.snoozeNumber+"/"+Alarm.SNOOZE_LIMIT:""),14,GRAY));
             row.setOnClickListener(v->startActivity(new Intent(this,Editor.class).putExtra("id",a.id)));
             Switch sw=new Switch(this);sw.setContentDescription(a.time()+"のアラーム");sw.setChecked(a.enabled);
-            sw.setMinHeight(dp(48));sw.setOnCheckedChangeListener((v,on)->{a.enabled=on;if(!Timetable.save(this,a))draw();});row.addView(sw);space(8);
+            sw.setMinHeight(dp(48));sw.setOnCheckedChangeListener((v,on)->{
+                Alarm latest=Timetable.load(this,a.id);
+                if(latest==null){draw();return;}
+                if(latest.enabled!=on){latest.enabled=on;if(!Timetable.save(this,latest))draw();}
+            });row.addView(sw);space(8);
         }
         button("＋  アラームを追加",true,()->startActivity(new Intent(this,Editor.class)));
         Switch wakePanel=new Switch(this);
@@ -77,12 +81,6 @@ public final class MainActivity extends Page {
         body.addView(wakePanel,-1,-2);
         note("全画面通知で画面が点かないときに「他のアプリの上に表示」の許可で停止ボタンを出します。");
         space(16);countdown.attach();
-        String failure=Timetable.prefs(this).getString("lastMusicFailure","");
-        if(!failure.isEmpty()){
-            button("前回のApple Music接続結果",false,()->new AlertDialog.Builder(this)
-                .setTitle("前回のApple Music接続結果").setMessage(failure)
-                .setPositiveButton("閉じる",null).show());
-        }
         if(!WakeAudio.hasAccess(this)){
             space(12);note("Apple Musicの再生確認と停止に「通知へのアクセス」を使います。通知本文は読み取りません。");
             button("Apple Musicの再生確認を許可",false,()->launchSettings(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));

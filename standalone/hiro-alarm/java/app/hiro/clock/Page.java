@@ -14,7 +14,9 @@ abstract class Page extends Activity {
         Page page=resumed.get();
         return page!=null && !page.isFinishing() && !page.isDestroyed() && page.hasWindowFocus()?page:null;
     }
-    @Override protected void onResume(){super.onResume();resumed=new java.lang.ref.WeakReference<>(this);}
+    @Override protected void onResume(){super.onResume();
+        if(!(this instanceof RingActivity))Reconcile.onOpen(this);
+        resumed=new java.lang.ref.WeakReference<>(this);}
     @Override protected void onPause(){if(resumed.get()==this)resumed.clear();super.onPause();}
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     void page(String title){page(title,null);}

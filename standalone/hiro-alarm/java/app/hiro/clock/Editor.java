@@ -39,8 +39,8 @@ public final class Editor extends Page {
         LinearLayout.LayoutParams wheelArea=new LinearLayout.LayoutParams(config.screenWidthDp>520?dp(480):-1,dp(wheelHeight));
         wheelArea.gravity=Gravity.CENTER_HORIZONTAL;
         body.addView(wheels,wheelArea);
-        hours=timeWheel("時",23,b==null?a.hour:b.getInt("h"),digitSize);
-        minutes=timeWheel("分",59,b==null?a.minute:b.getInt("m"),digitSize);
+        hours=timeWheel("時",23,b==null?a.hour:b.getInt("h",a.hour),digitSize);
+        minutes=timeWheel("分",59,b==null?a.minute:b.getInt("m",a.minute),digitSize);
         hours.setSelectionDividerHeight(0);minutes.setSelectionDividerHeight(0);
         wheels.addView(new Space(this),new LinearLayout.LayoutParams(0,1,9));
         wheels.addView(hours,new LinearLayout.LayoutParams(0,-1,37));
@@ -52,7 +52,7 @@ public final class Editor extends Page {
         wheels.addView(new Space(this),new LinearLayout.LayoutParams(0,1,9));
         space(8);body.addView(label("繰り返し",17,WHITE));
         LinearLayout days=new LinearLayout(this);body.addView(days,-1,-2);
-        int mask=b==null?a.days:b.getInt("days");
+        int mask=b==null?a.days:b.getInt("days",a.days);
         for(int n=0;n<7;n++){
             LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);col.setGravity(Gravity.CENTER);
             days.addView(col,new LinearLayout.LayoutParams(0,-2,1));
@@ -71,7 +71,7 @@ public final class Editor extends Page {
         body.addView(vibration,-1,-2);
         body.addView(label("Apple Musicのプレイリスト名",17,WHITE));
         playlist=new EditText(this);playlist.setSingleLine(true);playlist.setTextColor(WHITE);playlist.setHint("通常のアラーム音");
-        playlist.setText(b==null?a.playlist:b.getString("playlist",""));body.addView(playlist,-1,-2);
+        playlist.setText(b==null?a.playlist:b.getString("playlist",a.playlist));body.addView(playlist,-1,-2);
         selectedLabel=label("",14,GRAY);body.addView(selectedLabel);updateLabel();
         playlist.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
@@ -105,23 +105,40 @@ public final class Editor extends Page {
                 .setNegativeButton("キャンセル",null).setPositiveButton("削除",(d,w)->{Timetable.delete(this,a);finish();}).show());
     }
     private void save(String id){
-        if(id!=null && Timetable.load(this,id)==null){message("このアラームは削除されました");finish();return;}
+        if(isFinishing())return;
+        boolean creating=id==null;
+        Alarm latest=creating?new Alarm(a.id):Timetable.load(this,id);
+        if(latest==null){message("このアラームは削除されました");finish();return;}
         hours.clearFocus();minutes.clearFocus();
-        a.hour=hours.getValue();a.minute=minutes.getValue();a.days=mask();
-        a.playlist=playlist.getText().toString().trim();a.enabled=enabled.isChecked();a.vibrate=vibration.isChecked();a.choice=choice;
-        if(!Timetable.save(this,a))return;
-        setResult(RESULT_OK,new Intent().putExtra("id",a.id));finish();
+        if(creating || timeEdited()){latest.hour=hours.getValue();latest.minute=minutes.getValue();}
+        if(creating || mask()!=a.days)latest.days=mask();
+        if(creating || enabled.isChecked()!=a.enabled)latest.enabled=enabled.isChecked();
+        if(creating || vibration.isChecked()!=a.vibrate)latest.vibrate=vibration.isChecked();
+        if(creating || musicEdited()){latest.playlist=playlist.getText().toString().trim();latest.choice=choice;}
+        if(!Timetable.save(this,latest))return;
+        setResult(RESULT_OK,new Intent().putExtra("id",latest.id));finish();
     }
+    private boolean timeEdited(){return hours.getValue()!=a.hour || minutes.getValue()!=a.minute;}
+    private boolean musicEdited(){return choice!=a.choice || !a.playlist.contentEquals(playlist.getText());}
     void selected(MusicChoice value){choice=value;playlist.setText(value.label);updateLabel();}
     void updateLabel(){selectedLabel.setText(choice==null?"名前で検索します。曲を確実に指定するには、下から選んでください。":"登録済み · "+choice.tracks.size()+"曲");}
     private java.nio.file.Path draftFile(){return new java.io.File(getCacheDir(),"music-"+draft).toPath();}
     @Override protected void onDestroy(){if(picker!=null)picker.close();if(isFinishing()&&draft!=null)draftFile().toFile().delete();super.onDestroy();}
     int mask(){int v=0;for(int n=0;n<7;n++)if(checks[n].isChecked())v|=1<<n;return v;}
-    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("draft",draft);
+    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);
+        if(hours==null)return;
+        b.putString("draft",draft);
         if(choice!=a.choice){
             try{if(choice!=null)java.nio.file.Files.write(draftFile(),choice.json().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 b.putBoolean("pendingChoice",choice!=null);
             }catch(Exception ignored){}
         }
-        hours.clearFocus();minutes.clearFocus();b.putInt("h",hours.getValue());b.putInt("m",minutes.getValue());b.putInt("days",mask());b.putBoolean("vibrate",vibration.isChecked());b.putBoolean("on",enabled.isChecked());b.putString("playlist",playlist.getText().toString());}
+        hours.clearFocus();minutes.clearFocus();
+        boolean creating=getIntent().getStringExtra("id")==null;
+        if(creating || timeEdited()){b.putInt("h",hours.getValue());b.putInt("m",minutes.getValue());}
+        if(creating || mask()!=a.days)b.putInt("days",mask());
+        if(creating || vibration.isChecked()!=a.vibrate)b.putBoolean("vibrate",vibration.isChecked());
+        if(creating || enabled.isChecked()!=a.enabled)b.putBoolean("on",enabled.isChecked());
+        if(creating || musicEdited())b.putString("playlist",playlist.getText().toString());
+    }
 }

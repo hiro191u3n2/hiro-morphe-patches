@@ -113,29 +113,34 @@ final class CountdownPanel {
         LinearLayout actions = row();
         if (timer.phase == Countdown.RINGING) {
             addButton(actions, "停止", true, () -> {
-                Countdown.read(page).dismiss(page, timer.ringing);
+                Countdown.read(page).dismiss(page, next.ringing);
                 refresh(true);
             });
         } else {
             addButton(actions, "リセット", false, () -> {
-                Countdown.read(page).reset(page);
+                Countdown active=Countdown.read(page);
+                if(matches(active,next))active.reset(page);
                 refresh(true);
             });
             String title = timer.phase == Countdown.RUNNING ? "一時停止" :
                     timer.phase == Countdown.PAUSED ? "再開" : "開始";
-            addButton(actions, title, true, this::startOrPause);
+            addButton(actions, title, true, () -> startOrPause(next));
         }
         if (settingsScreen && (timer.phase == Countdown.RUNNING || timer.phase == Countdown.PAUSED)) {
             showPicker(draft >= 0 ? draft : timer.duration);
-            card.addView(page.actionButton("この時間で再スタート", true, this::restart), -1, -2);
+            card.addView(page.actionButton("この時間で再スタート", true, () -> restart(next)), -1, -2);
         }
         draft = -1;
         if (timer.phase == Countdown.RUNNING) tick();
     }
 
-    private void restart() {
+    private boolean matches(Countdown active, Countdown shown) {
+        return active.phase==shown.phase && active.generation==shown.generation;
+    }
+
+    private void restart(Countdown shown) {
         Countdown active = Countdown.read(page);
-        if (active.phase != timer.phase || active.generation != timer.generation) { refresh(true); return; }
+        if (!matches(active,shown)) { refresh(true); return; }
         try {
             if (!active.restart(page, draft())) {
                 page.message("1秒以上の時間を指定してください");
@@ -208,9 +213,9 @@ final class CountdownPanel {
         row.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
     }
 
-    private void startOrPause() {
+    private void startOrPause(Countdown shown) {
         Countdown active = Countdown.read(page);
-        if (active.phase != timer.phase || active.generation != timer.generation) { refresh(true); return; }
+        if (!matches(active,shown)) { refresh(true); return; }
         if (active.phase == Countdown.RUNNING) active.pause(page);
         else {
             try {

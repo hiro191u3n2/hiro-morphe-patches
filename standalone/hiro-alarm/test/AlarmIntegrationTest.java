@@ -128,8 +128,9 @@ public class AlarmIntegrationTest {
     @Implements(AlarmManager.class)
     public static class RejectingAlarmManager extends org.robolectric.shadows.ShadowAlarmManager {
         static boolean refuse;
+        static String refusedId;
         @Implementation @Override protected void setAlarmClock(AlarmManager.AlarmClockInfo info,PendingIntent operation){
-            if(refuse)throw new IllegalStateException("alarm scheduling limit");
+            if(refuse || (refusedId!=null && refusedId.equals(Shadows.shadowOf(operation).getSavedIntent().getStringExtra("id"))))throw new IllegalStateException("alarm scheduling limit");
             super.setAlarmClock(info,operation);
         }
     }
@@ -143,6 +144,98 @@ public class AlarmIntegrationTest {
             assertEquals(previous.time(),Timetable.load(c,previous.id).time());
             assertEquals(previous.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
         }finally{RejectingAlarmManager.refuse=false;}
+    }
+
+    @Test public void changingVibrationDuringSnoozeKeepsNextRingAndCounter(){
+        Alarm a=alarm("");Timetable.cancel(c,a);start(a);s.finishAlarm(false);
+        Alarm waiting=Timetable.load(c,a.id);Editor editor=openFromWidget(waiting);
+        editor.vibration.performClick();editorButton(editor,"保存").performClick();
+        Alarm saved=Timetable.load(c,a.id);
+        assertFalse(saved.vibrate);assertEquals(waiting.snoozeNumber,saved.snoozeNumber);
+        assertEquals(waiting.due,saved.due);
+        assertEquals(waiting.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+    }
+    @Test public void savingMusicDuringRingingDoesNotDismissCurrentAlarm(){
+        Alarm a=alarm("");start(a);long stamp=s.current.ringing;WakeAudio original=s.sound;
+        Editor editor=openFromWidget(a);editor.selected(myList());editorButton(editor,"保存").performClick();
+        advance(50);assertNotNull(s.current);assertSame(original,s.sound);assertEquals(stamp,s.current.ringing);
+        assertEquals("list-exact",Timetable.load(c,a.id).choice.listId);
+    }
+    @Test public void openEditorDoesNotUndoChangesFromOtherScreenAfterRotation(){
+        Alarm original=alarm("");
+        var screen=Robolectric.buildActivity(Editor.class,Shadows.shadowOf(Timetable.editor(c,original.id)).getSavedIntent()).setup();
+        screen.get().vibration.performClick();
+        Alarm external=Timetable.load(c,original.id);
+        external.enabled=false;external.hour=22;external.minute=6;external.playlist="夜の曲";Timetable.save(c,external);
+        screen.recreate();editorButton(screen.get(),"保存").performClick();
+        Alarm saved=Timetable.load(c,original.id);
+        assertFalse(saved.vibrate);assertFalse(saved.enabled);assertEquals("22:06",saved.time());
+        assertEquals("夜の曲",saved.playlist);assertEquals(0,saved.due);
+        screen.pause().stop().destroy();
+    }
+    @Test public void staleListSwitchCannotRestoreDeletedAlarm(){
+        Alarm a=alarm("");
+        var screen=Robolectric.buildActivity(MainActivity.class).setup();
+        var switches=new java.util.ArrayList<android.view.View>();
+        screen.get().body.findViewsWithText(switches,a.time()+"のアラーム",android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        assertEquals(1,switches.size());Timetable.delete(c,a);switches.get(0).performClick();
+        assertNull(Timetable.load(c,a.id));screen.pause().stop().destroy();
+    }
+    @Test public void delayedResetOnOneScreenDoesNotEraseAnotherScreensNewCountdown(){
+        var screen=Robolectric.buildActivity(TimerSettingsActivity.class).setup();
+        var obsolete=editorButton(screen.get(),"リセット");
+        Countdown next=Countdown.read(c);assertTrue(next.start(c,60_000));
+        obsolete.performClick();
+        assertEquals(Countdown.RUNNING,Countdown.read(c).phase);assertEquals(next.deadline,Countdown.read(c).deadline);
+        screen.pause().stop().destroy();
+    }
+
+    @Test public void reopeningAppRestoresLostOsReservationWithoutChangingSettings(){
+        Alarm a=Alarm.fresh();a.playlist="朝";a.due=System.currentTimeMillis()+900000;Timetable.install(c,a);
+        Timetable.cancel(c,a);
+        assertNull(c.getSystemService(AlarmManager.class).getNextAlarmClock());
+        var screen=Robolectric.buildActivity(MainActivity.class).setup();
+        assertEquals(a.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+        Alarm saved=Timetable.load(c,a.id);assertEquals("朝",saved.playlist);assertEquals(a.due,saved.due);
+        screen.pause().stop().destroy();
+    }
+    @Test @Config(shadows=RejectingAlarmManager.class)
+    public void refusalForCountdownDoesNotBlockRestoringAlarmsAndRetriesOnOpen(){
+        Alarm a=Alarm.fresh();a.due=System.currentTimeMillis()+900000;Timetable.store(c,a);
+        Countdown t=Countdown.read(c);assertTrue(t.start(c,600000));
+        var mgr=c.getSystemService(AlarmManager.class);
+        mgr.cancel(PendingIntent.getForegroundService(c,0,t.alarmIntent(c),Timetable.FLAGS));
+        RejectingAlarmManager.refusedId=Countdown.ID;
+        try{
+            new Reconcile().onReceive(c,new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
+            assertEquals(a.due,mgr.getNextAlarmClock().getTriggerTime());
+        }finally{RejectingAlarmManager.refusedId=null;}
+        var screen=Robolectric.buildActivity(MainActivity.class).setup();
+        assertEquals(2,Shadows.shadowOf(mgr).getScheduledAlarms().size());
+        assertEquals(t.generation,Countdown.read(c).generation);
+        screen.pause().stop().destroy();
+    }
+    @Test @Config(shadows=RejectingAlarmManager.class)
+    public void oneRefusedAlarmCannotBlockTheFollowingAlarmsOnReboot(){
+        Alarm first=Alarm.fresh(),second=Alarm.fresh();long now=System.currentTimeMillis();
+        first.hour=8;first.minute=0;first.due=now+600000;
+        second.hour=9;second.minute=0;second.due=now+1200000;
+        Timetable.store(c,first);Timetable.store(c,second);
+        RejectingAlarmManager.refusedId=first.id;
+        try{
+            new Reconcile().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
+            assertEquals(second.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+        }finally{RejectingAlarmManager.refusedId=null;}
+    }
+    @Test public void musicPickerSkipsSongsWithBlankTitles(){
+        var screen=Robolectric.buildActivity(Editor.class).setup();MusicPicker picker=new MusicPicker(screen.get());
+        android.media.MediaDescription empty=new android.media.MediaDescription.Builder().setMediaId("bad").setTitle("  ").build();
+        android.media.MediaDescription good=new android.media.MediaDescription.Builder().setMediaId("good").setTitle("朝の曲").build();
+        int playable=android.media.browse.MediaBrowser.MediaItem.FLAG_PLAYABLE;
+        picker.show(java.util.List.of(new android.media.browse.MediaBrowser.MediaItem(empty,playable),new android.media.browse.MediaBrowser.MediaItem(good,playable)));
+        assertEquals(1,picker.dialog.getListView().getAdapter().getCount());
+        assertEquals("朝の曲",picker.dialog.getListView().getAdapter().getItem(0));
+        picker.close();screen.pause().stop().destroy();
     }
 
     @Test public void weekdaysSkipWeekend(){
@@ -1624,16 +1717,20 @@ public class AlarmIntegrationTest {
         listener.onNotificationRemoved(notice);assertNull(PlaybackAccess.player());
         listener.onNotificationPosted(notice);listener.onListenerDisconnected();assertNull(PlaybackAccess.player());listener.onDestroy();
     }
-    @Test public void connectionDetailsRemainAvailableAfterDismissingAlarm(){
+    @Test public void previousMusicConnectionHistoryIsRemovedAndNoLongerRecorded(){
         apple(PlaybackState.STATE_PAUSED);Shadows.shadowOf(c.getSystemService(MediaSessionManager.class)).clearControllers();
         startFromAod(pinned());advance(13000);assertEquals(WakeAudio.Result.TONE,s.sound.state);
         var ring=openRing();
         assertEquals(android.view.View.VISIBLE,editorButton(ring.get(),"登録曲を再生").getVisibility());
         s.finishAlarm(false);ring.pause().stop().destroy();
+        assertFalse(Timetable.prefs(c).contains("lastMusicFailure"));
         var list=Robolectric.buildActivity(MainActivity.class).setup();
-        editorButton(list.get(),"前回のApple Music接続結果").performClick();
-        var dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-        assertNotNull(dialog);assertTrue(Shadows.shadowOf(dialog).getMessage().toString().contains("停止画面が前面に来ず"));
+        Timetable.prefs(c).edit().putString("lastMusicFailure","旧版の履歴").commit();
+        new Reconcile().onReceive(c,new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
+        assertFalse(Timetable.prefs(c).contains("lastMusicFailure"));
+        var matches=new java.util.ArrayList<android.view.View>();
+        list.get().body.findViewsWithText(matches,"前回のApple Music接続結果",android.view.View.FIND_VIEWS_WITH_TEXT);
+        assertTrue(matches.isEmpty());
         list.pause().stop().destroy();
     }
     @Test public void screenOffNotificationActionOpensControlsAndRequestsMusicBeforeTimeout(){

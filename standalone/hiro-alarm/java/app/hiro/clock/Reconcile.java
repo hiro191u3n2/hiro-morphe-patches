@@ -6,6 +6,28 @@ import android.content.*;
 public final class Reconcile extends BroadcastReceiver {
     private static final String OLD_MINUTE_TICK = "app.hiro.clock.TIMER_STATUS_ICON";
 
+    private static Context restoredApplication;
+    private static final String RETRY_ACTION="retryAlarmRestoreAction";
+    static void onOpen(Context c){
+        if(restoredApplication!=c.getApplicationContext())restore(c,Timetable.prefs(c).getString(RETRY_ACTION,null));
+    }
+    private static void restore(Context c,String action){
+        android.content.SharedPreferences prefs=Timetable.prefs(c);
+        if(prefs.contains("lastMusicFailure"))prefs.edit().remove("lastMusicFailure").apply();
+        boolean timerReady=true;
+        try{Countdown.read(c).reconcile(c,action);}
+        catch(SecurityException | IllegalStateException refused){
+            timerReady=false;android.util.Log.w("Reconcile","Countdown re-registration deferred",refused);
+        }
+        boolean restored=Timetable.reconcile(c,action) && timerReady;
+        restoredApplication=restored?c.getApplicationContext():null;
+        if(restored){
+            if(prefs.contains(RETRY_ACTION))prefs.edit().remove(RETRY_ACTION).apply();
+        }else if(action!=null){
+            prefs.edit().putString(RETRY_ACTION,action).apply();
+        }
+    }
+
     @Override public void onReceive(Context c,Intent i){
         String action=i.getAction();
         if (OLD_MINUTE_TICK.equals(action)) return;
@@ -21,7 +43,6 @@ public final class Reconcile extends BroadcastReceiver {
             Timetable.prefs(c).edit().remove("timer_status_icon").remove("lastScreenWake").apply();
         }
         if(RingService.instance==null)new AlarmVolume(c).restore();
-        Countdown.read(c).reconcile(c,action);
-        Timetable.reconcile(c,action);
+        restore(c,action);
     }
 }

@@ -105,7 +105,7 @@ final class MusicPicker {
         List<MediaItem> choices=new ArrayList<>();List<String> labels=new ArrayList<>();
         List<MusicChoice.Track> songs=new ArrayList<>();
         for(MediaItem item:items){
-            if(item.getMediaId()==null || item.getDescription().getTitle()==null || (!item.isBrowsable()&&!item.isPlayable()))continue;
+            if(item==null || item.getMediaId()==null || MusicChoice.text(item.getDescription().getTitle()).isEmpty() || (!item.isBrowsable()&&!item.isPlayable()))continue;
             choices.add(item);labels.add(item.getDescription().getTitle().toString()+(item.isBrowsable()?"  ›":""));
             if(item.isPlayable()&&!item.isBrowsable())songs.add(MusicChoice.Track.from(item));
         }

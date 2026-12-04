@@ -41,8 +41,6 @@ final class WakeAudio {
     ComponentName coldReceiver, coldService;
     boolean checkedButtonService, triedLauncher;
     long launcherAt=-1, screenAttemptAt=-1;
-    int browserAttempts;
-    String browseStatus="接続先なし", screenStatus="画面からの起動要求なし";
     boolean retriedConnection;
     MediaBrowser browser;
     MediaController controller,owned;
@@ -120,7 +118,6 @@ final class WakeAudio {
         while(!services.isEmpty()){
             BrowserConnection callback=new BrowserConnection();
             try{
-                browserAttempts++;browseStatus="応答待ち";
                 callback.client=new MediaBrowser(owner,services.removeFirst(),callback,null);
                 browser=callback.client;browser.connect();return;
             }catch(RuntimeException unavailable){browser=null;}
@@ -132,7 +129,6 @@ final class WakeAudio {
         @Override public void onConnected(){
             if(browser!=client || state==Result.TONE || state==Result.ENDED)return;
             try{
-                browseStatus="接続済み";
                 sessions.browserPlayer=new MediaController(owner,client.getSessionToken());
                 controller=sessions.current(requestSent,owned);
                 if(resolving && !requestSent && choice==null){
@@ -149,7 +145,7 @@ final class WakeAudio {
         }
         @Override public void onConnectionFailed(){
             if(browser!=client)return;
-            browseStatus="接続失敗";sessions.browserPlayer=null;browser=null;
+            sessions.browserPlayer=null;browser=null;
             try{client.disconnect();}catch(RuntimeException unavailable){}
             if(state==Result.WAITING)connectNext();
         }
@@ -362,10 +358,7 @@ final class WakeAudio {
     private boolean tryVisibleAlarm(long now){
         if(preparingSession!=null || (!sessions.access && controller==null))return false;
         Page page=Page.foreground();
-        if(!(page instanceof RingActivity)){
-            if(!triedScreen)screenStatus="停止画面が前面に来ず";
-            return false;
-        }
+        if(!(page instanceof RingActivity))return false;
         RingActivity ring=(RingActivity)page;
         if(owner.current==null || !ring.shows(owner.current.id,owner.current.ringing))return false;
         if(!triedScreen){
@@ -373,26 +366,23 @@ final class WakeAudio {
             try{
                 Intent search=musicRequest();
                 if(search.resolveActivity(owner.getPackageManager())!=null && ring.requestApplePlayback(search,this::armMusicOutput)){
-                    screenStatus="登録曲の検索を依頼";searchActivityStarted=true;searchActivityAt=now;
+                    searchActivityStarted=true;searchActivityAt=now;
                     sentId=false;sent();sentAt=now;return true;
                 }
-                screenStatus="検索を開始できず";
-            }catch(RuntimeException unavailable){screenStatus="検索画面を起動できず";}
+            }catch(RuntimeException unavailable){/* Try the launcher if the search activity is unavailable. */}
         }
         if(controller!=null || triedLauncher || (searchActivityStarted && now-screenAttemptAt<4000))return false;
         triedLauncher=true;
         Intent launcher=owner.getPackageManager().getLaunchIntentForPackage(AppleMusicRequest.PLAYER);
-        if(launcher==null){screenStatus+="・起動画面なし";return false;}
+        if(launcher==null)return false;
         try{
             if(ring.requestApplePlayback(launcher,this::armMusicOutput)){
-                screenStatus+="・アプリ起動を依頼";
                 launcherAt=now;
                 // Launching the app creates no selection. Send the registered track when a session appears.
                 requestSent=false;
                 return true;
             }
         }catch(RuntimeException unavailable){/* Continue waiting for an independent session. */}
-        screenStatus+="・アプリを起動できず";
         return false;
     }
     void requestFromControls(){
@@ -522,7 +512,6 @@ final class WakeAudio {
                 currentTrack=matched;corrected=false;lostAt=0;loading=false;owned=controller;
                 if(state!=Result.MUSIC){
                     state=Result.MUSIC;owner.refreshNotification();
-                    Timetable.prefs(owner).edit().remove("lastMusicFailure").apply();
                 }
             }else if(state==Result.WAITING){
                 if(requestSent && transition)loading=true;
@@ -574,14 +563,6 @@ final class WakeAudio {
         volume.restore(AudioManager.STREAM_MUSIC);
         volume.maximum(AudioManager.STREAM_ALARM);
         fallbackReason=reason;
-        if(!playlist.isEmpty()){
-            String wakeRoute=coldService!=null?"再生サービス":coldReceiver!=null?"Apple Musicの受信先":coldWakeAt>=0?"システムのメディアキー":"なし";
-            String detail=reason+"\n通知へのアクセス　"+(hasAccess(owner)?"許可":"未許可")+
-                "\nライブラリ接続　"+browseStatus+"（"+browserAttempts+"回）"+
-                "\n再生通知の接続先　"+(PlaybackAccess.player()!=null?"あり":"なし")+
-                "\n起動要求の送信先　"+wakeRoute+"\nアラーム画面　"+screenStatus;
-            Timetable.prefs(owner).edit().putString("lastMusicFailure",detail).apply();
-        }
         state=Result.TONE;owner.refreshNotification();
         AudioAttributes attrs=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();

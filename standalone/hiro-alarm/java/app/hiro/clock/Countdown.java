@@ -193,7 +193,7 @@ final class Countdown {
         if (elapsed - deadline >= Timetable.MAX_RING) { reset(c); return; }
         boot = bootCount(c);
         wallDeadline = now + (deadline - elapsed);
-        save(c);
         schedule(c);
+        save(c);
     }
 }
