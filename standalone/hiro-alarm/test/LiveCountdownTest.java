@@ -101,4 +101,94 @@ public class LiveCountdownTest {
         assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, Shadows.shadowOf(page.get()).getNextStartedActivity().getAction());
         page.pause().stop().destroy();
     }
+
+    @Test public void minuteIconFollowsTheRunningTimerAndDoesNotWakeThePhone() {
+        var page = Robolectric.buildActivity(MainActivity.class).setup();
+        page.get().countdown.minutes.setValue(2);
+        page.get().countdown.seconds.setValue(1);
+        click(page.get(), "開始");
+        Countdown timer = Countdown.read(context);
+        ArrayList<View> views = new ArrayList<>();
+        page.get().body.findViewsWithText(views, "通知アイコンに残り分数を表示", View.FIND_VIEWS_WITH_TEXT);
+        var toggle = (android.widget.Switch) views.get(0);
+        assertFalse(toggle.isChecked());
+        toggle.performClick();
+        assertTrue(TimerStatusIcon.enabled(context));
+        Notification n = posted();
+        assertEquals(android.graphics.drawable.Icon.TYPE_BITMAP, n.getSmallIcon().getType());
+        assertTrue(n.isRequestPromotedOngoing());
+        assertTrue(n.hasPromotableCharacteristics());
+        assertEquals(timer.wallDeadline, n.when);
+        var alarms = Shadows.shadowOf(context.getSystemService(android.app.AlarmManager.class));
+        var tick = alarms.getScheduledAlarms().stream()
+                .filter(a -> a.getType() == android.app.AlarmManager.ELAPSED_REALTIME).findFirst().get();
+        assertEquals(timer.deadline - 120_000, tick.getTriggerAtMs());
+        assertFalse(tick.isAllowWhileIdle());
+        assertTrue(alarms.getScheduledAlarms().stream().anyMatch(a -> a.getType() == android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP));
+        page.pause();
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(61));
+        new Reconcile().onReceive(context, new Intent(TimerStatusIcon.UPDATE));
+        assertEquals("1", TimerStatusIcon.label(timer.left()));
+        assertEquals(timer.wallDeadline, posted().when);
+        assertFalse(alarms.getScheduledAlarms().stream().anyMatch(a -> a.getType() == android.app.AlarmManager.ELAPSED_REALTIME));
+        timer.pause(context);
+        new Reconcile().onReceive(context, new Intent(TimerStatusIcon.UPDATE));
+        assertNull(posted());
+        assertTrue(timer.start(context, 0));
+        assertNotNull(posted());
+        page.resume();
+        views.clear();
+        page.get().body.findViewsWithText(views, "通知アイコンに残り分数を表示", View.FIND_VIEWS_WITH_TEXT);
+        assertTrue(((android.widget.Switch)views.get(0)).isChecked());
+        views.get(0).performClick();
+        assertEquals(android.graphics.drawable.Icon.TYPE_RESOURCE, posted().getSmallIcon().getType());
+        page.pause().stop().destroy();
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void numericIconsPaintVisibleDigitsInsideTheStatusBarMask() {
+        for (long left : new long[]{1, 99 * 60_000L, Countdown.MAX_DURATION}) {
+            var drawable = (android.graphics.drawable.BitmapDrawable) TimerStatusIcon.icon(left).loadDrawable(context);
+            var bmp = drawable.getBitmap();
+            int painted = 0;
+            for (int y = 0; y < bmp.getHeight(); y++) {
+                for (int x = 0; x < bmp.getWidth(); x++) {
+                    if (android.graphics.Color.alpha(bmp.getPixel(x, y)) == 0) continue;
+                    assertTrue(x > 0 && x < bmp.getWidth() - 1 && y > 0 && y < bmp.getHeight() - 1);
+                    painted++;
+                }
+            }
+            assertTrue("visible area for " + TimerStatusIcon.label(left), painted > 150);
+        }
+    }
+
+    @Test public void iconUpdateDoesNotBringBackADismissedNotification() {
+        Timetable.prefs(context).edit().putBoolean(TimerStatusIcon.PREFERENCE, true).commit();
+        Countdown timer = Countdown.read(context);
+        assertTrue(timer.start(context, 90_000));
+        manager.cancel(TimerNotifications.RUNNING_ID);
+        new Reconcile().onReceive(context, new Intent(TimerStatusIcon.UPDATE));
+        assertNull(posted());
+        var alarms = Shadows.shadowOf(context.getSystemService(android.app.AlarmManager.class)).getScheduledAlarms();
+        assertEquals(1, alarms.size());
+        assertEquals(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, alarms.get(0).getType());
+    }
+
+    @Test public void longTimersChangeFromHoursToMinutesAtTheCorrectBoundary() {
+        assertEquals("100h", TimerStatusIcon.label(Countdown.MAX_DURATION));
+        assertEquals("2h", TimerStatusIcon.label(99 * 60_000L + 1));
+        assertEquals("99", TimerStatusIcon.label(99 * 60_000L));
+        assertEquals("2", TimerStatusIcon.label(60_001));
+        assertEquals("1", TimerStatusIcon.label(1));
+        Timetable.prefs(context).edit().putBoolean(TimerStatusIcon.PREFERENCE, true).commit();
+        Countdown t = Countdown.read(context);
+        assertTrue(t.start(context, 100 * 60_000L));
+        var alarms = Shadows.shadowOf(context.getSystemService(android.app.AlarmManager.class));
+        assertEquals(t.deadline - 99 * 60_000L, alarms.getScheduledAlarms().stream()
+                .filter(a -> a.getType() == android.app.AlarmManager.ELAPSED_REALTIME).findFirst().get().getTriggerAtMs());
+        t.reset(context);
+        assertTrue(alarms.getScheduledAlarms().isEmpty());
+        new Reconcile().onReceive(context, new Intent(TimerStatusIcon.UPDATE));
+        assertNull(posted());
+    }
 }

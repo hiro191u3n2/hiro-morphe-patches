@@ -116,14 +116,17 @@ public final class MainActivity extends Page {
         new AlertDialog.Builder(this).setTitle("Galaxyのライブ通知")
             .setMessage(TimerNotifications.promotionStatus(this))
             .setPositiveButton("通知設定", (d,w)->openTimerNotifications())
-            .setNeutralButton("開発者向けオプション",(d,w)->launchSettings(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)))
+            .setNeutralButton("計測中の通知カテゴリ",(d,w)->openTimerChannel())
             .setNegativeButton("閉じる",null).show();
+    }
+    void openTimerChannel(){
+        launchSettings(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()).putExtra(Settings.EXTRA_CHANNEL_ID,TimerNotifications.RUNNING_CHANNEL));
     }
     void openTimerNotifications(){
         NotificationManager manager=getSystemService(NotificationManager.class);
         if(manager.areNotificationsEnabled() && TimerNotifications.channelPreventsLiveUpdates(manager)){
-            launchSettings(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()).putExtra(Settings.EXTRA_CHANNEL_ID,TimerNotifications.RUNNING_CHANNEL));
+            openTimerChannel();
             return;
         }
         if(Build.VERSION.SDK_INT>=36 && manager.areNotificationsEnabled()){

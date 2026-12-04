@@ -26,13 +26,7 @@ final class TimerNotifications {
             return "通知カテゴリ「カウントダウン中」がオフ、または重要度が最小です。「通知設定」でこのカテゴリの設定を変更してください。";
         if (Build.VERSION.SDK_INT < 36) return "このAndroidでは通知パネルに残り時間を表示します。";
 
-        Notification posted = null;
-        for (android.service.notification.StatusBarNotification entry : manager.getActiveNotifications()) {
-            if (entry.getId() == RUNNING_ID && RUNNING_CHANNEL.equals(entry.getNotification().getChannelId())) {
-                posted = entry.getNotification();
-                break;
-            }
-        }
+        Notification posted = postedRunning(manager);
         boolean allowed = manager.canPostPromotedNotifications();
         if (posted == null) {
             if (!allowed) return "Androidのライブ通知は未許可です。「通知設定」でアラームのライブ通知を許可してください。";
@@ -44,20 +38,45 @@ final class TimerNotifications {
         boolean eligible = posted.hasPromotableCharacteristics();
         String result;
         if (promoted) {
-            result = "Androidは計測中の通知をライブ通知として受理しました。ホーム画面のステータスバーを確認してください。"
+            result = "Androidは計測中の通知をライブ通知として受理しました。Galaxy側でステータスバーに表示したかどうかは、アプリから確認できません。"
                     + "表示されない場合は、Galaxyの「ロック画面とAOD」→「Now bar」→ ライブ通知の「全て表示」で「アラーム」をオンにしてください。"
-                    + "一覧にない場合は、開発者向けオプションに「すべてのアプリのライブ通知」があればオンにしてください。";
+                    + "一覧にない場合は、カウントダウン欄の「通知アイコンに残り分数を表示」も使えます。";
         } else if (!allowed) {
             result = "Androidのライブ通知は未許可です。「通知設定」でアラームのライブ通知を許可してください。";
         } else if (!eligible) {
             result = "Androidが計測中の通知をライブ通知の対象外と判定しました。";
         } else {
             result = "通知の形式と許可は有効ですが、Androidは通常通知として配信しています。"
-                    + "Galaxyのライブ通知設定を確認してください。一覧にない場合は、開発者向けオプションの「すべてのアプリのライブ通知」も確認してください。";
+                    + "Galaxyのライブ通知設定を確認してください。一覧にない場合は、カウントダウン欄の「通知アイコンに残り分数を表示」も使えます。";
+        }
+        NotificationChannel running = manager.getNotificationChannel(RUNNING_CHANNEL);
+        if (running != null && running.getImportance() == NotificationManager.IMPORTANCE_LOW) {
+            try {
+                if (manager.shouldHideSilentStatusBarIcons())
+                    result += "\n\nこの端末ではサイレント通知のアイコンが非表示です。数字を出す場合は「計測中の通知カテゴリ」で通知方法を変更してください。";
+            } catch (SecurityException unavailable) {
+                // Some versions expose this preference only to enabled notification listeners.
+            }
         }
         return result + "\n\nライブ通知の許可　" + (allowed ? "あり" : "なし")
                 + "\n通知形式の条件　" + (eligible ? "適合" : "対象外")
                 + "\n配信された通知　" + (promoted ? "ライブ通知" : "通常通知");
+    }
+
+    private static Notification postedRunning(NotificationManager manager) {
+        for (android.service.notification.StatusBarNotification entry : manager.getActiveNotifications()) {
+            Notification notice = entry.getNotification();
+            if (entry.getId() == RUNNING_ID && RUNNING_CHANNEL.equals(notice.getChannelId())) return notice;
+        }
+        return null;
+    }
+
+    static void refreshStatusIcon(Context c) {
+        if (!TimerStatusIcon.enabled(c) || postedRunning(c.getSystemService(NotificationManager.class)) == null) {
+            TimerStatusIcon.schedule(c, 0, 0);
+            return;
+        }
+        updateRunning(c, Countdown.read(c));
     }
 
     static void registerRunningChannel(Context c) {
@@ -72,7 +91,9 @@ final class TimerNotifications {
 
     static void updateRunning(Context c, Countdown timer) {
         NotificationManager manager = c.getSystemService(NotificationManager.class);
-        if (timer.phase != Countdown.RUNNING || timer.left() == 0) {
+        long left = timer.left();
+        if (timer.phase != Countdown.RUNNING || left == 0) {
+            TimerStatusIcon.schedule(c, 0, 0);
             manager.cancel(RUNNING_ID);
             return;
         }
@@ -96,7 +117,11 @@ final class TimerNotifications {
             extras.putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true);
             builder.addExtras(extras);
         }
+        boolean numberIcon = TimerStatusIcon.enabled(c) && manager.areNotificationsEnabled()
+                && !channelPreventsLiveUpdates(manager);
+        if (numberIcon) builder.setSmallIcon(TimerStatusIcon.icon(left));
         manager.notify(RUNNING_ID, builder.build());
+        TimerStatusIcon.schedule(c, timer.deadline, numberIcon ? left : 0);
     }
 
     static boolean lockedOrAsleep(Context c) {
