@@ -18,7 +18,7 @@ import java.time.*;
 public class AlarmIntegrationTest {
     Context c; RingService s;
     final long now=System.currentTimeMillis();
-    @Before public void init(){MockTransport.pauses=0;MockTransport.onMediaId=null;MockTransport.plays=0;MockTransport.onPlay=null;c=RuntimeEnvironment.getApplication();Timetable.prefs(c).edit().clear().commit();
+    @Before public void init(){MockTransport.pauses=0;MockTransport.searches=0;MockTransport.searchExtras=null;MockTransport.lastId=null;MockTransport.onMediaId=null;MockTransport.plays=0;MockTransport.onPlay=null;c=RuntimeEnvironment.getApplication();Timetable.prefs(c).edit().clear().commit();
         android.net.Uri sound=android.net.Uri.parse("android.resource://"+c.getPackageName()+"/"+R.raw.wake_tone);
         org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(
           org.robolectric.shadows.util.DataSource.toDataSource(c,sound),new org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(2000,5));
@@ -165,16 +165,96 @@ public class AlarmIntegrationTest {
         setState(player,PlaybackState.STATE_PLAYING);advance(600);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertSame(player,s.sound.owned);
     }
+    @Test public void waitingForAppleNeverOpensItsScreenFromTheService(){
+        apple(PlaybackState.STATE_PAUSED);
+        start(alarm("朝"));advance(9500);
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        assertEquals(RingActivity.class.getName(),Shadows.shadowOf(s.notification(true).fullScreenIntent)
+            .getSavedIntent().getComponent().getClassName());
+    }
+    @Test public void foregroundEditorGoesStraightToRingingControls(){
+        var editor=Robolectric.buildActivity(Editor.class).setup();
+        editor.windowFocusChanged(true);start(alarm(""));
+        Intent shown=Shadows.shadowOf(editor.get()).getNextStartedActivity();
+        assertNotNull(shown);assertEquals(RingActivity.class.getName(),shown.getComponent().getClassName());
+        assertEquals(s.current.id,shown.getStringExtra("id"));assertEquals(s.current.ringing,shown.getLongExtra("stamp",0));
+        editor.pause().stop().destroy();
+    }
     @Test public void foregroundDoesNotRepeatSearchDuringStartup(){
         MediaController player=apple(PlaybackState.STATE_PAUSED);
         c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC,5,0);
         start(alarm("朝"));advance(1200);assertTrue(s.sound.requestSent);
-        Activity screen=Robolectric.buildActivity(Activity.class).setup().get();
-        assertNotNull(Shadows.shadowOf(s).getNextStartedActivity());
-        s.sound.launch(screen,true);
-        assertNull(Shadows.shadowOf(screen).getNextStartedActivity());
-        setState(player,PlaybackState.STATE_BUFFERING);advance(5200);
-        s.sound.launch(screen,true);assertNull(Shadows.shadowOf(screen).getNextStartedActivity());
+        var screen=openRing();
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        screen.windowFocusChanged(true);
+        setState(player,PlaybackState.STATE_BUFFERING);advance(7000);
+        screen.windowFocusChanged(false);screen.windowFocusChanged(true);
+        assertEquals(1,MockTransport.searches);
+        assertNull(Shadows.shadowOf(screen.get()).getNextStartedActivity());
+        screen.pause().stop().destroy();
+    }
+    private org.robolectric.android.controller.ActivityController<RingActivity> openRing(){
+        var screen=Robolectric.buildActivity(RingActivity.class,
+            Shadows.shadowOf(s.notification(true).fullScreenIntent).getSavedIntent()).setup();
+        screen.windowFocusChanged(true);return screen;
+    }
+    @Test public void delayedColdSessionReceivesSelectionWithoutAnActivityLaunch(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        var manager=Shadows.shadowOf(c.getSystemService(MediaSessionManager.class));
+        manager.clearControllers();start(pinned());advance(1200);
+        assertFalse(s.sound.requestSent);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        manager.addController(player);advance(400);
+        assertEquals("list-exact",MockTransport.lastId);
+        meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);advance(1200);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+    }
+    @Test public void compatibilityLaunchReturnsOnlyTheAlarmTaskToFrontOnce(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        start(pinned());var screen=openRing();RingActivity ring=screen.get();
+        var own=org.robolectric.shadows.ShadowAppTask.newInstance();
+        var other=org.robolectric.shadows.ShadowAppTask.newInstance();
+        var ownInfo=new ActivityManager.RecentTaskInfo();ownInfo.taskId=ring.getTaskId();
+        var otherInfo=new ActivityManager.RecentTaskInfo();otherInfo.taskId=ownInfo.taskId+1;
+        Shadows.shadowOf(own).setTaskInfo(ownInfo);Shadows.shadowOf(other).setTaskInfo(otherInfo);
+        Shadows.shadowOf(ring.getSystemService(ActivityManager.class)).setAppTasks(java.util.List.of(other,own));
+        advance(5500);assertNull(Shadows.shadowOf(ring).getNextStartedActivity());
+        advance(1000);Intent request=Shadows.shadowOf(ring).getNextStartedActivity();
+        assertNotNull(request);assertEquals(AppleMusicRequest.PLAYER,request.getPackage());
+        assertNotEquals(0,request.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK);
+        assertTrue(Shadows.shadowOf(own).hasMovedToFront());assertFalse(Shadows.shadowOf(other).hasMovedToFront());
+        meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);advance(8000);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertNull(Shadows.shadowOf(ring).getNextStartedActivity());
+        screen.pause().stop().destroy();
+    }
+    @Test public void missingTaskInfoStillReturnsToSameRingingOccurrence(){
+        apple(PlaybackState.STATE_PAUSED);start(pinned());var screen=openRing();RingActivity ring=screen.get();
+        Shadows.shadowOf(ring.getSystemService(ActivityManager.class)).setAppTasks(java.util.List.of());
+        advance(6500);
+        // Started activities are recorded newest first.
+        Intent top=Shadows.shadowOf(ring).getNextStartedActivity();
+        assertNotNull(top);assertEquals(RingActivity.class.getName(),top.getComponent().getClassName());
+        assertEquals(s.current.id,top.getStringExtra("id"));assertEquals(s.current.ringing,top.getLongExtra("stamp",0));
+        assertEquals(AppleMusicRequest.PLAYER,Shadows.shadowOf(ring).getNextStartedActivity().getPackage());
+        screen.pause().stop().destroy();
+    }
+    @Test public void stoppingFromTheVisibleAlarmEndsTheBackgroundSong(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);start(pinned());var screen=openRing();
+        meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);advance(1000);
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        java.util.ArrayList<android.view.View> matches=new java.util.ArrayList<>();
+        screen.get().getWindow().getDecorView().findViewsWithText(matches,"停止",android.view.View.FIND_VIEWS_WITH_TEXT);
+        assertTrue(matches.stream().anyMatch(v->v instanceof android.widget.Button && v.performClick()));
+        Intent stop=Shadows.shadowOf(screen.get()).getNextStartedService();
+        assertNotNull(stop);assertEquals(Timetable.STOP,stop.getAction());
+        s.onStartCommand(stop,0,2);assertNull(s.current);assertEquals(1,MockTransport.pauses);
+        screen.pause().stop().destroy();
+    }
+    @Test public void leavingOrStoppingRingControlsCancelsAnyScreenHandoff(){
+        apple(PlaybackState.STATE_PAUSED);start(pinned());var screen=openRing();
+        screen.windowFocusChanged(false);screen.pause().stop();advance(7000);
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        s.finishAlarm(false);advance(7000);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        screen.destroy();
     }
     @Test public void stuckBufferingStillUsesAlarmTone(){
         MediaController player=apple(PlaybackState.STATE_PAUSED);
@@ -251,7 +331,7 @@ public class AlarmIntegrationTest {
         assertNull(s.sound.tone);
         s.finishAlarm(false);assertEquals(6,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
     }
-    @Test public void quietStartPrecedesSearchAndActivityDispatch(){
+    @Test public void quietStartPrecedesBackgroundSearchRegardlessOfAdvertisedActions(){
         MediaController ctrl=apple(PlaybackState.STATE_PAUSED);
         AudioManager audio=c.getSystemService(AudioManager.class);
         Shadows.shadowOf(ctrl).setPlaybackState(new PlaybackState.Builder().setState(PlaybackState.STATE_PAUSED,0,0)
@@ -261,12 +341,9 @@ public class AlarmIntegrationTest {
         assertEquals(1,MockTransport.volumeAtDispatch);
         s.finishAlarm(false);assertEquals(5,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
         setState(ctrl,PlaybackState.STATE_PAUSED);
-        start(alarm("朝"));assertFalse(s.sound.requestSent);
-        final int[] atLaunch={-1};
-        s.sound.launch(new ContextWrapper(s){
-            @Override public void startActivity(Intent intent){atLaunch[0]=audio.getStreamVolume(AudioManager.STREAM_MUSIC);}
-        },false);
-        assertEquals(1,atLaunch[0]);s.finishAlarm(false);
+        MockTransport.volumeAtDispatch=-1;start(alarm("朝"));assertTrue(s.sound.requestSent);
+        assertEquals(1,MockTransport.volumeAtDispatch);
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());s.finishAlarm(false);
         assertEquals(5,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
     }
     @Test public void staleMetadataDuringFadeRemutesAndDismissCancelsPendingSteps(){
@@ -305,9 +382,10 @@ public class AlarmIntegrationTest {
         MediaController ctrl=apple(PlaybackState.STATE_PAUSED);
         AudioManager audio=c.getSystemService(AudioManager.class);audio.setStreamVolume(AudioManager.STREAM_MUSIC,4,0);
         start(pinned());meta(ctrl,"other","おすすめ曲","X");setState(ctrl,PlaybackState.STATE_PLAYING);advance(4100);
-        Intent request=Shadows.shadowOf(s).getNextStartedActivity();
-        assertNotNull(request);assertEquals("朝の曲",request.getStringExtra(android.provider.MediaStore.EXTRA_MEDIA_TITLE));
-        assertEquals("A",request.getStringExtra(android.provider.MediaStore.EXTRA_MEDIA_ARTIST));
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        Bundle extras=MockTransport.searchExtras;assertNotNull(extras);
+        assertEquals("朝の曲",extras.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE));
+        assertEquals("A",extras.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST));
         assertEquals(0,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
         meta(ctrl,"different-context-id","朝の曲","A");advance(1000);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);s.finishAlarm(false);
@@ -382,12 +460,12 @@ public class AlarmIntegrationTest {
     }
     @Implements(MediaController.TransportControls.class)
     public static class MockTransport {
-        static Runnable onMediaId,onPlay; static int pauses, plays, volumeAtDispatch; static String lastId;
+        static Bundle searchExtras; static Runnable onMediaId,onPlay; static int searches, pauses, plays, volumeAtDispatch; static String lastId;
         static void observeVolume(){
             volumeAtDispatch=RuntimeEnvironment.getApplication().getSystemService(AudioManager.class)
                 .getStreamVolume(AudioManager.STREAM_MUSIC);
         }
-        @Implementation protected void playFromSearch(String text,Bundle extras){observeVolume();}
+        @Implementation protected void playFromSearch(String text,Bundle extras){observeVolume();searches++;searchExtras=extras;}
         @Implementation protected void playFromMediaId(String id,Bundle extras){observeVolume();lastId=id;if(onMediaId!=null)onMediaId.run();}
         @Implementation protected void play(){plays++;if(onPlay!=null)onPlay.run();}
         @Implementation protected void pause(){pauses++;}

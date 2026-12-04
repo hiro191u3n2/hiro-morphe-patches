@@ -1,4 +1,6 @@
 package app.hiro.clock;
+import android.app.ActivityManager;
+import android.app.ActivityOptions;
 import android.content.*;
 import android.os.*;
 import android.widget.*;
@@ -21,9 +23,27 @@ public final class RingActivity extends Page {
     }
     @Override protected void onStart(){super.onStart();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;check();}
     @Override protected void onStop(){if(registered){unregisterReceiver(updates);registered=false;}super.onStop();}
-    @Override public void onWindowFocusChanged(boolean hasFocus){
-        super.onWindowFocusChanged(hasFocus);
-        if(hasFocus&&RingService.active(id,stamp)&&RingService.instance.sound!=null)
-            RingService.instance.sound.launch(this,true);
+    boolean shows(String alarmId,long occurrence){return alarmId.equals(id) && occurrence==stamp;}
+    boolean requestApplePlayback(Intent request,Runnable prepareVolume){
+        if(Page.foreground()!=this || !RingService.active(id,stamp))return false;
+        // Only this visible alarm may hand off playback. Keep Apple outside the alarm task.
+        ActivityManager.AppTask ownTask=null;
+        for(ActivityManager.AppTask task:getSystemService(ActivityManager.class).getAppTasks()){
+            ActivityManager.RecentTaskInfo info=task.getTaskInfo();
+            if(info!=null && info.taskId==getTaskId()){ownTask=task;break;}
+        }
+        prepareVolume.run();
+        startActivity(request.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_NO_ANIMATION),
+            ActivityOptions.makeCustomAnimation(this,0,0).toBundle());
+        // Restore only this alarm, synchronously. Never take focus back later from another app.
+        if(ownTask!=null){
+            try{ownTask.moveToFront();return true;}catch(RuntimeException unavailable){}
+        }
+        try{
+            Intent controls=new Intent(getIntent()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|
+                Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            startActivity(controls);
+        }catch(RuntimeException unavailable){/* The ongoing notification also opens these controls. */}
+        return true;
     }
 }

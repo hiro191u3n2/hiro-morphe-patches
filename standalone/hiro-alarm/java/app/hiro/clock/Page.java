@@ -8,7 +8,14 @@ import android.widget.*;
 
 abstract class Page extends Activity {
     static final int WHITE=0xfff1f5f5,GRAY=0xffb7c1c2,MINT=0xff00d9b2,DARK=0xff191f21;
+    private static java.lang.ref.WeakReference<Page> resumed=new java.lang.ref.WeakReference<>(null);
     LinearLayout body;
+    static Page foreground(){
+        Page page=resumed.get();
+        return page!=null && !page.isFinishing() && !page.isDestroyed() && page.hasWindowFocus()?page:null;
+    }
+    @Override protected void onResume(){super.onResume();resumed=new java.lang.ref.WeakReference<>(this);}
+    @Override protected void onPause(){if(resumed.get()==this)resumed.clear();super.onPause();}
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     void page(String title){page(title,null);}
     void page(String title,View footer){

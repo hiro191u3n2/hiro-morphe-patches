@@ -51,6 +51,11 @@ public final class RingService extends Service {
         lock.acquire(Timetable.MAX_RING+2000);
         sound=new WakeAudio(this,current);
         startForeground(NOTICE,notification(true));
+        Page visible=Page.foreground();
+        if(visible!=null && (!(visible instanceof RingActivity) ||
+            !((RingActivity)visible).shows(current.id,current.ringing))){
+            try{visible.startActivity(ringIntent());}catch(RuntimeException unavailable){/* Notification is already posted. */}
+        }
         getSystemService(VibratorManager.class).getDefaultVibrator().vibrate(
             VibrationEffect.createWaveform(new long[]{0,350,300,350,2600},0),
             new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_ALARM).build());
@@ -60,8 +65,12 @@ public final class RingService extends Service {
     PendingIntent action(String action){
         return PendingIntent.getService(this,0,Timetable.identity(this,RingService.class,action,current.id,current.ringing),Timetable.FLAGS);
     }
+    private Intent ringIntent(){
+        return Timetable.identity(this,RingActivity.class,"ring",current.id,current.ringing)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+    }
     Notification notification(boolean show){
-        PendingIntent open=PendingIntent.getActivity(this,0,Timetable.identity(this,RingActivity.class,"ring",current.id,current.ringing),Timetable.FLAGS);
+        PendingIntent open=PendingIntent.getActivity(this,0,ringIntent(),Timetable.FLAGS);
         String message=current.playlist.isEmpty()?"アラーム":sound!=null && sound.state==WakeAudio.Result.TONE?
             "通常音 · "+sound.fallbackReason:"Apple Music  ·  "+current.playlist;
         Notification.Builder n=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.mark)

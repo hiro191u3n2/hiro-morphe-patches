@@ -7,8 +7,7 @@ import android.media.browse.MediaBrowser;
 import android.media.session.*;
 import android.net.Uri;
 import android.os.*;
-import android.service.media.MediaBrowserService;
-import java.util.List;
+import java.util.ArrayDeque;
 
 final class WakeAudio {
     enum Result { WAITING, MUSIC, TONE, ENDED }
@@ -17,25 +16,25 @@ final class WakeAudio {
     MusicChoice choice;
     final AlarmVolume volume;
     NamedPlaylist resolver;
-    boolean resolving, corrected, sentId, retriedId, resumeTried;
+    boolean resolving, corrected, sentId, resumeTried;
     int currentTrack=-1, requestedTrack=0;
     long mismatchAt=-1;
     final Handler h=new Handler(Looper.getMainLooper());
     final AudioManager audio;
     private static final long START_TIMEOUT = 12_000, LOAD_TIMEOUT = 20_000, STOP_TIMEOUT = 8_000;
-    private static final long MUTE_TIMEOUT = 2_000, VISIBLE_RETRY_DELAY = 4_000;
+    private static final long MUTE_TIMEOUT = 2_000, SEARCH_RETRY_DELAY = 3_000, SCREEN_RETRY_DELAY = 6_000;
     final AppleSessions sessions;
     Result state=Result.WAITING;
+    final ArrayDeque<ComponentName> services=new ArrayDeque<>();
     MediaBrowser browser;
     MediaController controller,owned;
     MediaPlayer tone;
     AudioFocusRequest toneFocus;
     private static int generation;
     final int run=++generation;
-    boolean requestSent, launchedFromUi, bundled, fallbackArmed, loading;
+    boolean requestSent, triedScreen, bundled, fallbackArmed, loading;
     boolean musicActiveAtStart;
     long sentAt, mutedAt=-1;
-    java.lang.ref.WeakReference<android.app.Activity> alarmScreen;
     String fallbackReason="";
     long started, lostAt;
     final Runnable poll=this::inspect;
@@ -51,39 +50,57 @@ final class WakeAudio {
         started=SystemClock.elapsedRealtime();
         if(playlist.isEmpty()){fallback("");return;}
         if(!owner.getSystemService(UserManager.class).isUserUnlocked()){fallback("再起動後の初回ロック解除前");return;}
-        Intent request=AppleMusicRequest.playlist(playlist);
-        if(choice==null && request.resolveActivity(owner.getPackageManager())==null){fallback("Apple Musicを開けませんでした");return;}
         sessions.access=hasAccess(owner);
         musicActiveAtStart=audio.isMusicActive();
         controller=sessions.current(false,null);
-        List<android.content.pm.ResolveInfo> candidates=MusicPicker.services(owner);
-        for(android.content.pm.ResolveInfo info:candidates){
-            if(info.serviceInfo==null||!info.serviceInfo.exported)continue;
-            try {
-                browser=new MediaBrowser(owner,new ComponentName(info.serviceInfo.packageName,info.serviceInfo.name),
-                    new MediaBrowser.ConnectionCallback(){
-                        @Override public void onConnected(){
-                            if(state==Result.TONE || state==Result.ENDED)return;
-                            try {
-                                sessions.browserPlayer=new MediaController(owner,browser.getSessionToken());
-                                controller=sessions.current(requestSent,owned);
-                                if(resolving && !requestSent && choice==null){
-                                    resolver=new NamedPlaylist(browser,playlist,found->{
-                                        if(!resolving||state!=Result.WAITING)return;
-                                        resolving=false;if(found!=null)choice=found;playFromSession();
-                                    });
-                                    resolver.start();
-                                }else playFromSession();
-                            }catch(RuntimeException ignored){}
-                        }
-                        @Override public void onConnectionSuspended(){sessions.browserPlayer=null;}
-                        @Override public void onConnectionFailed(){sessions.browserPlayer=null;}
-                    },null);
-                resolving=choice==null;browser.connect();break;
-            }catch(RuntimeException ignored){browser=null;}
+        for(android.content.pm.ResolveInfo info:MusicPicker.services(owner)){
+            if(info.serviceInfo!=null && info.serviceInfo.exported &&
+                AppleMusicRequest.PLAYER.equals(info.serviceInfo.packageName))
+                services.add(new ComponentName(info.serviceInfo.packageName,info.serviceInfo.name));
         }
-        playFromSession();
+        if(choice==null && controller==null && services.isEmpty() &&
+            AppleMusicRequest.playlist(playlist).resolveActivity(owner.getPackageManager())==null){
+            fallback("Apple Musicを開けませんでした");return;
+        }
+        resolving=choice==null && !services.isEmpty();
+        connectNext();
         inspect();
+    }
+    private void connectNext(){
+        while(!services.isEmpty()){
+            BrowserConnection callback=new BrowserConnection();
+            try{
+                callback.client=new MediaBrowser(owner,services.removeFirst(),callback,null);
+                browser=callback.client;browser.connect();return;
+            }catch(RuntimeException unavailable){browser=null;}
+        }
+        resolving=false;
+    }
+    private final class BrowserConnection extends MediaBrowser.ConnectionCallback{
+        MediaBrowser client;
+        @Override public void onConnected(){
+            if(browser!=client || state==Result.TONE || state==Result.ENDED)return;
+            try{
+                sessions.browserPlayer=new MediaController(owner,client.getSessionToken());
+                controller=sessions.current(requestSent,owned);
+                if(resolving && !requestSent && choice==null){
+                    resolver=new NamedPlaylist(client,playlist,found->{
+                        if(!resolving || browser!=client || state!=Result.WAITING)return;
+                        resolving=false;if(found!=null)choice=found;playFromSession();
+                    });
+                    resolver.start();
+                }else playFromSession();
+            }catch(RuntimeException unavailable){onConnectionFailed();}
+        }
+        @Override public void onConnectionSuspended(){
+            if(browser==client)sessions.browserPlayer=null;
+        }
+        @Override public void onConnectionFailed(){
+            if(browser!=client)return;
+            sessions.browserPlayer=null;browser=null;
+            try{client.disconnect();}catch(RuntimeException unavailable){}
+            if(state==Result.WAITING)connectNext();
+        }
     }
     private static boolean isPlaying(MediaController c){
         return AppleSessions.state(c)==PlaybackState.STATE_PLAYING;
@@ -96,23 +113,16 @@ final class WakeAudio {
         if(state!=Result.WAITING||controller==null||requestSent||resolving)return;
         try{
             if(choice!=null && choice.sendId(controller,requestedTrack,!corrected,volume::prepareMusic)){
-                sentId=true;retriedId=false;sent();return;
+                sentId=true;sent();return;
             }
-            PlaybackState s=controller.getPlaybackState();
-            if(s!=null && (s.getActions() & PlaybackState.ACTION_PLAY_FROM_SEARCH)!=0){
-                Intent request=musicRequest();
-                sendSearch(request);
-                sent();
-            }
+            // Some sessions handle search while publishing an empty action mask.
+            sendSearch(musicRequest());
         }catch(RuntimeException ignored){}
     }
     private void sendSearch(Intent request){
         volume.prepareMusic();
         controller.getTransportControls().playFromSearch(request.getStringExtra(android.app.SearchManager.QUERY),request.getExtras());
-    }
-    private void startMusicActivity(Context context,Intent request){
-        volume.prepareMusic();
-        context.startActivity(request);
+        sentId=false;sent();
     }
     private int selection(MediaController player){
         if(choice!=null)return choice.index(player);
@@ -125,32 +135,26 @@ final class WakeAudio {
     private Intent musicRequest(){
         return choice==null?AppleMusicRequest.playlist(playlist):AppleMusicRequest.song(choice.tracks.get(requestedTrack));
     }
-    void launch(Context context,boolean visible){
-        if(state!=Result.WAITING || playlist.isEmpty())return;
-        if(visible && context instanceof android.app.Activity)
-            alarmScreen=new java.lang.ref.WeakReference<>((android.app.Activity)context);
-        if(resolving || (!sessions.access && controller==null) || launchedFromUi)return;
-        controller=sessions.current(requestSent,owned);
-        if(requestSent){
-            if(!visible || SystemClock.elapsedRealtime()-sentAt<VISIBLE_RETRY_DELAY || loading
-                || AppleSessions.transitioning(AppleSessions.state(controller))
-                || (isPlaying(controller) && sessions.attributable(controller))
-                || (!musicActiveAtStart && audio.isMusicActive()))return;
-        }
+    private boolean tryVisibleAlarm(long now){
+        if(triedScreen || (!sessions.access && controller==null))return false;
+        Page page=Page.foreground();
+        if(!(page instanceof RingActivity))return false;
+        RingActivity ring=(RingActivity)page;
+        if(owner.current==null || !ring.shows(owner.current.id,owner.current.ringing))return false;
+        triedScreen=true;
         try{
-            Intent i=musicRequest();
-            if(!visible)i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startMusicActivity(context,i);
-            sentId=false;sent();launchedFromUi=visible;
-        }catch(RuntimeException ignored){}
+            if(!ring.requestApplePlayback(musicRequest(),volume::prepareMusic))return false;
+            sentId=false;sent();sentAt=now;return true;
+        }catch(RuntimeException unavailable){return false;}
     }
     private void inspect(){
         if(state==Result.ENDED)return;
         long now=SystemClock.elapsedRealtime();
         controller=sessions.current(requestSent,owned);
         if(resolving && now-started>=2200){
-            resolving=false;if(resolver!=null)resolver.close();playFromSession();
+            resolving=false;if(resolver!=null)resolver.close();
         }
+        playFromSession();
         int playerState=AppleSessions.state(controller);
         if(state==Result.WAITING && requestSent && !resumeTried && now-sentAt>=900 &&
             playerState==PlaybackState.STATE_PAUSED && choice!=null && choice.index(controller)>=0){
@@ -174,24 +178,23 @@ final class WakeAudio {
                 if(corrected && sentId){
                     // A player can accept an ID command while leaving the old queue active.
                     pause(controller);
-                    Intent song=musicRequest();
-                    try{
-                        PlaybackState capabilities=controller.getPlaybackState();
-                        if(capabilities!=null && (capabilities.getActions() & PlaybackState.ACTION_PLAY_FROM_SEARCH)!=0){
-                            sendSearch(song);
-                        }else startMusicActivity(owner,song.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                    }catch(RuntimeException unavailable){}
-                    sentId=false;retriedId=true;sentAt=now;mismatchAt=now;
+                    sentId=false;
+                    try{sendSearch(musicRequest());}catch(RuntimeException unavailable){}
+                    sentAt=now;mismatchAt=now;
                     h.removeCallbacks(poll);h.postDelayed(poll,300);return;
                 }
-                if(corrected){fallback("登録した曲と再生中の曲が一致しません");return;}
+                if(corrected){
+                    if(tryVisibleAlarm(now)){
+                        mismatchAt=now;h.removeCallbacks(poll);h.postDelayed(poll,300);return;
+                    }
+                    fallback("登録した曲と再生中の曲が一致しません");return;
+                }
                 // A stale queue or autoplay may still point at a different track.
                 pause(controller);
                 requestedTrack=(currentTrack+1)%choice.tracks.size();
-                corrected=true;sentId=false;state=Result.WAITING;requestSent=false;launchedFromUi=false;
+                corrected=true;sentId=false;state=Result.WAITING;requestSent=false;
                 owned=null;started=now;lostAt=0;loading=false;mismatchAt=-1;
                 playFromSession();
-                if(!requestSent)launch(owner,false);
                 h.removeCallbacks(poll);h.postDelayed(poll,300);return;
             }
         }else mismatchAt=-1;
@@ -218,15 +221,12 @@ final class WakeAudio {
                     fallback(!requestSent && !sessions.access && sessions.browserPlayer==null
                         ?"Apple Musicの再生状態にアクセスできません":"Apple Musicの再生開始を確認できませんでした");return;
                 }
-                if(now-started>=700){
-                    android.app.Activity screen=alarmScreen==null?null:alarmScreen.get();
-                    if(screen!=null && screen.hasWindowFocus())launch(screen,true);
-                    else if(!requestSent)launch(owner,false);
-                    else if(sentId && !retriedId && !loading && !playing && now-sentAt>=6000){
-                        // Some Apple Music builds advertise a session but do not handle catalog IDs.
-                        retriedId=true;
-                        try{startMusicActivity(owner,musicRequest().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));sentId=false;}
-                        catch(RuntimeException ignored){}
+                if(!resolving && !loading && !playing && !startingAudio){
+                    if(sentId && controller!=null && elapsed>=SEARCH_RETRY_DELAY){
+                        sentId=false;
+                        try{sendSearch(musicRequest());}catch(RuntimeException unavailable){}
+                    }else if(elapsed>=(requestSent?SCREEN_RETRY_DELAY:2200)){
+                        tryVisibleAlarm(now);
                     }
                 }
             }else if(state==Result.MUSIC){
