@@ -38,7 +38,7 @@ public class LockAlarmWidgetTest {
     }
 
     private int addTile() {
-        return Shadows.shadowOf(manager).createWidget(LockAlarmWidget.class,R.layout.widget_lock_alarm_v48);
+        return Shadows.shadowOf(manager).createWidget(LockAlarmWidget.class,R.layout.widget_lock_alarm_v49);
     }
 
     private View tile(int widget) {
@@ -96,7 +96,7 @@ public class LockAlarmWidgetTest {
     @Test public void activeCountdownAloneLeavesTheTileOffAndTapOnlyOpensTheApp() {
         int widget=addTile();
         assertTrue(Countdown.read(context).start(context,60_000));
-        assertEquals("オフ",text(widget));
+        assertEquals("OFF",text(widget));
         assertTrue(tile(widget).findViewById(R.id.lock_alarm_face).performClick());
         Intent opened=Shadows.shadowOf(RuntimeEnvironment.getApplication()).getNextStartedActivity();
         assertNotNull(opened);
@@ -118,8 +118,8 @@ public class LockAlarmWidgetTest {
         assertEquals(time(later.due),text(first));
         assertEquals(time(later.due),text(second));
         assertTrue(Timetable.delete(context,later));
-        assertEquals("オフ",text(first));
-        assertEquals("オフ",text(second));
+        assertEquals("OFF",text(first));
+        assertEquals("OFF",text(second));
     }
 
     @Test public void ringingThenSnoozeUsesItsRealNextTimeAndKeepsItsReservation() {

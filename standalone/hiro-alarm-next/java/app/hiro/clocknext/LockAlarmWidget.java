@@ -26,6 +26,7 @@ import java.util.Locale;
 
 public final class LockAlarmWidget extends AppWidgetProvider {
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
+    private static final String OFF = "OFF";
     private static Caption lastCaption;
 
     private static final class Caption {
@@ -38,7 +39,9 @@ public final class LockAlarmWidget extends AppWidgetProvider {
             this.label = label;
             this.configuration = new Configuration(configuration);
             this.densityDpi = densityDpi;
-            TextView original = previousCaption(context, label);
+            // Preserve the clock icon's space when the off caption switches scripts.
+            String lineReference = OFF.equals(label) ? context.getString(R.string.hiro_clock_off) : label;
+            TextView original = previousCaption(context, lineReference);
             baseHeight = original.getMeasuredHeight();
             bitmap = captionBitmap(original, label);
         }
@@ -136,15 +139,25 @@ public final class LockAlarmWidget extends AppWidgetProvider {
                 }
             }
             String label;
-            if (next != Long.MAX_VALUE) label = CLOCK.format(Instant.ofEpochMilli(next).atZone(ZoneId.systemDefault()));
-            else if (ringing) label = "鳴動中";
-            else if (waiting) label = "待機中";
-            else label = context.getString(R.string.hiro_clock_off);
+            float captionScale = 1f;
+            if (next != Long.MAX_VALUE) {
+                label = CLOCK.format(Instant.ofEpochMilli(next).atZone(ZoneId.systemDefault()));
+                captionScale = 0.85f;
+            } else if (ringing) {
+                label = "鳴動中";
+            } else if (waiting) {
+                label = "待機中";
+            } else {
+                label = OFF;
+                captionScale = 0.70f;
+            }
 
-            RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_lock_alarm_v48);
+            RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_lock_alarm_v49);
             Caption caption = caption(context, label);
             views.setViewLayoutHeight(R.id.lock_alarm_caption_area, caption.baseHeight, TypedValue.COMPLEX_UNIT_PX);
             views.setImageViewBitmap(R.id.lock_alarm_caption, caption.bitmap);
+            views.setFloat(R.id.lock_alarm_caption, "setScaleX", captionScale);
+            views.setFloat(R.id.lock_alarm_caption, "setScaleY", captionScale);
             views.setContentDescription(R.id.lock_alarm_face, "アラーム、" + label);
             Intent open = Intent.makeMainActivity(new ComponentName(context, MainActivity.class));
             views.setOnClickPendingIntent(R.id.lock_alarm_face,
