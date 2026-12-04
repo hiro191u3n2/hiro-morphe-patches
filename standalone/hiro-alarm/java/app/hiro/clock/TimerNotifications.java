@@ -12,17 +12,21 @@ final class TimerNotifications {
     // Public Notification.EXTRA_REQUEST_PROMOTED_ONGOING, also usable with older compile SDKs.
     static final String REQUEST_PROMOTION = "android.requestPromotedOngoing";
 
+    static void registerRunningChannel(Context c) {
+        NotificationChannel channel = new NotificationChannel(RUNNING_CHANNEL, "カウントダウン中",
+                NotificationManager.IMPORTANCE_LOW);
+        channel.setSound(null, null);
+        channel.setShowBadge(false);
+        c.getSystemService(NotificationManager.class).createNotificationChannel(channel);
+    }
+
     static void updateRunning(Context c, Countdown timer) {
         NotificationManager manager = c.getSystemService(NotificationManager.class);
         if (timer.phase != Countdown.RUNNING || timer.left() == 0) {
             manager.cancel(RUNNING_ID);
             return;
         }
-        NotificationChannel channel = new NotificationChannel(RUNNING_CHANNEL, "カウントダウン中",
-                NotificationManager.IMPORTANCE_LOW);
-        channel.setSound(null, null);
-        channel.setShowBadge(false);
-        manager.createNotificationChannel(channel);
+        registerRunningChannel(c);
         Intent list = new Intent(c, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         Bundle extras = new Bundle();

@@ -16,6 +16,7 @@ final class AppleSessions {
     private final RingService service;
     private final Map<MediaSession.Token, Track> alreadyPlaying = new HashMap<>();
     MediaController browserPlayer;
+    private MediaController keyPlayer;
     boolean access;
 
     AppleSessions(RingService service) { this.service = service; }
@@ -73,13 +74,22 @@ final class AppleSessions {
 
     MediaController current(boolean requested, MediaController preferred) {
         ArrayList<MediaController> players = new ArrayList<>();
-        if (browserPlayer != null) players.add(browserPlayer);
         if (access) {
+            MediaSessionManager manager=service.getSystemService(MediaSessionManager.class);
             try {
-                players.addAll(service.getSystemService(MediaSessionManager.class)
-                    .getActiveSessions(new ComponentName(service, PlaybackAccess.class)));
+                players.addAll(manager.getActiveSessions(new ComponentName(service, PlaybackAccess.class)));
             } catch (SecurityException denied) { access = false; }
+            if(access && browserPlayer==null && players.stream().noneMatch(p->AppleMusicRequest.PLAYER.equals(p.getPackageName()))){
+                try{
+                    MediaSession.Token token=manager.getMediaKeyEventSession();
+                    if(token!=null){
+                        if(keyPlayer==null || !token.equals(keyPlayer.getSessionToken()))keyPlayer=new MediaController(service,token);
+                        if(AppleMusicRequest.PLAYER.equals(keyPlayer.getPackageName()))players.add(keyPlayer);
+                    }
+                }catch(RuntimeException unavailable){/* Active-session access is independent of the media-key route. */}
+            }
         }
+        if (browserPlayer != null) players.add(browserPlayer);
         int bestRank = -1;
         MediaController best = null;
         for (MediaController player : players) {

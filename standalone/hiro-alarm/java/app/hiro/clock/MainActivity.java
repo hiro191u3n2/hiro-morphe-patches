@@ -17,6 +17,7 @@ public final class MainActivity extends Page {
     }};
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
+        TimerNotifications.registerRunningChannel(this);
         countdown=new CountdownPanel(this,b==null?-1:b.getLong("timerDraft",-1));
     }
     @Override protected void onSaveInstanceState(Bundle b){

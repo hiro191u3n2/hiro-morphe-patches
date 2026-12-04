@@ -3,6 +3,9 @@ package app.hiro.clock;
 import android.app.NotificationManager;
 import android.app.KeyguardManager;
 import android.content.*;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.media.*;
 import android.media.browse.MediaBrowser;
 import android.media.session.*;
@@ -35,6 +38,8 @@ final class WakeAudio {
     final AppleSessions sessions;
     Result state=Result.WAITING;
     final ArrayDeque<ComponentName> services=new ArrayDeque<>();
+    ComponentName coldReceiver;
+    boolean retriedConnection;
     MediaBrowser browser;
     MediaController controller,owned;
     MediaPlayer tone;
@@ -42,7 +47,7 @@ final class WakeAudio {
     final boolean verifyLocalOutput;
     boolean retriedSilentPlayer;
     long noOutputSince=-1;
-    final Runnable outputDeadline=()->checkOffscreenStart(true);
+    final Runnable outputDeadline=this::finishStalledStart;
     AudioFocusRequest toneFocus;
     private static int generation;
     final int run=++generation;
@@ -62,19 +67,16 @@ final class WakeAudio {
         return c.getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(
             new ComponentName(c,PlaybackAccess.class));
     }
-    void start(){
+    void start(){start(false);}
+    void start(boolean userRetry){
         started=SystemClock.elapsedRealtime();
         if(playlist.isEmpty()){fallback("");return;}
         if(!owner.getSystemService(UserManager.class).isUserUnlocked()){fallback("再起動後の初回ロック解除前");return;}
-        if(verifyLocalOutput)h.postDelayed(outputDeadline,8000);
+        if(verifyLocalOutput)h.postDelayed(outputDeadline,LOAD_TIMEOUT+START_TIMEOUT);
         sessions.access=hasAccess(owner);
         musicActiveAtStart=audio.isMusicActive();
         controller=sessions.current(false,null);
-        for(android.content.pm.ResolveInfo info:MusicPicker.services(owner)){
-            if(info.serviceInfo!=null && info.serviceInfo.exported &&
-                AppleMusicRequest.PLAYER.equals(info.serviceInfo.packageName))
-                services.add(new ComponentName(info.serviceInfo.packageName,info.serviceInfo.name));
-        }
+        findBrowserServices();
         if(choice==null && controller==null && services.isEmpty() &&
             AppleMusicRequest.playlist(playlist).resolveActivity(owner.getPackageManager())==null){
             fallback("Apple Musicを開けませんでした");return;
@@ -82,7 +84,31 @@ final class WakeAudio {
         resolving=choice==null && !services.isEmpty();
         // Allow the audio service to apply mute before even connecting to a cold player.
         volume.silenceUnverifiedMusic();
-        h.postDelayed(()->{if(state==Result.WAITING){connectNext();inspect();}},180);
+        h.postDelayed(()->{
+            if(state!=Result.WAITING)return;
+            connectNext();
+            if(userRetry && controller==null)tryVisibleAlarm(SystemClock.elapsedRealtime());
+            inspect();
+        },180);
+    }
+    private void findBrowserServices(){
+        for(ResolveInfo info:MusicPicker.services(owner)){
+            if(info.serviceInfo!=null && info.serviceInfo.exported &&
+                    AppleMusicRequest.PLAYER.equals(info.serviceInfo.packageName)){
+                ComponentName component=new ComponentName(info.serviceInfo.packageName,info.serviceInfo.name);
+                if(!services.contains(component))services.add(component);
+            }
+        }
+    }
+    private void retryConnection(long now){
+        if(retriedConnection || now-started<(browser==null?3500:6500))return;
+        retriedConnection=true;
+        if(browser!=null){
+            MediaBrowser old=browser;browser=null;
+            try{old.disconnect();}catch(RuntimeException unavailable){}
+        }
+        findBrowserServices();
+        connectNext();
     }
     private void connectNext(){
         while(!services.isEmpty()){
@@ -200,18 +226,44 @@ final class WakeAudio {
             return true;
         }catch(RuntimeException unavailable){return false;}
     }
+    private boolean wakeApple(){
+        if(!musicActiveAtStart && !audio.isMusicActive() && appleMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY))return true;
+        // The system's last media app can be a different player. Address only Apple's public receiver.
+        PackageManager pm=owner.getPackageManager();
+        Intent buttons=new Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(AppleMusicRequest.PLAYER);
+        for(ResolveInfo info:pm.queryBroadcastReceivers(buttons,0)){
+            ActivityInfo target=info.activityInfo;
+            if(target==null || !target.exported || !target.enabled || !AppleMusicRequest.PLAYER.equals(target.packageName))continue;
+            if(target.permission!=null && owner.checkSelfPermission(target.permission)!=PackageManager.PERMISSION_GRANTED)continue;
+            ComponentName receiver=new ComponentName(target.packageName,target.name);
+            if(sendAppleButton(receiver,KeyEvent.KEYCODE_MEDIA_PLAY)){coldReceiver=receiver;return true;}
+        }
+        return false;
+    }
+    private boolean sendAppleButton(ComponentName receiver,int code){
+        long time=SystemClock.uptimeMillis();
+        try{
+            for(int action:new int[]{KeyEvent.ACTION_DOWN,KeyEvent.ACTION_UP})
+                owner.sendBroadcast(new Intent(Intent.ACTION_MEDIA_BUTTON).setComponent(receiver)
+                    .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                    .putExtra(Intent.EXTRA_KEY_EVENT,new KeyEvent(time,time,action,code,0)));
+            return true;
+        }catch(SecurityException denied){return false;}
+    }
 
     private void reconnectPlayer(long now){
-        if(state!=Result.WAITING || choice==null)return;
+        if(state!=Result.WAITING)return;
         if(controller==null){
-            if(!requestSent && !triedWake && sessions.access && now-started>=1200 && !musicActiveAtStart && !audio.isMusicActive()
+            retryConnection(now);
+            if(choice!=null && !requestSent && !triedWake && sessions.access && now-started>=1200
                     && volume.silenceUnverifiedMusic()){
                 triedWake=true;
-                wokePlayer=appleMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY);
+                wokePlayer=wakeApple();
                 if(wokePlayer){sentAt=now;coldWakeAt=now;}
             }
             return;
         }
+        if(choice==null)return;
         if(wokePlayer && !requestSent && isPlaying(controller)){
             sessions.acceptSelection(controller);
             if(selection(controller)<0)pause(controller);
@@ -224,7 +276,7 @@ final class WakeAudio {
     }
     private boolean retryRegisteredTrack(long now,int matched,int playerState){
         if(choice==null || controller==null || !requestSent || matched>=0 ||
-                now-sentAt<1200 || AppleSessions.transitioning(playerState))return false;
+                now-sentAt<SCREEN_RETRY_DELAY || AppleSessions.transitioning(playerState))return false;
         try{
             if(!triedQueue && now>=nextQueueCheck){
                 nextQueueCheck=now+1000;
@@ -239,7 +291,7 @@ final class WakeAudio {
             // Some sessions publish only play/pause yet accept a saved track ID.
             PlaybackState playback=controller.getPlaybackState();
             String trackId=choice.tracks.get(requestedTrack).id;
-            if(!triedTrackId && !sentId && now-sentAt>=2400 && !trackId.isEmpty() &&
+            if(!triedTrackId && !sentId && !trackId.isEmpty() &&
                     playback!=null && playback.getActions()!=0 &&
                     (playback.getActions() & PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)==0 && armMusicOutput()){
                 triedTrackId=true;
@@ -255,6 +307,7 @@ final class WakeAudio {
         if(!wokePlayer)return;
         wokePlayer=false;
         if(controller!=null && AppleMusicRequest.PLAYER.equals(controller.getPackageName()))pause(controller);
+        else if(coldReceiver!=null)sendAppleButton(coldReceiver,KeyEvent.KEYCODE_MEDIA_PAUSE);
         else appleMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
     }
     private int selection(MediaController player){
@@ -288,14 +341,9 @@ final class WakeAudio {
         }catch(RuntimeException disconnected){return false;}
     }
 
-    // Independent of search retries, session changes and whether the lock screen opens.
-    private void checkOffscreenStart(boolean allowIntro){
-        if(state!=Result.WAITING)return;
-        if(allowIntro && requestSent && isPlaying(controller) && selection(controller)>=0 && hasLocalOutput()){
-            h.postDelayed(()->checkOffscreenStart(false),3000);
-            return;
-        }
-        fallback("Apple Musicの音声出力を確認できませんでした");
+    // A final bound across reconnects; ordinary startup uses the same loading grace as v1.0.7.
+    private void finishStalledStart(){
+        if(state==Result.WAITING)fallback("Apple Musicの音声出力を確認できませんでした");
     }
 
     private void retrySilentSong(int index){
@@ -321,16 +369,15 @@ final class WakeAudio {
         int playerState=AppleSessions.state(controller);
         int matched=controller==null?MusicChoice.PENDING:selection(controller);
         if(state==Result.WAITING && requestSent){
-            if(retryRegisteredTrack(now,matched,playerState)){
-                h.removeCallbacks(poll);h.postDelayed(poll,150);return;
-            }
             intro.observe(controller,matched,playerState,now);
             if(choice!=null && intro.needsAudibleStart(controller,now)){
                 volume.prepareMusic();
                 if(playerState==PlaybackState.STATE_PAUSED){
                     resumeTried=true;
                     try{
-                        if(!choice.sendId(controller,matched,false,()->true))controller.getTransportControls().play();
+                        choice.sendId(controller,matched,false,()->true);
+                        if(AppleSessions.state(controller)==PlaybackState.STATE_PAUSED && selection(controller)==matched)
+                            controller.getTransportControls().play();
                     }catch(RuntimeException disconnected){}
                     playerState=AppleSessions.state(controller);
                     matched=selection(controller);
@@ -398,9 +445,9 @@ final class WakeAudio {
             boolean missingOutput=verifyLocalOutput && shouldBeAudible && !hasLocalOutput();
             if(missingOutput){
                 if(noOutputSince<0)noOutputSince=now;
-                if(state==Result.WAITING && !retriedSilentPlayer && choice!=null && now-noOutputSince>=1000){
+                if(state==Result.WAITING && !retriedSilentPlayer && choice!=null && now-noOutputSince>=2500){
                     retrySilentSong(matched);
-                }else if(state==Result.MUSIC && now-noOutputSince>=3500){
+                }else if((state==Result.MUSIC || retriedSilentPlayer || choice==null) && now-noOutputSince>=3500){
                     fallback("Apple Musicの音声出力が止まりました");return;
                 }
             }else noOutputSince=-1;
@@ -414,7 +461,7 @@ final class WakeAudio {
                 // Device-wide audio can extend the bounded grace period, never establish playback.
                 boolean startingAudio=requestSent && !musicActiveAtStart && audio.isMusicActive();
                 long elapsed=now-(requestSent?sentAt:started);
-                long timeout=loading||startingAudio?LOAD_TIMEOUT:START_TIMEOUT;
+                long timeout=loading||startingAudio||(wokePlayer && controller==null)?LOAD_TIMEOUT:START_TIMEOUT;
                 // A verified song may begin just before the ordinary startup deadline.
                 if(selectedPlaying && !intro.open)timeout+=3000;
                 if(elapsed>=timeout){
@@ -431,6 +478,9 @@ final class WakeAudio {
                     }else if(elapsed>=(requestSent?SCREEN_RETRY_DELAY:2200)){
                         tryVisibleAlarm(now);
                     }
+                }
+                if(!resolving && !playing && !transition && retryRegisteredTrack(now,matched,playerState)){
+                    h.removeCallbacks(poll);h.postDelayed(poll,150);return;
                 }
             }else if(state==Result.MUSIC){
                 if(lostAt==0)lostAt=now;

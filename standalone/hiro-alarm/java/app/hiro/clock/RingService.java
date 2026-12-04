@@ -113,7 +113,7 @@ public final class RingService extends Service {
         if(!active(id,stamp) || current.playlist.isEmpty() || sound==null || sound.state!=WakeAudio.Result.TONE)return;
         sound.end();
         sound=new WakeAudio(this,current);
-        refreshNotification();sound.start();
+        refreshNotification();sound.start(true);
     }
     void finishAlarm(boolean snooze){
         if(current!=null)Timetable.finish(this,current.id,current.ringing,snooze,System.currentTimeMillis());sync();
