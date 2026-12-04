@@ -14,6 +14,7 @@ final class Countdown {
     static final String ID = "countdown";
     static final long MAX_DURATION = (100L * 3600 - 1) * 1000;
     static final int IDLE = 0, RUNNING = 1, PAUSED = 2, RINGING = 3;
+    private static boolean retryOccurrenceWrite;
     boolean vibrate, wakeScreen;
     int phase, boot;
     long duration, remaining, deadline, wallDeadline, generation, ringing, soundSince, soundDeadline, waitUntil;
@@ -75,9 +76,16 @@ final class Countdown {
             .putLong("ringing", ringing).putLong("waitUntil",waitUntil).putLong("soundSince", soundSince).putLong("soundDeadline", soundDeadline).putInt("boot", boot).commit();
     }
 
-    private void save(Context c) {
-        write(c);
+    private boolean saveOccurrence(Context c) {
+        retryOccurrenceWrite=!write(c) && !write(c);
+        if (retryOccurrenceWrite) {
+            Reconcile.retryLater(c);
+            // Android can change the in-process preferences even when disk commit fails.
+            Countdown live=read(c);
+            if (live.phase!=phase || live.generation!=generation || live.ringing!=ringing) return false;
+        }
         CountdownOverlay.sync(c, this);
+        return true;
     }
 
     static String format(long millis) {
@@ -122,7 +130,9 @@ final class Countdown {
     }
 
     boolean restart(Context c, long millis) {
-        if ((phase != RUNNING && phase != PAUSED) || millis < 1000 || millis > MAX_DURATION) return false;
+        if (phase != RUNNING && phase != PAUSED) return false;
+        if (phase == RUNNING && left() == 0) { requestExpiry(c); return false; }
+        if (millis < 1000 || millis > MAX_DURATION) return false;
         return scheduleRun(c, millis, millis);
     }
 
@@ -216,7 +226,7 @@ final class Countdown {
         Alarm occurrence=ringingAlarm();
         occurrence.rememberSoundClock(c,now,speaker);
         soundDeadline=occurrence.soundDeadline;waitUntil=occurrence.waitUntil;boot=occurrence.soundBoot;
-        save(c);
+        if (!saveOccurrence(c)) return false;
         cancel(c, alarmIntent(c));
         Timetable.notifyScreens(c,true);
         return true;
@@ -255,13 +265,18 @@ final class Countdown {
         phase = IDLE;
         ringing = 0;
         remaining = duration;
-        save(c);
+        if (!saveOccurrence(c)) return false;
         c.getSystemService(android.app.NotificationManager.class).cancel(TimerNotifications.FINISHED_ID);
         Timetable.notifyScreens(c,true);
         return true;
     }
 
     void reconcile(Context c, String action) {
+        if (retryOccurrenceWrite) {
+            // Persist the current state, including any replacement started before the retry.
+            if (!read(c).write(c)) throw new IllegalStateException("カウントダウンの保存を再試行します");
+            retryOccurrenceWrite=false;
+        }
         long now = System.currentTimeMillis(), elapsed = SystemClock.elapsedRealtime();
         if (phase == RINGING) {
             Alarm alarm = ringingAlarm();
@@ -292,6 +307,7 @@ final class Countdown {
         wallDeadline = now + (deadline - elapsed);
         remaining = Math.max(0,deadline-elapsed);
         schedule(c);
-        save(c);
+        if (!write(c) && !write(c)) throw new IllegalStateException("カウントダウンの復元を保存できませんでした");
+        CountdownOverlay.sync(c,this);
     }
 }

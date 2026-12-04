@@ -35,7 +35,11 @@ public final class RingService extends Service {
     final Runnable expire=()->{if(current!=null){Timetable.expire(this,current,System.currentTimeMillis());sync();}};
     static boolean speakerBusy(){return instance!=null && instance.current!=null;}
     static Alarm speakerBeforeDelivery(Context c,long now){
-        if(speakerBusy())return instance.current;
+        if(speakerBusy()){
+            Alarm current=instance.current;
+            Alarm live=Timetable.occurrence(c,current.id);
+            if(live!=null && live.ringing==current.ringing && Timetable.canResumeSound(c,live,now))return live;
+        }
         // A FIRE command can recreate the service before its old speaker has been restored.
         Alarm owner=null;
         List<Alarm> saved=Timetable.all(c);
@@ -78,14 +82,14 @@ public final class RingService extends Service {
         Countdown countdown=Countdown.read(this);
         Alarm timer=countdown.ringingAlarm();
         Alarm live=current==null?null:Timetable.occurrence(this,current.id);
-        if(live!=null && live.ringing==current.ringing){
+        long now=System.currentTimeMillis();
+        if(live!=null && live.ringing==current.ringing && Timetable.canResumeSound(this,live,now)){
             current.vibrate=live.vibrate;
             setVibrating(current.vibrate);
             showWaitingTimer(timer);
             return;
         }
         clean();
-        long now=System.currentTimeMillis();
         List<Alarm> alarms=Timetable.all(this);
         if(timer!=null)alarms.add(timer);
         for(java.util.Iterator<Alarm> it=alarms.iterator();it.hasNext();){
@@ -116,6 +120,10 @@ public final class RingService extends Service {
             waiting.rememberSoundClock(this,now,current);
             if(Countdown.ID.equals(waiting.id))Countdown.updateWait(this,waiting);else Timetable.store(this,waiting);
         }
+        // Promotion or service recovery can occur long after the screen-off delivery.
+        // Keep previously issued user controls valid, but do not automatically reopen
+        // the lockscreen UI over an already unlocked foreground app.
+        if(!isTimer && current.wakeScreen && !TimerNotifications.lockedOrAsleep(this))current.wakeScreen=false;
         try{
             lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"HiroAlarm:Ringing");
             lock.acquire(current.ringDuration()+2000);

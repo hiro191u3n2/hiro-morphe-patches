@@ -2,6 +2,8 @@ package app.hiro.clock;
 import android.app.*;
 import android.content.*;
 import android.os.*;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
 import android.view.Gravity;
 import android.widget.*;
 
@@ -18,7 +20,8 @@ public final class Editor extends Page {
         choice=a.choice;
         draft=b==null?java.util.UUID.randomUUID().toString():b.getString("draft");
         boolean missingChoice=false;
-        if(b!=null && b.containsKey("pendingChoice")){
+        // Older drafts of a typed playlist only contain the text. Its source is a name search.
+        if(b!=null && (b.containsKey("pendingChoice") || b.containsKey("playlist"))){
             if(!b.getBoolean("pendingChoice"))choice=null;
             else if(b.getBoolean("draftWriteFailed"))missingChoice=true;
             else try{
@@ -55,7 +58,8 @@ public final class Editor extends Page {
         wheels.addView(new Space(this),new LinearLayout.LayoutParams(0,1,9));
         space(8);body.addView(label("繰り返し",17,WHITE));
         LinearLayout days=new LinearLayout(this);body.addView(days,-1,-2);
-        int mask=b==null?a.days:b.getInt("days",a.days);
+        int mask=a.days;
+        if(b!=null && b.containsKey("days"))mask=mergeDays(a.days,b.getInt("days"),b.getInt("changedDays",127));
         for(int n=0;n<7;n++){
             LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);col.setGravity(Gravity.CENTER);
             days.addView(col,new LinearLayout.LayoutParams(0,-2,1));
@@ -96,10 +100,11 @@ public final class Editor extends Page {
             try{
                 WakeAudio.userPreview();
                 if(choice!=null && WakeAudio.hasAccess(this)){
-                    try{for(android.media.session.MediaController player:getSystemService(android.media.session.MediaSessionManager.class)
-                       .getActiveSessions(new ComponentName(this,PlaybackAccess.class))){
-                        if(AppleMusicRequest.PLAYER.equals(player.getPackageName()) && choice.sendId(player,0,true,()->true))return;
-                    }}catch(RuntimeException disconnected){/* Fall back to the selected song in Apple Music. */}
+                    try{
+                        if(previewOnHandset(getSystemService(MediaSessionManager.class)
+                                .getActiveSessions(new ComponentName(this,PlaybackAccess.class))))return;
+                    }catch(RuntimeException disconnected){/* The handset may still expose a media notification. */}
+                    if(previewOnHandset(PlaybackAccess.players()))return;
                 }
                 startActivity(choice==null?AppleMusicRequest.playlist(name):AppleMusicRequest.song(choice.tracks.get(0)));
             }
@@ -108,6 +113,15 @@ public final class Editor extends Page {
         if(id!=null)button("削除",false,()->new AlertDialog.Builder(this).setMessage(a.time()+" のアラームを削除しますか？")
                 .setNegativeButton("キャンセル",null).setPositiveButton("削除",(d,w)->{if(Timetable.delete(this,a))finish();}).show());
     }
+    private boolean previewOnHandset(java.util.List<MediaController> players){
+        for(MediaController player:players){
+            try{
+                if(AppleMusicRequest.PLAYER.equals(player.getPackageName()) && !AppleSessions.remote(player) &&
+                        choice.sendId(player,0,false,()->true))return true;
+            }catch(RuntimeException disconnected){/* Try the next available handset session. */}
+        }
+        return false;
+    }
     private void save(String id){
         if(isFinishing())return;
         boolean creating=id==null;
@@ -115,12 +129,16 @@ public final class Editor extends Page {
         if(latest==null){message("このアラームは削除されました");finish();return;}
         hours.clearFocus();minutes.clearFocus();
         if(creating || timeEdited()){latest.hour=hours.getValue();latest.minute=minutes.getValue();}
-        if(creating || mask()!=a.days)latest.days=mask();
+        int checkedDays=mask();
+        latest.days=mergeDays(latest.days,checkedDays,creating?127:checkedDays^a.days);
         if(creating || enabled.isChecked()!=a.enabled)latest.enabled=enabled.isChecked();
         if(creating || vibration.isChecked()!=a.vibrate)latest.vibrate=vibration.isChecked();
         if(creating || musicEdited()){latest.playlist=playlist.getText().toString().trim();latest.choice=choice;}
         if(!Timetable.save(this,latest))return;
         setResult(RESULT_OK,new Intent().putExtra("id",latest.id));finish();
+    }
+    private static int mergeDays(int latest,int checked,int changed){
+        return (latest & ~changed) | (checked & changed);
     }
     private boolean timeEdited(){return hours.getValue()!=a.hour || minutes.getValue()!=a.minute;}
     private boolean musicEdited(){return choice!=a.choice || !a.playlist.contentEquals(playlist.getText());}
@@ -140,7 +158,11 @@ public final class Editor extends Page {
         hours.clearFocus();minutes.clearFocus();
         boolean creating=getIntent().getStringExtra("id")==null;
         if(creating || timeEdited()){b.putInt("h",hours.getValue());b.putInt("m",minutes.getValue());}
-        if(creating || mask()!=a.days)b.putInt("days",mask());
+        int checkedDays=mask();
+        if(creating || checkedDays!=a.days){
+            b.putInt("days",checkedDays);
+            b.putInt("changedDays",creating?127:checkedDays^a.days);
+        }
         if(creating || vibration.isChecked()!=a.vibrate)b.putBoolean("vibrate",vibration.isChecked());
         if(creating || enabled.isChecked()!=a.enabled)b.putBoolean("on",enabled.isChecked());
         if(creating || musicEdited())b.putString("playlist",playlist.getText().toString());

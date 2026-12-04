@@ -55,13 +55,8 @@ public final class PlaybackAccess extends NotificationListenerService {
         }catch(RuntimeException unavailable){return false;}
     }
 
-    static MediaController player(){
-        if(listener==null)return null;
-        MediaController selected=null;
-        for(MediaController player:listener.players.values()){
-            if(AppleSessions.state(player)==android.media.session.PlaybackState.STATE_PLAYING)return player;
-            selected=player;
-        }
-        return selected;
+    static java.util.List<MediaController> players(){
+        if(listener==null || listener.players.isEmpty())return java.util.Collections.emptyList();
+        return new java.util.ArrayList<>(listener.players.values());
     }
 }

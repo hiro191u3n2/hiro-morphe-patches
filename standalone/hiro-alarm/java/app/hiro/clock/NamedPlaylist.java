@@ -63,7 +63,9 @@ final class NamedPlaylist {
     private void finish(MusicChoice choice){close();done.accept(choice);}
     void close(){
         ended=true;
-        if(subscribed!=null && browser.isConnected())browser.unsubscribe(subscribed);
-        subscribed=null;
+        String previous=subscribed;subscribed=null;
+        if(previous!=null)try{
+            if(browser.isConnected())browser.unsubscribe(previous);
+        }catch(RuntimeException disconnected){/* The player can disappear during a handoff. */}
     }
 }

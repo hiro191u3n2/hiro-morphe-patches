@@ -9,7 +9,7 @@ public final class Reconcile extends BroadcastReceiver {
     private static Context restoredApplication;
     private static final String RETRY_ACTION="retryAlarmRestoreAction";
     private static final String SYSTEM_RETRY="app.hiro.clock.RETRY_RESERVATIONS";
-    private static boolean systemRetryScheduled;
+    private static long systemRetryAt;
     static final String RESUME_RINGING="app.hiro.clock.RESUME_RINGING";
     private static final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
     private static final long FIRST_RETRY=5000;
@@ -28,14 +28,15 @@ public final class Reconcile extends BroadcastReceiver {
     }
     static void retryLater(Context c){
         restoredApplication=null;
-        if(!systemRetryScheduled){
-            try{
-                c.getSystemService(AlarmManager.class).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    android.os.SystemClock.elapsedRealtime()+retryDelay,systemRetry(c,Timetable.FLAGS));
-                systemRetryScheduled=true;
-            }catch(SecurityException | IllegalStateException refused){
-                android.util.Log.w("Reconcile","System retry unavailable",refused);
-            }
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(systemRetryAt==0 || (pendingRetry==null && systemRetryAt<=now))systemRetryAt=now+retryDelay;
+        // Reuse the intent and deadline. A retry that has already left Android's queue
+        // must not prevent another failed write from registering its recovery wake-up.
+        try{
+            c.getSystemService(AlarmManager.class).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                systemRetryAt,systemRetry(c,Timetable.FLAGS));
+        }catch(SecurityException | IllegalStateException refused){
+            android.util.Log.w("Reconcile","System retry unavailable",refused);
         }
         if(pendingRetry!=null)return;
         Context app=c.getApplicationContext();
@@ -60,7 +61,7 @@ public final class Reconcile extends BroadcastReceiver {
         if(restored){
             if(pendingRetry!=null){handler.removeCallbacks(pendingRetry);pendingRetry=null;}
             retryDelay=FIRST_RETRY;
-            systemRetryScheduled=false;
+            systemRetryAt=0;
             PendingIntent retry=systemRetry(c,PendingIntent.FLAG_NO_CREATE|PendingIntent.FLAG_IMMUTABLE);
             if(retry!=null){c.getSystemService(AlarmManager.class).cancel(retry);retry.cancel();}
             if(prefs.contains(RETRY_ACTION))prefs.edit().remove(RETRY_ACTION).apply();
@@ -74,7 +75,7 @@ public final class Reconcile extends BroadcastReceiver {
         String action=i.getAction();
         if (OLD_MINUTE_TICK.equals(action)) return;
         if(SYSTEM_RETRY.equals(action)){
-            systemRetryScheduled=false;
+            systemRetryAt=0;
             onOpen(c);
             return;
         }

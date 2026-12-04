@@ -170,15 +170,20 @@ final class MusicPicker {
     }
     static MediaController playingApple(Context c){
         if(!WakeAudio.hasAccess(c))return null;
+        List<MediaController> players=new ArrayList<>();
         try{
-            List<MediaController> all=c.getSystemService(MediaSessionManager.class).getActiveSessions(new ComponentName(c,PlaybackAccess.class));
-            for(MediaController player:all){
+            players.addAll(c.getSystemService(MediaSessionManager.class).getActiveSessions(new ComponentName(c,PlaybackAccess.class)));
+        }catch(RuntimeException disconnected){/* A notification can still expose the handset player. */}
+        players.addAll(PlaybackAccess.players());
+        MediaController cast=null;
+        for(MediaController player:players){
+            try{
                 if(!AppleMusicRequest.PLAYER.equals(player.getPackageName()) || AppleSessions.state(player)!=PlaybackState.STATE_PLAYING)continue;
-                return player;
-            }
-        }catch(RuntimeException disconnected){}
-        MediaController notified=PlaybackAccess.player();
-        return AppleSessions.state(notified)==PlaybackState.STATE_PLAYING?notified:null;
+                if(!AppleSessions.remote(player))return player;
+                if(cast==null)cast=player;
+            }catch(RuntimeException disconnected){/* The next session may still be connected. */}
+        }
+        return cast;
     }
     static MusicChoice currentTrack(Context c){
         MediaController player=playingApple(c);

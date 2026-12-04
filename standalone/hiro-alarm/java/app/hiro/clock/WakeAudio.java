@@ -42,6 +42,7 @@ final class WakeAudio {
     long launcherAt=-1, screenAttemptAt=-1;
     boolean retriedConnection;
     MediaBrowser browser;
+    private long browserStarted;
     MediaController controller,owned;
     MediaPlayer tone;
     Ringtone systemTone;
@@ -128,19 +129,21 @@ final class WakeAudio {
     private void retryConnection(long now){
         if(retriedConnection || now-started<(browser==null?3500:6500))return;
         retriedConnection=true;
-        if(browser!=null){
-            MediaBrowser old=browser;browser=null;
-            try{old.disconnect();}catch(RuntimeException unavailable){}
-        }
-        findBrowserServices();
+        if(services.isEmpty())findBrowserServices();
         connectNext();
     }
+    private void disconnectBrowser(){
+        MediaBrowser old=browser;browser=null;
+        if(resolver!=null){resolver.close();resolver=null;}
+        if(old!=null)try{old.disconnect();}catch(RuntimeException unavailable){}
+    }
     private void connectNext(){
+        disconnectBrowser();
         while(!services.isEmpty()){
             BrowserConnection callback=new BrowserConnection();
             try{
                 callback.client=new MediaBrowser(owner,services.removeFirst(),callback,null);
-                browser=callback.client;browser.connect();return;
+                browser=callback.client;browserStarted=SystemClock.elapsedRealtime();browser.connect();return;
             }catch(RuntimeException unavailable){browser=null;}
         }
         resolving=false;
@@ -157,6 +160,9 @@ final class WakeAudio {
                     resolver=new NamedPlaylist(client,playlist,found->{
                         if(browser!=client || state!=Result.WAITING)return;
                         resolving=false;
+                        if(found==null && !services.isEmpty()){
+                            connectNext();return;
+                        }
                         if(found!=null){
                             choice=found;
                             if(requestSent && !(isPlaying(controller) && selection(controller)>=0)){
@@ -339,7 +345,7 @@ final class WakeAudio {
         if(playback==PlaybackState.STATE_PLAYING && selection(controller)>=0)return;
         if(commandedSessions.contains(controller.getSessionToken())){
             if(state!=Result.WAITING || now-firstCommandAt<7000)return;
-            MediaController alternate=sessions.current(true,null,commandedSessions);
+            MediaController alternate=sessions.current(true,null,p->!commandedSessions.contains(p.getSessionToken()));
             if(alternate==null)return;
             if(AppleSessions.transitioning(AppleSessions.state(alternate)))return;
             controller=alternate;
@@ -389,7 +395,8 @@ final class WakeAudio {
         // Resolve the route again: a remote session can appear between polling and Stop.
         MediaController live=sessions.current(true,controller);
         if(live!=null){
-            if(sessions.attributable(live))pause(live);
+            // A targeted selection is cancelled by fallback/end on the identified player.
+            if(!requestSent && sessions.attributable(live))pause(live);
             return;
         }
         if(sessions.remotePlayerPresent)return;
@@ -486,7 +493,11 @@ final class WakeAudio {
     private void inspectSession(){
         long now=SystemClock.elapsedRealtime();
         MediaController preferred=owned!=null?owned:(requestSent?controller:null);
-        controller=sessions.current(requestSent,preferred);
+        controller=state==Result.TONE?playerForStop(preferred):sessions.current(requestSent,preferred);
+        if(state==Result.WAITING && choice==null && browser!=null && !services.isEmpty() &&
+                now-browserStarted>=5000 && !(isPlaying(controller) && selection(controller)>=0)){
+            connectNext();
+        }
         reconnectPlayer(now);
         if(controller==null && preparingSession!=null && now>=prepareDeadline)preparingSession=null;
         // Let name search proceed while a slow Apple library can still supply a saved track.
@@ -643,10 +654,25 @@ final class WakeAudio {
             c.getTransportControls().pause();
         }catch(RuntimeException disconnected){/* The route can change after the last sample. */}
     }
+    private boolean registeredSelection(MediaController player){
+        // Check the queue without attaching callbacks to a stopped alarm.
+        return (choice==null?selection(player):choice.startIndex(player,null))>=0;
+    }
+
+    private MediaController playerForStop(MediaController preferred){
+        return sessions.current(true,preferred,p->sessions.attributable(p) &&
+            (commandedSessions.contains(p.getSessionToken()) ||
+             (owned!=null && owned.getSessionToken().equals(p.getSessionToken())) ||
+             (isPlaying(p) && registeredSelection(p))));
+    }
+
     void fallback(String reason){
         if(state==Result.ENDED || state==Result.TONE)return;
         cancelWake();
-        if(requestSent && sessions.attributable(controller) && isPlaying(controller))pause(controller);
+        if(requestSent){
+            MediaController player=playerForStop(controller);
+            if(isPlaying(player))pause(player);
+        }
         volume.restore(AudioManager.STREAM_MUSIC);
         retryToneVolume=!volume.maximum(AudioManager.STREAM_ALARM);
         fallbackReason=reason;
@@ -691,7 +717,8 @@ final class WakeAudio {
     }
     private void checkToneOutput(){
         if(state!=Result.TONE)return;
-        if(retryToneVolume)retryToneVolume=!volume.maximum(AudioManager.STREAM_ALARM);
+        if(retryToneVolume || !volume.audible(AudioManager.STREAM_ALARM))
+            retryToneVolume=!volume.maximum(AudioManager.STREAM_ALARM);
         try{
             if((tone!=null && tone.isPlaying()) || (systemTone!=null && systemTone.isPlaying())){
                 scheduleToneCheck(3000);return;
@@ -730,8 +757,8 @@ final class WakeAudio {
         state=Result.ENDED;h.removeCallbacksAndMessages(null);
         cancelWake();
         if(requestSent){
-            MediaController live=sessions.current(true,owned);
-            MediaController target=sessions.attributable(live) && isPlaying(live)?live:owned;
+            MediaController live=playerForStop(owned!=null?owned:controller);
+            MediaController target=isPlaying(live)?live:owned;
             if(target==null)target=live;
             if(sessions.attributable(target))pause(target);
         }
@@ -740,21 +767,16 @@ final class WakeAudio {
         // Apple may publish a session just after the user stops a still-pending search.
         if(pending)pauseLateSession(lastStart);
         volume.restore();
-        if(resolver!=null)resolver.close();
-        if(browser!=null)try{browser.disconnect();}catch(RuntimeException ignored){}
+        disconnectBrowser();
     }
     private void pauseLateSession(long issuedAt){
         if(!sessions.access)return;
         h.postDelayed(new Runnable(){
             public void run(){
                 if(run!=generation || SystemClock.elapsedRealtime()-issuedAt>LOAD_TIMEOUT)return;
-                MediaController candidate=sessions.current(true,null);
-                if(sessions.attributable(candidate) && isPlaying(candidate)){
-                    // A manual selection on the same Apple player can start after dismissal.
-                    // Read the queue once without reopening the finished alarm's callback.
-                    int matched=choice==null?selection(candidate):choice.startIndex(candidate,null);
-                    if(matched>=0){pause(candidate);return;}
-                }
+                MediaController candidate=sessions.current(true,null,p->
+                    sessions.attributable(p) && isPlaying(p) && registeredSelection(p));
+                if(candidate!=null){pause(candidate);return;}
                 h.postDelayed(this,350);
             }
         },350);

@@ -16,6 +16,8 @@ final class Alarm {
     boolean enabled = true, vibrate = true;
     boolean wakeScreen; // Captured once when this occurrence fires.
     long due, ringing, lastRingToken, lastRegularSlot, switchRevision;
+    // Local civil date of the pending calendar reservation, absent from older records.
+    long bookedDay=Long.MIN_VALUE;
     // Monotonic deadline for a pending snooze on this boot.
     long snoozeDeadline;
     int snoozeBoot=-1;
@@ -123,7 +125,7 @@ final class Alarm {
     }
     String encode() {
         try { return new JSONObject().put("h",hour).put("m",minute).put("days",days)
-            .put("waitUntil",waitUntil).put("switchRevision",switchRevision).put("lastRingToken",lastRingToken).put("firedWall",firedWall).put("lastRegularSlot",lastRegularSlot)
+            .put("bookedDay",bookedDay).put("waitUntil",waitUntil).put("switchRevision",switchRevision).put("lastRingToken",lastRingToken).put("firedWall",firedWall).put("lastRegularSlot",lastRegularSlot)
             .put("vibrate",vibrate).put("enabled",enabled).put("due",due).put("ringing",ringing).put("soundSince",soundSince).put("soundDeadline",soundDeadline).put("soundBoot",soundBoot).put("wakeScreen",wakeScreen).put("snoozed",snoozeNumber>0).put("snoozeNumber",snoozeNumber).put("snoozeDeadline",snoozeDeadline).put("snoozeBoot",snoozeBoot)
             .put("playlist",playlist).put("choice",choice==null?null:choice.json()).toString(); }
         catch(JSONException e){ throw new IllegalStateException(e); }
@@ -134,7 +136,7 @@ final class Alarm {
         if(a.hour<0 || a.hour>23 || a.minute<0 || a.minute>59)throw new JSONException("Invalid alarm time");
         a.snoozeDeadline=j.optLong("snoozeDeadline");a.snoozeBoot=j.optInt("snoozeBoot",-1);
         a.soundDeadline=j.optLong("soundDeadline");a.soundBoot=j.optInt("soundBoot",-1);
-        a.waitUntil=j.optLong("waitUntil");
+        a.waitUntil=j.optLong("waitUntil");a.bookedDay=j.optLong("bookedDay",Long.MIN_VALUE);
         a.wakeScreen=j.optBoolean("wakeScreen",false);
         a.snoozeNumber=Math.max(0,Math.min(SNOOZE_LIMIT,j.optInt("snoozeNumber",j.optBoolean("snoozed")?1:0)));
         a.vibrate=j.optBoolean("vibrate",true);
@@ -145,7 +147,11 @@ final class Alarm {
         a.firedWall=j.optLong("firedWall");
         a.lastRegularSlot=j.optLong("lastRegularSlot",a.snoozeNumber==0?a.firedAt():0);
         a.playlist=j.optString("playlist","");
-        try{a.choice=MusicChoice.parse(j.optJSONObject("choice"));}
+        try{
+            a.choice=MusicChoice.parse(j.optJSONObject("choice"));
+            // Older editors could pair newly typed text with another edit's pinned song.
+            if(a.choice!=null && !MusicChoice.sameLabel(a.playlist.trim(),a.choice.label.trim()))a.choice=null;
+        }
         catch(JSONException | IllegalArgumentException invalidSelection){a.playlist="";}
         return a;
     }

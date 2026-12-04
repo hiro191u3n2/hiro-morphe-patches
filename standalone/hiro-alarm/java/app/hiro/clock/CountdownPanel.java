@@ -130,7 +130,9 @@ final class CountdownPanel {
         LinearLayout actions = row();
         if (timer.phase == Countdown.RINGING) {
             addButton(actions, "停止", true, () -> {
-                Countdown.read(page).dismiss(page, next.ringing);
+                Countdown active=Countdown.read(page);
+                if (active.phase==Countdown.RINGING && active.ringing==next.ringing && !active.dismiss(page,next.ringing))
+                    page.message("停止を保存できませんでした");
                 refresh(true);
             });
         } else {
@@ -159,7 +161,8 @@ final class CountdownPanel {
         if (!matches(active,shown)) { refresh(true); return; }
         try {
             if (!active.restart(page, draft())) {
-                page.message("1秒以上の時間を指定してください");
+                page.message(active.phase==Countdown.RUNNING && active.left()==0 ?
+                        "時間になりました。停止してから新しいタイマーを開始してください" : "1秒以上の時間を指定してください");
                 return;
             }
         } catch (SecurityException | IllegalStateException denied) {

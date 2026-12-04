@@ -59,6 +59,11 @@ final class AppleSessions {
             || state == PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM;
     }
 
+    static boolean remote(MediaController player){
+        MediaController.PlaybackInfo route=player.getPlaybackInfo();
+        return route!=null && route.getPlaybackType()==MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE;
+    }
+
     static int state(MediaController c) {
         try {
             PlaybackState s = c == null ? null : c.getPlaybackState();
@@ -75,10 +80,10 @@ final class AppleSessions {
     }
 
     MediaController current(boolean requested, MediaController preferred) {
-        return current(requested,preferred,java.util.Collections.emptySet());
+        return current(requested,preferred,null);
     }
 
-    MediaController current(boolean requested, MediaController preferred, java.util.Set<MediaSession.Token> excluded) {
+    MediaController current(boolean requested, MediaController preferred, java.util.function.Predicate<MediaController> eligible) {
         ArrayList<MediaController> players = new ArrayList<>();
         long now=SystemClock.elapsedRealtime();
         if(!access && now>=nextAccessCheck){
@@ -102,21 +107,20 @@ final class AppleSessions {
             }
         }
         if (browserPlayer != null) players.add(browserPlayer);
-        MediaController notificationPlayer=PlaybackAccess.player();
-        if(notificationPlayer!=null && WakeAudio.hasAccess(service))players.add(notificationPlayer);
+        // A playing cast notification and a paused handset can coexist when active sessions are unavailable.
+        java.util.List<MediaController> posted=PlaybackAccess.players();
+        if(!posted.isEmpty() && WakeAudio.hasAccess(service))players.addAll(posted);
         remotePlayerPresent=false;
         int bestRank = -1;
         MediaController best = null;
         for (MediaController player : players) {
             try {
                 if (!AppleMusicRequest.PLAYER.equals(player.getPackageName())) continue;
-                MediaController.PlaybackInfo output=player.getPlaybackInfo();
-                if(output!=null && output.getPlaybackType()==MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE){
+                if(remote(player)){
                     remotePlayerPresent=true;
                     continue;
                 }
                 MediaSession.Token token = player.getSessionToken();
-                if(excluded.contains(token))continue;
                 PlaybackState s = player.getPlaybackState();
                 int state = s == null ? PlaybackState.STATE_NONE : s.getState();
                 if (!requested && state == PlaybackState.STATE_PLAYING) {
@@ -125,6 +129,7 @@ final class AppleSessions {
                     if (state != PlaybackState.STATE_PLAYING || alreadyPlaying.get(token).changed(new Track(player, s)))
                         alreadyPlaying.remove(token);
                 }
+                if(eligible!=null && !eligible.test(player))continue;
                 int rank = 0;
                 if (state == PlaybackState.STATE_PLAYING) rank = attributable(player) ? 6 : 2;
                 else if (transitioning(state)) rank = 4;

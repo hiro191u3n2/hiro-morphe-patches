@@ -1,6 +1,7 @@
 package app.hiro.clock;
 
 import android.app.Service;
+import android.app.AppOpsManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -31,6 +32,10 @@ public final class CountdownOverlay extends Service {
     private static CountdownOverlay active;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::updateDisplay;
+    private final AppOpsManager.OnOpChangedListener permissionChange=(op,pkg)->handler.post(()->{
+        if (active==this && !enabled(this)) finishDisplay();
+    });
+    private boolean watchingPermission;
     private long deadline;
     private WindowManager windows;
     private LinearLayout pill;
@@ -64,6 +69,13 @@ public final class CountdownOverlay extends Service {
         IntentFilter events = new IntentFilter(Intent.ACTION_SCREEN_ON);
         events.addAction(Intent.ACTION_SCREEN_OFF);
         registerReceiver(screen, events, RECEIVER_NOT_EXPORTED);
+        try {
+            getSystemService(AppOpsManager.class).startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
+                    getPackageName(),permissionChange);
+            watchingPermission=true;
+        } catch (RuntimeException unavailable) {
+            android.util.Log.w("CountdownOverlay","Overlay permission listener unavailable",unavailable);
+        }
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -89,6 +101,7 @@ public final class CountdownOverlay extends Service {
     private void updateDisplay() {
         handler.removeCallbacks(tick);
         if (active != this) return;
+        if (!watchingPermission && !enabled(this)) { finishDisplay(); return; }
         long left = deadline - SystemClock.elapsedRealtime();
         if (left <= 0) {
             finishDisplay();
@@ -193,6 +206,7 @@ public final class CountdownOverlay extends Service {
 
     @Override public void onDestroy() {
         if (active == this) active = null;
+        if (watchingPermission) getSystemService(AppOpsManager.class).stopWatchingMode(permissionChange);
         unregisterReceiver(screen);
         removeWindow();
         super.onDestroy();

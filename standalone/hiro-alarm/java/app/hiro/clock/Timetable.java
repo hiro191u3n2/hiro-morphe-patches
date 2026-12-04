@@ -41,7 +41,16 @@ final class Timetable {
         }
         list.sort(Comparator.comparingInt((Alarm a)->a.hour*60+a.minute).thenComparing(a->a.id));return list;
     }
-    static void store(Context c,Alarm a) {prefs(c).edit().putString("alarm."+a.id,a.encode()).commit();}
+    private static boolean alarmWritePending;
+    static void store(Context c,Alarm a) {
+        SharedPreferences storage=prefs(c);
+        String key="alarm."+a.id,value=a.encode();
+        if(storage.edit().putString(key,value).commit()){alarmWritePending=false;return;}
+        // A failed commit already changed the process' copy. Retry the disk write while
+        // the occurrence and its new Android reservation are still in this process.
+        alarmWritePending=!storage.edit().putString(key,value).commit();
+        if(alarmWritePending)Reconcile.retryLater(c);
+    }
     static Intent identity(Context c,Class<?> cls,String action,String id,long stamp){
         Uri uri=new Uri.Builder().scheme("hiroalarm").authority("local").appendPath(id).appendPath(Long.toString(stamp)).build();
         return new Intent(c,cls).setAction(action).setData(uri).putExtra("id",id).putExtra("stamp",stamp);
@@ -63,6 +72,10 @@ final class Timetable {
     }
     private static void register(Context c,Alarm a) {
         if(a.enabled && a.due>0) {
+            if(a.snoozeNumber==0 && a.due%60000==0){
+                ZoneId zone=ZoneId.systemDefault();
+                if(matchesLocalSlot(a,zone))a.bookedDay=Instant.ofEpochMilli(a.due).atZone(zone).toLocalDate().toEpochDay();
+            }
             AlarmManager manager=c.getSystemService(AlarmManager.class);
             manager.setAlarmClock(new AlarmManager.AlarmClockInfo(a.due,editor(c,a.id)),operation(c,a));
         }
@@ -136,8 +149,7 @@ final class Timetable {
         if(a.snoozeNumber==0 && stamp%60000==0){
             ZoneId zone=ZoneId.systemDefault();
             if(!matchesLocalSlot(a,zone)){
-                a.due=a.next(Instant.ofEpochMilli(now),zone);
-                installContinuation(c,a);cancel(c,id,stamp);changed(c);return false;
+                rebookMovedAlarm(c,a,zone,now);changed(c);return false;
             }
         }
         if(now+1000<stamp){installContinuation(c,a);return false;}
@@ -245,7 +257,10 @@ final class Timetable {
                 restored=false;android.util.Log.w("Timetable","Alarm re-registration deferred",refused);
             }
         }
-        changed(c);return restored;
+        // A synchronous commit flushes the current preferences generation, including any
+        // pending stop, without replaying a stale copy over later edits.
+        if(alarmWritePending)alarmWritePending=!prefs(c).edit().commit();
+        changed(c);return restored && !alarmWritePending;
     }
     static boolean reconcileAlarm(Context c,Alarm a,String action,long now){
         boolean zoneChange=Intent.ACTION_TIMEZONE_CHANGED.equals(action);
@@ -272,8 +287,9 @@ final class Timetable {
         ZoneId zone=ZoneId.systemDefault();
         // User-set times are whole minutes. Older versions could also store an immediate recovery wake.
         boolean calendarSlot=a.due>0 && a.due%60000==0;
+        if(calendarSlot && !matchesLocalSlot(a,zone))return rebookMovedAlarm(c,a,zone,now);
         if(a.due>0 && a.due<=now){
-            boolean dueLocally=calendarSlot?matchesLocalSlot(a,zone):!zoneChange;
+            boolean dueLocally=calendarSlot || !zoneChange;
             if(dueLocally && now-a.due<MAX_RING){install(c,a);return true;}
             if(a.days!=0 && !zoneChange && calendarSlot && now-a.due>=MAX_RING){
                 // A shutdown can span several scheduled days. Recover the most recent eligible slot.
@@ -292,6 +308,25 @@ final class Timetable {
         long old=a.due;
         if(calendarSlot || wallClockChange || a.due<=now)a.due=a.next(Instant.ofEpochMilli(now),zone);
         return replaceCalendarReservation(c,a,old);
+    }
+    private static boolean rebookMovedAlarm(Context c,Alarm a,ZoneId zone,long now){
+        long old=a.due;
+        long recent=a.next(Instant.ofEpochMilli(now-MAX_RING),zone);
+        a.due=recent<=now && !eligibleMovedDate(a,recent,zone) ? a.next(Instant.ofEpochMilli(now),zone) : recent;
+        return replaceCalendarReservation(c,a,old);
+    }
+    private static boolean eligibleMovedDate(Alarm a,long recent,ZoneId zone){
+        LocalDate localDay=Instant.ofEpochMilli(recent).atZone(zone).toLocalDate();
+        if(a.bookedDay!=Long.MIN_VALUE)return localDay.toEpochDay()>=a.bookedDay;
+        // Older records only have an instant. If a later booked date was possible in an
+        // original zone, retain that future date instead of sounding an unarmed local slot.
+        Instant old=Instant.ofEpochMilli(a.due);
+        if(!old.atOffset(ZoneOffset.MAX).toLocalDate().isAfter(localDay))return true;
+        for(String name:ZoneId.getAvailableZoneIds()){
+            ZoneId possible=ZoneId.of(name);
+            if(old.atZone(possible).toLocalDate().isAfter(localDay) && matchesLocalSlot(a,possible))return false;
+        }
+        return true;
     }
     private static boolean replaceCalendarReservation(Context c,Alarm a,long old){
         // Persist the intended local slot even if Android cannot register it until after it is due.

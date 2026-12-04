@@ -197,6 +197,18 @@ public class AlarmReliabilityTest {
                         }
                         break;
                     case 2:
+                        if(phase==Countdown.RUNNING && remaining==0){
+                            var requests=Shadows.shadowOf(RuntimeEnvironment.getApplication());
+                            while(requests.getNextStartedService()!=null){ /* Earlier steps may also have requested expiry. */ }
+                            assertFalse(where,app.restart(context,ms));
+                            Intent expiry=requests.getNextStartedService();
+                            assertNotNull(where,expiry);
+                            assertEquals(where,RingService.class.getName(),expiry.getComponent().getClassName());
+                            assertEquals(where,Timetable.FIRE,expiry.getAction());
+                            assertEquals(where,Countdown.ID,expiry.getStringExtra("id"));
+                            assertEquals(where,token,expiry.getLongExtra("stamp",-1));
+                            break;
+                        }
                         boolean canRestart=phase==Countdown.RUNNING || phase==Countdown.PAUSED;
                         if(canRestart && refuse){
                             assertThrows(where,IllegalStateException.class,()->app.restart(refuseNextWrite("countdown"),ms));
@@ -803,6 +815,280 @@ public class AlarmReliabilityTest {
                 .putLong("soundDeadline",a.soundDeadline).putInt("boot",boot).commit();
         }else Timetable.store(context,a);
         return a;
+    }
+
+
+    @Test public void restartAtTheDeadlinePreservesTheOriginalTimerUntilItRings(){
+        for(int delta:new int[]{0,1,800}){
+            Countdown timer=Countdown.read(context);
+            assertTrue(timer.start(context,1000));
+            long generation=timer.generation;
+            ShadowSystemClock.advanceBy(Duration.ofMillis(1000+delta));
+            assertFalse(Countdown.read(context).restart(context,60000));
+            Countdown due=Countdown.read(context);
+            assertEquals(generation,due.generation);
+            assertEquals(0,due.left());
+            assertTrue(due.fire(context,generation,System.currentTimeMillis()));
+            assertTrue(Countdown.read(context).dismiss(context,generation));
+        }
+    }
+
+    @Test public void restartOneMillisecondBeforeDeadlineStillReplacesTheOldTimer(){
+        Countdown timer=Countdown.read(context);
+        assertTrue(timer.start(context,1000));
+        long oldGeneration=timer.generation;
+        ShadowSystemClock.advanceBy(Duration.ofMillis(999));
+        assertTrue(Countdown.read(context).restart(context,60000));
+        Countdown replacement=Countdown.read(context);
+        assertTrue(replacement.generation>oldGeneration);
+        assertFalse(replacement.fire(context,oldGeneration,System.currentTimeMillis()));
+        assertEquals(60000,replacement.left());
+    }
+
+    private static class FailedTimerWrites extends android.content.ContextWrapper {
+        boolean applyInMemory;
+        int successfulCommits;
+        final java.util.concurrent.atomic.AtomicInteger refused=new java.util.concurrent.atomic.AtomicInteger();
+        FailedTimerWrites(Context base,int remaining){
+            super(base);refused.set(remaining);
+        }
+        @Override public Context createDeviceProtectedStorageContext(){
+            return new android.content.ContextWrapper(super.createDeviceProtectedStorageContext()){
+                @Override public SharedPreferences getSharedPreferences(String name,int mode){
+                    SharedPreferences delegate=super.getSharedPreferences(name,mode);
+                    if(!"countdown".equals(name))return delegate;
+                    return (SharedPreferences)java.lang.reflect.Proxy.newProxyInstance(getClassLoader(),
+                        new Class<?>[]{SharedPreferences.class},(proxy,method,args)->{
+                            if(!"edit".equals(method.getName()))return method.invoke(delegate,args);
+                            SharedPreferences.Editor editor=delegate.edit();
+                            return java.lang.reflect.Proxy.newProxyInstance(getClassLoader(),
+                                new Class<?>[]{SharedPreferences.Editor.class},(wrapped,edit,values)->{
+                                    if("commit".equals(edit.getName())){
+                                        if(refused.getAndUpdate(n->Math.max(0,n-1))>0){
+                                            if(applyInMemory)edit.invoke(editor,values);
+                                            return false;
+                                        }
+                                        successfulCommits++;
+                                    }
+                                    Object result=edit.invoke(editor,values);
+                                    return result==editor?wrapped:result;
+                                });
+                        });
+                }
+            };
+        }
+    }
+
+    @Test public void failedFirstWriteOnExpiryStillDeliversARecoverableTimer(){
+        Countdown first=Countdown.read(context);
+        assertTrue(first.start(context,1000));
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1));
+        FailedTimerWrites failure=new FailedTimerWrites(context,1);
+        assertTrue(Countdown.read(failure).fire(failure,first.generation,System.currentTimeMillis()));
+        assertEquals(0,failure.refused.get());
+        Countdown restored=Countdown.read(context);
+        assertEquals(Countdown.RINGING,restored.phase);
+        assertNotNull(restored.ringingAlarm());
+        assertTrue(restored.dismiss(context,first.generation));
+    }
+
+    @Test public void failedFirstWriteOnStopCannotLeaveARecoverableRingingTimer(){
+        Countdown first=Countdown.read(context);
+        assertTrue(first.start(context,1000));
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1));
+        assertTrue(first.fire(context,first.generation,System.currentTimeMillis()));
+        FailedTimerWrites failure=new FailedTimerWrites(context,1);
+        assertTrue(Countdown.read(failure).dismiss(failure,first.generation));
+        assertEquals(0,failure.refused.get());
+        assertEquals(Countdown.IDLE,Countdown.read(context).phase);
+        assertEquals(1000,Countdown.read(context).remaining);
+        assertNull(Countdown.read(context).ringingAlarm());
+    }
+
+    @Test public void repeatedlyRejectedExpiryWriteRecoversWithTheSameTimerGeneration(){
+        Countdown first=Countdown.read(context);
+        assertTrue(first.start(context,1000));
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1));
+        FailedTimerWrites failure=new FailedTimerWrites(context,2);
+        Intent firstDue=consumeTimerReservation(context,Timetable.FIRE);
+        assertEquals(first.generation,firstDue.getLongExtra("stamp",-1));
+        assertFalse(Timetable.fire(failure,Countdown.ID,first.generation,System.currentTimeMillis()));
+        Countdown pending=Countdown.read(context);
+        assertEquals(Countdown.RUNNING,pending.phase);
+        assertEquals(first.generation,pending.generation);
+        new Reconcile().onReceive(context,consumeTimerReservation(context,"app.hiro.clock.RETRY_RESERVATIONS"));
+        Intent due=consumeTimerReservation(context,Timetable.FIRE);
+        assertEquals(first.generation,due.getLongExtra("stamp",-1));
+        assertTrue(Timetable.fire(context,Countdown.ID,due.getLongExtra("stamp",-1),System.currentTimeMillis()));
+        FailedTimerWrites blockedStop=new FailedTimerWrites(context,2);
+        assertFalse(Countdown.read(blockedStop).dismiss(blockedStop,first.generation));
+        Countdown ringing=Countdown.read(context);
+        assertEquals(Countdown.RINGING,ringing.phase);
+        assertTrue(ringing.dismiss(context,first.generation));
+        new Reconcile().onReceive(context,consumeTimerReservation(context,"app.hiro.clock.RETRY_RESERVATIONS"));
+    }
+
+    @Test public void memoryOnlyStopIsPersistedOnRetryWithoutRevivingThePreviousRun(){
+        Countdown first=Countdown.read(context);assertTrue(first.start(context,1000));
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1));
+        assertTrue(first.fire(context,first.generation,System.currentTimeMillis()));
+        FailedTimerWrites blocked=new FailedTimerWrites(context,2);blocked.applyInMemory=true;
+        assertTrue(Countdown.read(blocked).dismiss(blocked,first.generation));
+        assertEquals(Countdown.IDLE,Countdown.read(context).phase);
+        assertEquals(0,blocked.successfulCommits);
+        new Reconcile().onReceive(blocked,consumeTimerReservation(blocked,"app.hiro.clock.RETRY_RESERVATIONS"));
+        assertTrue(blocked.successfulCommits>0);
+        assertEquals(Countdown.IDLE,Countdown.read(context).phase);
+        assertNull(Countdown.read(context).ringingAlarm());
+    }
+
+
+    private Intent consumeTimerReservation(Context c,String action){
+        AlarmManager manager=c.getSystemService(AlarmManager.class);
+        for(var booking:Shadows.shadowOf(manager).getScheduledAlarms()){
+            if(booking.operation==null)continue;
+            Intent event=Shadows.shadowOf(booking.operation).getSavedIntent();
+            if(action.equals(event.getAction()) && (!Timetable.FIRE.equals(action) || Countdown.ID.equals(event.getStringExtra("id")))){
+                manager.cancel(booking.operation);
+                return event;
+            }
+        }
+        throw new AssertionError("Missing timer reservation for "+action);
+    }
+
+    @Test public void lateOldFireAtTheNewLocalAlarmTimeStillDeliversTheAlarmOnce(){
+        checkMovedAlarm("Asia/Tokyo","Asia/Singapore",true,false);
+        checkMovedAlarm("Asia/Kathmandu","Asia/Kolkata",true,true);
+    }
+
+    @Test public void timezoneBroadcastAndColdOpenRecoverTheSameRecentLocalAlarm(){
+        checkMovedAlarm("Asia/Tokyo","Asia/Singapore",false,true);
+        checkMovedAlarm("Asia/Singapore","Asia/Tokyo",false,false);
+        checkMovedAlarm("Asia/Kolkata","Asia/Kathmandu",false,true);
+    }
+
+    private void checkMovedAlarm(String before,String after,boolean oldFireFirst,boolean legacy){
+        long target=System.currentTimeMillis()/60000*60000;
+        ZoneId destination=ZoneId.of(after),origin=ZoneId.of(before);
+        LocalDateTime intended=Instant.ofEpochMilli(target).atZone(destination).toLocalDateTime();
+        long old=intended.atZone(origin).toInstant().toEpochMilli();
+        for(String action:new String[]{Intent.ACTION_TIMEZONE_CHANGED,null}){
+            for(int days:new int[]{0,127})for(long delay:new long[]{0,2000,Timetable.MAX_RING-1,Timetable.MAX_RING}){
+                TimeZone.setDefault(TimeZone.getTimeZone(before));
+                Alarm a=weekly("local-slot",old,days);
+                Timetable.install(context,a);
+                if(legacy){
+                    String key="alarm."+a.id;
+                    try{
+                        org.json.JSONObject record=new org.json.JSONObject(Timetable.prefs(context).getString(key,null));
+                        record.remove("bookedDay");
+                        Timetable.prefs(context).edit().putString(key,record.toString()).commit();
+                    }catch(org.json.JSONException error){throw new AssertionError(error);}
+                }
+                TimeZone.setDefault(TimeZone.getTimeZone(after));
+                long now=target+delay;
+                if(oldFireFirst){
+                    Timetable.cancel(context,a);
+                    assertFalse(Timetable.fire(context,a.id,old,now));
+                }else{
+                    assertTrue(Timetable.reconcileAlarm(context,Timetable.load(context,a.id),action,now));
+                }
+                Alarm saved=Timetable.load(context,a.id);
+                long expected=delay<Timetable.MAX_RING?target:target+86400000L;
+                assertEquals(before+" to "+after+" days="+days+" delay="+delay+" action="+action,expected,saved.due);
+                assertEquals(expected,context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+                assertFalse(Timetable.fire(context,a.id,old,now));
+                if(delay<Timetable.MAX_RING){
+                    assertTrue(Timetable.fire(context,a.id,target,now));
+                    assertFalse(Timetable.fire(context,a.id,target,now));
+                }
+                Timetable.cancel(context,saved);
+                Timetable.delete(context,Timetable.load(context,a.id));
+            }
+        }
+    }
+
+    @Test public void timezoneChangeJustAfterTodaysTimeDoesNotPreemptTomorrowsAlarm(){
+        long recent=System.currentTimeMillis()/60000*60000;
+        for(boolean legacy:new boolean[]{false,true}){
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"));
+            ZoneId destination=ZoneId.of("Asia/Singapore");
+            LocalDateTime tomorrow=Instant.ofEpochMilli(recent).atZone(destination).toLocalDateTime().plusDays(1);
+            long old=tomorrow.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+            Alarm a=weekly("tomorrows-alarm",old,0);
+            if(legacy)Timetable.store(context,a);else Timetable.install(context,a);
+            TimeZone.setDefault(TimeZone.getTimeZone(destination));
+            assertTrue(Timetable.reconcileAlarm(context,Timetable.load(context,a.id),Intent.ACTION_TIMEZONE_CHANGED,recent+2000));
+            assertEquals(tomorrow.atZone(destination).toInstant().toEpochMilli(),Timetable.load(context,a.id).due);
+            Timetable.delete(context,Timetable.load(context,a.id));
+        }
+    }
+
+    @Test public void transientWriteFailureDoesNotResurrectStoppedAlarmOnProcessRestart() throws Exception {
+        checkDurableStop(1);
+    }
+
+    @Test public void repeatedWriteFailureSchedulesAnotherAttemptToPersistTheStop() throws Exception {
+        checkDurableStop(2);
+    }
+
+    private void checkDurableStop(int failures) throws Exception {
+        long now=System.currentTimeMillis();
+        Alarm a=weekly("durable-stop",now/60000*60000,0);
+        Timetable.install(context,a);Timetable.cancel(context,a);
+        assertTrue(Timetable.fire(context,a.id,a.due,now));
+        String key="alarm."+a.id;
+        SharedPreferences records=Timetable.prefs(context);
+        java.io.File file=org.robolectric.util.ReflectionHelpers.getField(records,"mFile");
+        java.util.concurrent.atomic.AtomicInteger remaining=new java.util.concurrent.atomic.AtomicInteger(failures);
+        // Interrupt only the backup-rename step of Android's actual atomic XML writer.
+        java.io.File failing=new java.io.File(file.getPath()){
+            @Override public boolean renameTo(java.io.File target){
+                return remaining.getAndDecrement()<=0 && super.renameTo(target);
+            }
+        };
+        org.robolectric.util.ReflectionHelpers.setField(records,"mFile",failing);
+        try{
+            long ringing=Timetable.load(context,a.id).ringing;
+            assertTrue(Timetable.finish(context,a.id,ringing,false,now));
+            Alarm stopped=Timetable.load(context,a.id);
+            assertEquals(0,stopped.ringing);
+            if(failures>1){
+                var bookings=Shadows.shadowOf(context.getSystemService(AlarmManager.class)).getScheduledAlarms();
+                assertTrue("system retry after repeated write failures",bookings.stream().anyMatch(item ->
+                    item.operation!=null && "app.hiro.clock.RETRY_RESERVATIONS".equals(Shadows.shadowOf(item.operation).getSavedIntent().getAction())));
+                new Reconcile().onReceive(context,new Intent("app.hiro.clock.RETRY_RESERVATIONS"));
+            }
+            // A fresh SharedPreferences instance reads only what actually reached disk.
+            SharedPreferences fresh=(SharedPreferences)org.robolectric.util.ReflectionHelpers.callConstructor(
+                records.getClass(),
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(java.io.File.class,file),
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class,0));
+            Alarm restarted=Alarm.decode(a.id,fresh.getString(key,null));
+            assertEquals("the dismissed occurrence must stay stopped",0,restarted.ringing);
+            assertEquals(1,restarted.snoozeNumber);
+            assertEquals(stopped.due,restarted.due);
+            assertEquals(stopped.due,context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+        }finally{org.robolectric.util.ReflectionHelpers.setField(records,"mFile",file);}
+    }
+
+
+    @Test public void rearmingALostRecoveryReservationKeepsItsOriginalDeadline(){
+        Reconcile receiver=new Reconcile();
+        receiver.onReceive(context,new Intent("app.hiro.clock.RETRY_RESERVATIONS"));
+        AlarmManager manager=context.getSystemService(AlarmManager.class);
+        var system=Shadows.shadowOf(manager);
+        Reconcile.retryLater(context);
+        var first=system.getScheduledAlarms().stream().filter(row->row.operation!=null &&
+                "app.hiro.clock.RETRY_RESERVATIONS".equals(Shadows.shadowOf(row.operation).getSavedIntent().getAction()))
+                .findFirst().orElseThrow();
+        ShadowSystemClock.advanceBy(Duration.ofMillis(1500));
+        manager.cancel(first.operation);
+        Reconcile.retryLater(context);
+        var pending=system.getScheduledAlarms().stream().filter(row->row.operation!=null &&
+                "app.hiro.clock.RETRY_RESERVATIONS".equals(Shadows.shadowOf(row.operation).getSavedIntent().getAction())).toList();
+        assertEquals(1,pending.size());assertEquals(first.getTriggerAtMs(),pending.get(0).getTriggerAtMs());
+        receiver.onReceive(context,consumeTimerReservation(context,"app.hiro.clock.RETRY_RESERVATIONS"));
     }
 
 }

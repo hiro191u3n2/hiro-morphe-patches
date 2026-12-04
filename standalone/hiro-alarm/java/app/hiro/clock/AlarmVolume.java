@@ -3,12 +3,17 @@ package app.hiro.clock;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.media.AudioManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.SparseArray;
 
 /** Keep the pre-alarm volume across retries and process restarts. */
 final class AlarmVolume {
     private static final int MUSIC = AudioManager.STREAM_MUSIC;
     private static final int QUIET_FLAGS = AudioManager.FLAG_REMOVE_SOUND_AND_VIBRATE;
     private static final int FADE_STEPS = 5;
+    private static final Handler handler=new Handler(Looper.getMainLooper());
+    private static final SparseArray<Runnable> pendingRestores=new SparseArray<>(2);
     private final SharedPreferences prefs;
     private final AudioManager audio;
     private int musicStep;
@@ -18,7 +23,16 @@ final class AlarmVolume {
         audio=c.getSystemService(AudioManager.class);
     }
 
+    private static void cancelRestore(int stream){
+        Runnable previous=pendingRestores.get(stream);
+        if(previous!=null){
+            handler.removeCallbacks(previous);
+            pendingRestores.remove(stream);
+        }
+    }
+
     private boolean remember(int stream){
+        cancelRestore(stream);
         String key=Integer.toString(stream);
         if(prefs.contains(key))return true;
         if(prefs.edit().putInt(key,audio.getStreamVolume(stream))
@@ -42,7 +56,7 @@ final class AlarmVolume {
         try{
             boolean muted=audio.isStreamMute(MUSIC);
             int level=audio.getStreamVolume(MUSIC);
-            if(muted && level==0)return true;
+            if(muted && level==0){cancelRestore(MUSIC);return true;}
             if(audio.isVolumeFixed() || !remember(MUSIC))return muted;
             if(level!=0)audio.setStreamVolume(MUSIC,0,QUIET_FLAGS);
             // The rounded media index can already be zero on a fine-volume output route.
@@ -72,16 +86,24 @@ final class AlarmVolume {
             audio.adjustStreamVolume(stream,AudioManager.ADJUST_UNMUTE,QUIET_FLAGS);
     }
 
+    boolean audible(int stream){
+        try{return audio.getStreamVolume(stream)>0 && !audio.isStreamMute(stream);}
+        catch(RuntimeException unavailable){return false;}
+    }
+
     boolean maximum(int stream){
         try{
             if(audio.isVolumeFixed())return true;
             if(!remember(stream))return false;
             setAudibleLevel(stream,audio.getStreamMaxVolume(stream));
-            return audio.getStreamVolume(stream)>0 && !audio.isStreamMute(stream);
+            return audible(stream);
         }catch(RuntimeException unavailable){return false;}
     }
 
-    void restore(int stream){
+    void restore(int stream){restore(stream,0);}
+
+    private void restore(int stream,int attempt){
+        cancelRestore(stream);
         if(stream==MUSIC)musicStep=0;
         String key=Integer.toString(stream);
         if(!prefs.contains(key))return;
@@ -100,8 +122,17 @@ final class AlarmVolume {
                 audio.adjustStreamVolume(stream,mute?AudioManager.ADJUST_MUTE:AudioManager.ADJUST_UNMUTE,QUIET_FLAGS);
                 if(!mute && audio.getStreamVolume(stream)!=level)audio.setStreamVolume(stream,level,QUIET_FLAGS);
             }
-        }catch(RuntimeException unavailable){return;}
-        prefs.edit().remove(key).remove(key+"mute").commit();
+            int actual=audio.getStreamVolume(stream);
+            if(mute==audio.isStreamMute(stream) && (actual==level || (mute && actual==0))){
+                prefs.edit().remove(key).remove(key+"mute").commit();
+                return;
+            }
+        }catch(RuntimeException unavailable){/* Keep the pre-alarm value until Android applies it. */}
+        if(attempt<3){
+            Runnable retry=()->restore(stream,attempt+1);
+            pendingRestores.put(stream,retry);
+            handler.postDelayed(retry,250L<<attempt);
+        }
     }
     void restore(){restore(MUSIC);restore(AudioManager.STREAM_ALARM);}
 }

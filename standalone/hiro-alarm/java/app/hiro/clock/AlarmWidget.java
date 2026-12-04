@@ -51,8 +51,8 @@ public final class AlarmWidget extends AppWidgetProvider {
             if(a==null)continue;
             long minutes=AlarmCard.minutesLeft(a.enabled,a.due,now);
             if(shownMinutes.get(w,-1)!=minutes){
-                RemoteViews changes=new RemoteViews(c.getPackageName(),R.layout.widget_vibration_card);
-                AlarmCard.setRemaining(c,changes,minutes);
+                RemoteViews changes=new RemoteViews(c.getPackageName(),R.layout.widget_voice_card);
+                AlarmCard.setRemaining(c,changes,minutes,a.time());
                 manager.partiallyUpdateAppWidget(w,changes);
                 shownMinutes.put(w,minutes);
             }

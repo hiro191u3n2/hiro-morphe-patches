@@ -303,4 +303,36 @@ public class CountdownOverlayTest {
             settings.pause().stop().destroy();home.pause().stop().destroy();
         }
     }
+
+    @Test public void permissionWithdrawnWhileOverlayIsVisibleRemovesOnlyTheOverlay(){
+        Countdown original=start(60000);advance(30);assertNotNull(overlay());
+        ShadowSettings.setCanDrawOverlays(false);
+        android.app.AppOpsManager ops=c.getSystemService(android.app.AppOpsManager.class);
+        Shadows.shadowOf(ops).setMode(android.app.AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,android.os.Process.myUid(),
+            c.getPackageName(),android.app.AppOpsManager.MODE_IGNORED);
+        advance(30);
+        assertNull(overlay());
+        assertNull(Shadows.shadowOf(c.getSystemService(NotificationManager.class)).getNotification(TimerNotifications.OVERLAY_ID));
+        Countdown saved=Countdown.read(c);
+        assertEquals(Countdown.RUNNING,saved.phase);
+        assertEquals(original.deadline,saved.deadline);
+        assertNotNull(c.getSystemService(AlarmManager.class).getNextAlarmClock());
+    }
+
+    @Test public void staleRestartButtonAtExpiryCannotSwallowTheTimerAlarm(){
+        ShadowSettings.setCanDrawOverlays(false);
+        Countdown timer=Countdown.read(c);assertTrue(timer.start(c,1000));
+        var page=Robolectric.buildActivity(TimerSettingsActivity.class).setup();
+        try{
+            ArrayList<View> buttons=new ArrayList<>();
+            page.get().body.findViewsWithText(buttons,"この時間で再スタート",View.FIND_VIEWS_WITH_TEXT);
+            View button=buttons.get(0);
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(1000));
+            assertTrue(button.performClick());
+            Countdown saved=Countdown.read(c);assertEquals(timer.generation,saved.generation);
+            assertTrue(saved.fire(c,timer.generation,System.currentTimeMillis()));
+            assertTrue(saved.dismiss(c,timer.generation));
+        }finally{page.pause().stop().destroy();}
+    }
+
 }
