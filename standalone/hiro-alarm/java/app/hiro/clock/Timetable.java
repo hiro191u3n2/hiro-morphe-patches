@@ -14,17 +14,22 @@ final class Timetable {
         return c.createDeviceProtectedStorageContext().getSharedPreferences("alarms",Context.MODE_PRIVATE);
     }
     static Alarm load(Context c,String id) {
-        String raw=prefs(c).getString("alarm."+id,null);
-        if(raw==null)return null;
-        try{return Alarm.decode(id,raw);}catch(JSONException e){return null;}
+        try{return decode(id,prefs(c).getString("alarm."+id,null));}
+        catch(ClassCastException invalidRecord){return null;}
+    }
+    private static Alarm decode(String id,Object raw){
+        if(!(raw instanceof String))return null;
+        try{return Alarm.decode(id,(String)raw);}catch(JSONException invalidRecord){return null;}
     }
     static Alarm occurrence(Context c,String id) {
         return Countdown.ID.equals(id)?Countdown.read(c).ringingAlarm():load(c,id);
     }
     static List<Alarm> all(Context c) {
         ArrayList<Alarm> list=new ArrayList<>();
-        for(String k:prefs(c).getAll().keySet())if(k.startsWith("alarm.")){
-            Alarm a=load(c,k.substring(6)); if(a!=null)list.add(a);
+        for(Map.Entry<String,?> entry:prefs(c).getAll().entrySet()){
+            if(!entry.getKey().startsWith("alarm."))continue;
+            Alarm a=decode(entry.getKey().substring(6),entry.getValue());
+            if(a!=null)list.add(a);
         }
         list.sort(Comparator.comparingInt((Alarm a)->a.hour*60+a.minute).thenComparing(a->a.id));return list;
     }
@@ -80,6 +85,9 @@ final class Timetable {
         Alarm saved=load(c,a.id);if(saved!=null)cancel(c,saved);
         prefs(c).edit().remove("alarm."+a.id).commit();changed(c);
     }
+    private static boolean matchesLocalSlot(Alarm a,ZoneId zone){
+        return a.next(Instant.ofEpochMilli(a.due-1),zone)==a.due;
+    }
     static boolean fire(Context c,String id,long stamp,long now){
         if(Countdown.ID.equals(id))return Countdown.read(c).fire(c,stamp,now);
         Alarm a=load(c,id);
@@ -93,6 +101,13 @@ final class Timetable {
                 changed(c);return false;
             }
         }
+        if(a.snoozeNumber==0 && stamp%60000==0){
+            ZoneId zone=ZoneId.systemDefault();
+            if(!matchesLocalSlot(a,zone)){
+                a.due=a.next(Instant.ofEpochMilli(now),zone);
+                installContinuation(c,a);cancel(c,id,stamp);changed(c);return false;
+            }
+        }
         if(now+1000<stamp){installContinuation(c,a);return false;}
         if(a.snoozeNumber>0 && now-stamp>=Alarm.SNOOZE_RING){
             scheduleSnooze(c,a,a.snoozeNumber,stamp,now);changed(c);return false;
@@ -101,6 +116,7 @@ final class Timetable {
         a.due=0;a.ringing=stamp;
         a.soundSince=RingService.speakerBusy()?Alarm.WAITING_FOR_SPEAKER:
             (a.snoozeNumber==0 && now-stamp>=MAX_RING?now:stamp);
+        a.rememberSoundClock(c,now);
         store(c,a);changed(c);return true;
     }
     static boolean finish(Context c,String id,long stamp,boolean snooze,long now){
@@ -117,7 +133,7 @@ final class Timetable {
         changed(c);
     }
     private static boolean continueAfterTimeout(Context c,Alarm a,long now){
-        long start=a.soundStart();
+        long start=a.soundStart(c,now);
         long last=a.snoozeNumber==0?Math.min(now,start+MAX_RING):start;
         return scheduleSnooze(c,a,a.snoozeNumber+1,last+Alarm.SNOOZE_INTERVAL,now);
     }
@@ -155,7 +171,7 @@ final class Timetable {
         }
     }
     static boolean canResumeSound(Context c,Alarm alarm,long now){
-        if(alarm.soundSince!=Alarm.WAITING_FOR_SPEAKER)return alarm.soundAge(now)<alarm.ringDuration();
+        if(alarm.soundSince!=Alarm.WAITING_FOR_SPEAKER)return alarm.soundAge(c,now)<alarm.ringDuration();
         if(now-alarm.firedAt()<MAX_RING)return true;
         // A long queue may still have an audible owner, even across a process restart.
         List<Alarm> others=all(c);
@@ -163,7 +179,7 @@ final class Timetable {
         if(timer!=null)others.add(timer);
         for(Alarm other:others){
             if(other.ringing>0 && other.soundSince!=Alarm.WAITING_FOR_SPEAKER &&
-                other.soundAge(now)<other.ringDuration())return true;
+                other.soundAge(c,now)<other.ringDuration())return true;
         }
         return false;
     }
@@ -183,6 +199,7 @@ final class Timetable {
         boolean wallClockChange=zoneChange || Intent.ACTION_TIME_CHANGED.equals(action);
         if(!a.enabled)return true;
         if(a.ringing!=0){
+            if(a.updateSoundWallTime(c,now))store(c,a);
             if(RingService.active(a.id,a.ringing) ||
                     (a.soundSince==Alarm.WAITING_FOR_SPEAKER && RingService.speakerBusy()))return true;
             if(!canResumeSound(c,a,now))return continueAfterTimeout(c,a,now);
@@ -200,12 +217,16 @@ final class Timetable {
             if(old!=0 && old!=a.due)cancel(c,a.id,old);
             return registered;
         }
-        if(a.due>0 && a.due<=now && !zoneChange && (!wallClockChange || now-a.due<MAX_RING)){
-            if(now-a.due<MAX_RING){install(c,a);return true;}
-            if(a.days==0){a.enabled=false;a.due=0;store(c,a);return true;}
+        ZoneId zone=ZoneId.systemDefault();
+        // User-set times are whole minutes. Older versions could also store an immediate recovery wake.
+        boolean calendarSlot=a.due>0 && a.due%60000==0;
+        if(a.due>0 && a.due<=now){
+            boolean dueLocally=calendarSlot?matchesLocalSlot(a,zone):!zoneChange;
+            if(dueLocally && now-a.due<MAX_RING){install(c,a);return true;}
+            if(dueLocally && !wallClockChange && a.days==0){a.enabled=false;a.due=0;store(c,a);return true;}
         }
         long old=a.due;
-        if(wallClockChange || a.due<=now)a.due=a.next(Instant.ofEpochMilli(now),ZoneId.systemDefault());
+        if(calendarSlot || wallClockChange || a.due<=now)a.due=a.next(Instant.ofEpochMilli(now),zone);
         install(c,a);
         if(old!=0 && old!=a.due)cancel(c,a.id,old);
         return true;

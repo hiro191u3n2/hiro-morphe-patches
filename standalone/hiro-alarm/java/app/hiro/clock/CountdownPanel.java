@@ -239,7 +239,7 @@ final class CountdownPanel {
         if (left > 0) handler.postDelayed(tick, (left - 1) % 1000 + 1);
         else if (!requestedFire) {
             requestedFire = true;
-            page.startForegroundService(timer.alarmIntent(page));
+            timer.requestExpiry(page);
         }
     }
 }

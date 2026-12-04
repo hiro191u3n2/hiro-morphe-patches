@@ -16,25 +16,39 @@ final class Countdown {
     static final int IDLE = 0, RUNNING = 1, PAUSED = 2, RINGING = 3;
     boolean vibrate;
     int phase, boot;
-    long duration, remaining, deadline, wallDeadline, generation, ringing, soundSince;
+    long duration, remaining, deadline, wallDeadline, generation, ringing, soundSince, soundDeadline;
 
     private static SharedPreferences prefs(Context c) {
         return c.createDeviceProtectedStorageContext().getSharedPreferences("countdown", Context.MODE_PRIVATE);
     }
 
+    private static long number(java.util.Map<String,?> values,String key,long fallback) {
+        Object value=values.get(key);
+        return value instanceof Long || value instanceof Integer ? ((Number)value).longValue() : fallback;
+    }
+
     static Countdown read(Context c) {
-        SharedPreferences p = prefs(c);
-        Countdown t = new Countdown();
-        t.vibrate = p.getBoolean("vibrate", true);
-        t.phase = p.getInt("phase", IDLE);
-        t.duration = p.getLong("duration", 0);
-        t.remaining = p.getLong("remaining", 0);
-        t.deadline = p.getLong("deadline", 0);
-        t.wallDeadline = p.getLong("wallDeadline", 0);
-        t.generation = p.getLong("generation", 0);
-        t.ringing = p.getLong("ringing", 0);
-        t.soundSince = p.getLong("soundSince", 0);
-        t.boot = p.getInt("boot", -1);
+        java.util.Map<String,?> values=prefs(c).getAll();
+        Countdown t=new Countdown();
+        t.vibrate=!Boolean.FALSE.equals(values.get("vibrate"));
+        t.phase=(int)number(values,"phase",IDLE);
+        t.duration=number(values,"duration",0);
+        t.remaining=number(values,"remaining",t.duration);
+        t.wallDeadline=number(values,"wallDeadline",0);
+        t.deadline=number(values,"deadline",Long.MIN_VALUE);
+        if(t.deadline==Long.MIN_VALUE){
+            if(t.phase==RUNNING && t.wallDeadline>0)
+                t.deadline=SystemClock.elapsedRealtime()+(t.wallDeadline-System.currentTimeMillis());
+            else{
+                t.deadline=0;
+                if(t.phase==RUNNING)t.phase=IDLE;
+            }
+        }
+        t.generation=number(values,"generation",0);
+        t.ringing=number(values,"ringing",0);
+        t.soundSince=number(values,"soundSince",0);
+        t.soundDeadline=number(values,"soundDeadline",0);
+        t.boot=(int)number(values,"boot",-1);
         return t;
     }
 
@@ -47,7 +61,7 @@ final class Countdown {
         prefs(c).edit().putInt("phase", phase).putLong("duration", duration)
             .putLong("remaining", remaining).putLong("deadline", deadline)
             .putLong("wallDeadline", wallDeadline).putLong("generation", generation)
-            .putLong("ringing", ringing).putLong("soundSince", soundSince).putInt("boot", boot).commit();
+            .putLong("ringing", ringing).putLong("soundSince", soundSince).putLong("soundDeadline", soundDeadline).putInt("boot", boot).commit();
         CountdownOverlay.sync(c, this);
     }
 
@@ -61,7 +75,8 @@ final class Countdown {
     }
 
     static int bootCount(Context c) {
-        return Settings.Global.getInt(c.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+        try { return Settings.Global.getInt(c.getContentResolver(), Settings.Global.BOOT_COUNT, -1); }
+        catch (SecurityException unavailable) { return -1; }
     }
 
     Intent alarmIntent(Context c) {
@@ -115,7 +130,7 @@ final class Countdown {
     void pause(Context c) {
         if (phase != RUNNING) return;
         long left = left();
-        if (left == 0) { c.startForegroundService(alarmIntent(c)); return; }
+        if (left == 0) { requestExpiry(c); return; }
         remaining = left;
         phase = PAUSED;
         save(c);
@@ -134,14 +149,28 @@ final class Countdown {
         Timetable.notifyScreens(c,true);
     }
 
+    void requestExpiry(Context c) {
+        Countdown active=read(c);
+        if(active.phase!=RUNNING || active.generation!=generation || active.left()>0)return;
+        try { c.startForegroundService(active.alarmIntent(c)); }
+        catch (IllegalStateException | SecurityException background) {
+            // The page can lose foreground eligibility between its last tick and this request.
+            active.rearm(c);
+        }
+    }
+
+    private void rearm(Context c) {
+        try { schedule(c); }
+        catch (SecurityException | IllegalStateException refused) {
+            android.util.Log.w("Countdown","Expiry registration deferred",refused);
+            Reconcile.retryLater(c);
+        }
+    }
+
     boolean fire(Context c, long token, long now) {
         if (phase != RUNNING || generation != token) return false;
         if (left() > 0) {
-            try { schedule(c); }
-            catch (SecurityException | IllegalStateException refused) {
-                android.util.Log.w("Countdown","Early delivery, re-registration deferred",refused);
-                Reconcile.retryLater(c);
-            }
+            rearm(c);
             return false;
         }
         long late = Math.max(0, SystemClock.elapsedRealtime() - deadline);
@@ -151,6 +180,8 @@ final class Countdown {
         wallDeadline = now - late;
         ringing = generation;
         soundSince = RingService.speakerBusy() ? Alarm.WAITING_FOR_SPEAKER : wallDeadline;
+        soundDeadline = soundSince == Alarm.WAITING_FOR_SPEAKER ? 0 : deadline + Timetable.MAX_RING;
+        boot = bootCount(c);
         save(c);
         cancel(c, alarmIntent(c));
         Timetable.notifyScreens(c,true);
@@ -164,13 +195,17 @@ final class Countdown {
         // Older releases used the wall-clock time as the stop token.
         a.timerFiredAt = ringing == generation ? wallDeadline : ringing;
         a.soundSince = soundSince;
+        a.soundDeadline = soundDeadline;
+        a.soundBoot = boot;
         a.vibrate = vibrate;
         return a;
     }
 
     void beginQueuedSound(Context c, long now) {
         soundSince = now;
-        prefs(c).edit().putLong("soundSince", now).commit();
+        soundDeadline = SystemClock.elapsedRealtime() + Timetable.MAX_RING;
+        boot = bootCount(c);
+        prefs(c).edit().putLong("soundSince", now).putLong("soundDeadline", soundDeadline).putInt("boot", boot).commit();
     }
 
     boolean dismiss(Context c, long stamp) {
@@ -187,8 +222,12 @@ final class Countdown {
     void reconcile(Context c, String action) {
         long now = System.currentTimeMillis(), elapsed = SystemClock.elapsedRealtime();
         if (phase == RINGING) {
-            if (RingService.instance != null) return;
             Alarm alarm = ringingAlarm();
+            if(alarm.updateSoundWallTime(c,now)){
+                soundSince=alarm.soundSince;
+                prefs(c).edit().putLong("soundSince",soundSince).commit();
+            }
+            if (RingService.instance != null) return;
             if (!Timetable.canResumeSound(c, alarm, now)) { dismiss(c, ringing); return; }
             Reconcile.resumeRinging(c, PendingIntent.getActivity(c, 0, TimerSettingsActivity.open(c), Timetable.FLAGS));
             return;

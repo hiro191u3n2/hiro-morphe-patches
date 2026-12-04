@@ -376,6 +376,146 @@ public class AlarmIntegrationTest {
         advance(200);assertTrue("queued tone should be audible",s.sound.tone.isPlaying());
     }
 
+    @Test public void timezoneRefreshAtAlarmMinuteStillDeliversThePendingAlarm(){
+        long due=System.currentTimeMillis()/60000*60000;
+        var local=Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault());
+        Alarm a=Alarm.fresh();a.hour=local.getHour();a.minute=local.getMinute();a.due=due;
+        Timetable.install(c,a);
+        new Reconcile().onReceive(c,new Intent(Intent.ACTION_TIMEZONE_CHANGED));
+        assertEquals(due,Timetable.load(c,a.id).due);
+        assertTrue(Timetable.fire(c,a.id,due,System.currentTimeMillis()));
+    }
+
+    @Test public void coldOpenAfterTimezoneMoveRegistersTheActualLocalHour(){
+        java.util.TimeZone original=java.util.TimeZone.getDefault();
+        try{
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+            Alarm a=Alarm.fresh();var later=ZonedDateTime.now().plusHours(6);
+            a.hour=later.getHour();a.minute=later.getMinute();a.days=127;
+            assertTrue(Timetable.save(c,a));long previous=a.due;
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Singapore"));
+            long expected=a.next(Instant.now(),ZoneId.systemDefault());
+            assertNotEquals(previous,expected);Reconcile.onOpen(c);
+            assertEquals(expected,Timetable.load(c,a.id).due);
+            var mgr=c.getSystemService(AlarmManager.class);
+            assertEquals(expected,mgr.getNextAlarmClock().getTriggerTime());
+            assertEquals(1,Shadows.shadowOf(mgr).getScheduledAlarms().size());
+            assertFalse(Timetable.fire(c,a.id,previous,previous));
+        }finally{java.util.TimeZone.setDefault(original);}
+    }
+
+    @Test public void oneUnreadableAlarmCannotPreventAnotherFromRinging(){
+        Alarm a=alarm("");Timetable.prefs(c).edit().putInt("alarm.invalid",5).commit();
+        new Reconcile().onReceive(c,new Intent(Intent.ACTION_LOCKED_BOOT_COMPLETED));
+        assertNull(Timetable.load(c,"invalid"));
+        start(a);assertNotNull(s.current);assertEquals(a.id,s.current.id);
+        assertTrue(s.sound.tone.isPlaying());
+    }
+
+    @Test public void clockJumpDuringRingingDoesNotCancelTheRestOfTheSnoozes(){
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,4);
+        Alarm a=alarm("");a.snoozeNumber=1;
+        long oldWall=now-3600000;a.due=oldWall;Timetable.store(c,a);
+        assertTrue(Timetable.fire(c,a.id,oldWall,oldWall));
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMinutes(3));
+        Timetable.expire(c,Timetable.load(c,a.id),System.currentTimeMillis());
+        Alarm next=Timetable.load(c,a.id);
+        assertTrue(next.enabled);assertEquals(2,next.snoozeNumber);
+        assertTrue(Math.abs(next.due-System.currentTimeMillis()-120000)<1000);
+    }
+
+    @Test public void backwardClockChangeDuringRingingCannotDelayNextSnoozeByAnHour(){
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,4);
+        Alarm a=alarm("");a.snoozeNumber=1;
+        long oldWall=now+3600000;a.due=oldWall;Timetable.store(c,a);
+        assertTrue(Timetable.fire(c,a.id,oldWall,oldWall));
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMinutes(3));
+        Timetable.expire(c,Timetable.load(c,a.id),System.currentTimeMillis());
+        Alarm next=Timetable.load(c,a.id);assertEquals(2,next.snoozeNumber);
+        assertTrue(Math.abs(next.due-System.currentTimeMillis()-120000)<1000);
+    }
+
+    @Test public void interruptedCountdownSurvivesWallClockJumpAndKeepsItsStopToken(){
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,4);
+        Countdown t=Countdown.read(c);t.start(c,1000);advance(1000);
+        assertTrue(t.fire(c,t.generation,now-3600000));long token=t.ringing;
+        new Reconcile().onReceive(c,new Intent(Intent.ACTION_TIME_CHANGED));
+        assertEquals(Countdown.RINGING,Countdown.read(c).phase);
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(onlyRecovery(),0,1);
+        assertEquals(token,s.current.ringing);advance(200);assertTrue(s.sound.tone.isPlaying());
+        s.finishAlarm(false);assertEquals(Countdown.IDLE,Countdown.read(c).phase);
+    }
+
+    @Test public void countdownExpiryStillGetsDeliveredIfTheVisiblePageLosesForeground(){
+        Countdown timer=Countdown.read(c);timer.start(c,1000);advance(1000);
+        var mgr=c.getSystemService(AlarmManager.class);
+        mgr.cancel(PendingIntent.getForegroundService(c,0,timer.alarmIntent(c),Timetable.FLAGS));
+        Context background=new ContextWrapper(c){
+            @Override public ComponentName startForegroundService(Intent intent){throw new IllegalStateException("left foreground");}
+        };
+        timer.pause(background);
+        Intent wake=onlyRecovery();
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(wake,0,1);
+        assertEquals(Countdown.ID,s.current.id);advance(200);assertTrue(s.sound.tone.isPlaying());
+    }
+
+    @Test public void damagedCountdownFieldCannotMuteAnUnrelatedClockAlarm(){
+        Countdown t=Countdown.read(c);t.start(c,60000);
+        var prefs=c.createDeviceProtectedStorageContext().getSharedPreferences("countdown",Context.MODE_PRIVATE);
+        prefs.edit().putString("vibrate","broken").putString("deadline","broken").commit();
+        Alarm a=alarm("");start(a);
+        assertEquals(a.id,s.current.id);assertTrue(s.sound.tone.isPlaying());
+        Countdown restored=Countdown.read(c);assertEquals(t.generation,restored.generation);
+        assertEquals(Countdown.RUNNING,restored.phase);
+        assertTrue(Math.abs(restored.left()-60000)<2000);
+    }
+
+    @Test public void rebootDuringExpiredSnoozeDoesNotReuseThePreviousBootClock(){
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,4);
+        Alarm a=alarm("");a.snoozeNumber=1;long oldWall=now-240000;
+        a.due=oldWall;Timetable.store(c,a);assertTrue(Timetable.fire(c,a.id,oldWall,oldWall));
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,5);
+        new Reconcile().onReceive(c,new Intent(Intent.ACTION_LOCKED_BOOT_COMPLETED));
+        Alarm saved=Timetable.load(c,a.id);assertEquals(2,saved.snoozeNumber);
+        assertEquals(oldWall+300000,saved.due);
+    }
+
+    @Test public void staleRegularDeliveryBeforeTimezoneBroadcastCannotRingAtWrongHour(){
+        java.util.TimeZone original=java.util.TimeZone.getDefault();
+        try{
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+            long due=System.currentTimeMillis()/60000*60000;
+            var local=Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault());
+            Alarm a=Alarm.fresh();a.hour=local.getHour();a.minute=local.getMinute();a.due=due;Timetable.install(c,a);
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Singapore"));
+            assertFalse(Timetable.fire(c,a.id,due,due));
+            Alarm saved=Timetable.load(c,a.id);
+            assertEquals(0,saved.ringing);assertEquals(due+3600000,saved.due);
+            assertEquals(saved.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+        }finally{java.util.TimeZone.setDefault(original);}
+    }
+
+    @Test public void correctedSnoozeStartSurvivesAFollowingDeviceReboot(){
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,4);
+        Alarm a=alarm("");a.snoozeNumber=1;long oldWall=now-3600000;
+        a.due=oldWall;Timetable.store(c,a);
+        assertTrue(Timetable.fire(c,a.id,oldWall,oldWall));
+        new Reconcile().onReceive(c,new Intent(Intent.ACTION_TIME_CHANGED));
+        android.provider.Settings.Global.putInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,5);
+        new Reconcile().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
+        Alarm restored=Timetable.load(c,a.id);
+        assertTrue(restored.enabled);assertEquals(oldWall,restored.ringing);assertEquals(1,restored.snoozeNumber);
+    }
+
+    @Test public void restrictedBootCounterCannotPreventTheAlarmFromFiring(){
+        Alarm a=alarm("");
+        Context restricted=new ContextWrapper(c){
+            @Override public ContentResolver getContentResolver(){throw new SecurityException("setting unavailable");}
+        };
+        assertTrue(Timetable.fire(restricted,a.id,a.due,a.due));
+        assertEquals(a.due,Timetable.load(c,a.id).ringing);
+    }
+
     @Test public void musicPickerSkipsSongsWithBlankTitles(){
         var screen=Robolectric.buildActivity(Editor.class).setup();MusicPicker picker=new MusicPicker(screen.get());
         android.media.MediaDescription empty=new android.media.MediaDescription.Builder().setMediaId("bad").setTitle("  ").build();

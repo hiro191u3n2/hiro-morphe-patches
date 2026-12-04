@@ -78,7 +78,7 @@ public final class RingService extends Service {
         if(timer!=null)alarms.add(timer);
         for(Alarm a:alarms){
             if(a.ringing<=0)continue;
-            if(a.soundAge(now)>=a.ringDuration())Timetable.expire(this,a,now);
+            if(a.soundAge(this,now)>=a.ringDuration())Timetable.expire(this,a,now);
             else if(current==null || PLAY_ORDER.compare(a,current)<0)current=a;
         }
         if(current==null){
@@ -90,6 +90,7 @@ public final class RingService extends Service {
         boolean isTimer=Countdown.ID.equals(current.id);
         if(current.soundSince==Alarm.WAITING_FOR_SPEAKER){
             current.soundSince=now;
+            current.rememberSoundClock(this,now);
             if(isTimer)countdown.beginQueuedSound(this,now);else Timetable.store(this,current);
         }
         lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"HiroAlarm:Ringing");
@@ -104,7 +105,7 @@ public final class RingService extends Service {
         showWaitingTimer(timer);
         setVibrating(current.vibrate);
         sound.start();
-        handler.postDelayed(expire,Math.max(1000,current.ringDuration()-current.soundAge(now)));
+        handler.postDelayed(expire,Math.max(1000,current.ringDuration()-current.soundAge(this,now)));
     }
     private void setVibrating(boolean enabled){
         if(vibrating==enabled)return;
@@ -129,7 +130,7 @@ public final class RingService extends Service {
     private void showWaitingTimer(Alarm timer){
         if(timer==null){waitingTimerStamp=0;return;}
         if(!Countdown.ID.equals(current.id) && timer.ringing!=waitingTimerStamp &&
-                timer.soundAge(System.currentTimeMillis())<Timetable.MAX_RING){
+                timer.soundAge(this,System.currentTimeMillis())<Timetable.MAX_RING){
             getSystemService(NotificationManager.class).notify(TimerNotifications.FINISHED_ID,TimerNotifications.finished(this,timer));
             waitingTimerStamp=timer.ringing;
         }
