@@ -50,6 +50,12 @@ public final class Editor extends Page {
             col.setOnClickListener(v->ck.toggle());
         }
         note("曜日を選ばない場合は1回だけ鳴ります。");space(6);
+        enabled=new Switch(this);
+        enabled.setText("アラームをオン");
+        enabled.setTextColor(WHITE);
+        enabled.setMinHeight(dp(48));
+        enabled.setChecked(b==null?a.enabled:b.getBoolean("on",a.enabled));
+        body.addView(enabled,-1,-2);
         vibration=vibrationSwitch(b==null?a.vibrate:b.getBoolean("vibrate",a.vibrate));
         body.addView(vibration,-1,-2);
         body.addView(label("Apple Musicのプレイリスト名",17,WHITE));
@@ -84,7 +90,6 @@ public final class Editor extends Page {
             }
             catch(ActivityNotFoundException e){message("Apple Musicをインストールしてサインインしてください");}
         });
-        enabled=new Switch(this);enabled.setText("アラームをオン");enabled.setMinHeight(dp(48));enabled.setChecked(b==null?a.enabled:b.getBoolean("on"));body.addView(enabled);
         if(id!=null)button("削除",false,()->new AlertDialog.Builder(this).setMessage(a.time()+" のアラームを削除しますか？")
                 .setNegativeButton("キャンセル",null).setPositiveButton("削除",(d,w)->{Timetable.delete(this,a);finish();}).show());
     }

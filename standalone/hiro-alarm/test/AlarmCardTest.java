@@ -32,7 +32,7 @@ public class AlarmCardTest {
         return r;
     }
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    @Test public void bothStatesInHost() throws Exception {
+    @Test public void alarmAndVibrationStatesFitAllHostSizes() throws Exception {
         String pkg="app.hiro.clock", path=new File(System.getProperty("hiro.resource.apk", "work/build/resources.apk")).getAbsolutePath();
         Activity host=Robolectric.buildActivity(Activity.class).setup().get();
         ApplicationInfo info=new ApplicationInfo();info.packageName=pkg;info.sourceDir=info.publicSourceDir=path;
@@ -53,51 +53,55 @@ public class AlarmCardTest {
         PendingIntent edit=PendingIntent.getActivity(ctx,1,new Intent("app.hiro.clock.EDIT"),PendingIntent.FLAG_IMMUTABLE);
         PendingIntent toggle=PendingIntent.getBroadcast(ctx,2,new Intent("app.hiro.clock.TOGGLE"),PendingIntent.FLAG_IMMUTABLE);
         for(boolean enabled:new boolean[]{true,false}){
-            long delay=167*3600000L+59*60000L+59000;
-            long due=System.currentTimeMillis()+delay;
-            RemoteViews rv=AlarmCard.display(ctx,7,30,enabled,due,edit,toggle);
-            View v=LayoutInflater.from(host).cloneInContext(ctx).inflate(res.getLayout(rv.getLayoutId()),null);
-            rv.reapply(ctx,v);
-            TextView time=v.findViewById(res.getIdentifier("hiro_alarm_time","id",pkg));
-            TextView state=v.findViewById(res.getIdentifier("hiro_alarm_state","id",pkg));
-            Chronometer remaining=v.findViewById(res.getIdentifier("hiro_alarm_remaining","id",pkg));
-            assertEquals("07:30",time.getText().toString());
-            assertEquals(enabled?"オン":"オフ",state.getText().toString());
-            assertEquals(enabled?0xffffffff:0xffd1d3d5,time.getCurrentTextColor());
+            for(boolean vibrate:new boolean[]{true,false}){
+                RemoteViews rv=AlarmCard.withMinutes(ctx,7,30,enabled,vibrate,enabled?168*60:0,edit,toggle);
+                View v=LayoutInflater.from(host).cloneInContext(ctx).inflate(res.getLayout(rv.getLayoutId()),null);
+                rv.reapply(ctx,v);
+                TextView time=v.findViewById(res.getIdentifier("hiro_alarm_time","id",pkg));
+                ImageView icon=v.findViewById(res.getIdentifier("hiro_vibration_icon","id",pkg));
+                Chronometer remaining=v.findViewById(res.getIdentifier("hiro_alarm_remaining","id",pkg));
+                assertEquals("07:30",time.getText().toString());
+                assertEquals(res.getIdentifier(vibrate?"widget_vibration_on":"widget_vibration_off","drawable",pkg),
+                    Shadows.shadowOf(icon.getDrawable()).getCreatedFromResId());
+                assertEquals(View.VISIBLE,icon.getVisibility());
+                assertEquals(enabled?0xffffffff:0xffd1d3d5,time.getCurrentTextColor());
 
-            assertEquals(enabled?View.VISIBLE:View.GONE,remaining.getVisibility());
-            assertEquals(enabled?"あと 168時間":"",remaining.getText().toString());
-            if(enabled)remaining.setText("あと 167時間59分"); // Longest weekly label in the smallest host.
-            View toggleArea=v.findViewById(res.getIdentifier("hiro_alarm_toggle","id",pkg));
-            assertTrue(toggleArea.hasOnClickListeners());
-            View thumb=v.findViewById(res.getIdentifier("hiro_alarm_thumb","id",pkg));
-            float d=res.getDisplayMetrics().density;
-            for(int[] size:new int[][]{{120,48},{150,52},{180,76},{240,120}}){
-                int w=Math.round(size[0]*d),h=Math.round(size[1]*d);
-                v.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
-                v.layout(0,0,w,h);
-                ViewGroup root=(ViewGroup)v;
-                android.graphics.Rect digits=bounds(root,time),track=bounds(root,thumb);
-                android.graphics.Rect clock=bounds(root,remaining),label=bounds(root,state);
-                assertTrue("primary row height "+size[1]+" density "+d+" digits "+digits+" switch "+track+" clock "+clock+" label "+label,digits.height()>=track.height());
-                assertEquals("switch centered on time "+size[1],digits.exactCenterY(),track.exactCenterY(),1);
-                assertEquals("time content centered",android.view.Gravity.CENTER_VERTICAL,
-                    time.getGravity() & android.view.Gravity.VERTICAL_GRAVITY_MASK);
-                if(enabled)assertEquals("lower row aligned",clock.exactCenterY(),label.exactCenterY(),1);
-                assertEquals("label stays under switch",track.exactCenterX(),label.exactCenterX(),1);
-                android.graphics.Rect ink=new android.graphics.Rect();
-                time.getPaint().getTextBounds("07:30",0,5,ink);
-                float inkCenter=digits.top+time.getBaseline()+ink.exactCenterY();
-                assertEquals("switch and visible digits",inkCenter,track.exactCenterY(),Math.max(2*d,time.getTextSize()*0.09f));
-                if(enabled){
-                    assertTrue("remaining time fits "+size[0]+" width="+clock.width()+" ink="+remaining.getPaint().measureText(remaining.getText().toString()),remaining.getPaint().measureText(remaining.getText().toString())<=clock.width()+1);
-                    assertTrue("separate primary and secondary rows",digits.bottom<=clock.top+1);
+                assertEquals(enabled?View.VISIBLE:View.GONE,remaining.getVisibility());
+                assertEquals(enabled?"あと 168時間":"",remaining.getText().toString());
+                if(enabled)remaining.setText("あと 167時間59分"); // Longest weekly label in the smallest host.
+                View toggleArea=v.findViewById(res.getIdentifier("hiro_alarm_toggle","id",pkg));
+                assertTrue(toggleArea.hasOnClickListeners());
+                assertEquals("アラーム "+(enabled?"オン":"オフ")+"、バイブレーション "+(vibrate?"オン":"オフ"),
+                    toggleArea.getContentDescription());
+                View thumb=v.findViewById(res.getIdentifier("hiro_alarm_thumb","id",pkg));
+                float d=res.getDisplayMetrics().density;
+                for(int[] size:new int[][]{{120,48},{150,52},{180,76},{240,120}}){
+                    int w=Math.round(size[0]*d),h=Math.round(size[1]*d);
+                    v.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
+                    v.layout(0,0,w,h);
+                    ViewGroup root=(ViewGroup)v;
+                    android.graphics.Rect digits=bounds(root,time),track=bounds(root,thumb);
+                    android.graphics.Rect clock=bounds(root,remaining),symbol=bounds(root,icon);
+                    assertTrue("primary row height "+size[1]+" density "+d+" digits "+digits+" switch "+track+" clock "+clock+" symbol "+symbol,digits.height()>=track.height());
+                    assertEquals("switch centered on time "+size[1],digits.exactCenterY(),track.exactCenterY(),1);
+                    assertEquals("time content centered",android.view.Gravity.CENTER_VERTICAL,
+                        time.getGravity() & android.view.Gravity.VERTICAL_GRAVITY_MASK);
+                    if(enabled)assertEquals("lower row aligned",clock.exactCenterY(),symbol.exactCenterY(),1);
+                    assertEquals("vibration icon stays under switch",track.exactCenterX(),symbol.exactCenterX(),1);
+                    android.graphics.Rect ink=new android.graphics.Rect();
+                    time.getPaint().getTextBounds("07:30",0,5,ink);
+                    float inkCenter=digits.top+time.getBaseline()+ink.exactCenterY();
+                    assertEquals("switch and visible digits",inkCenter,track.exactCenterY(),Math.max(2*d,time.getTextSize()*0.09f));
+                    if(enabled){
+                        assertTrue("remaining time fits "+size[0]+" width="+clock.width()+" ink="+remaining.getPaint().measureText(remaining.getText().toString()),remaining.getPaint().measureText(remaining.getText().toString())<=clock.width()+1);
+                        assertTrue("separate primary and secondary rows",digits.bottom<=clock.top+1);
+                    }
+                    assertTrue("icon within card",symbol.bottom<=h && symbol.height()>=17*d);
+                    assertTrue("switch and state tappable",bounds(root,toggleArea).contains(track)
+                        && bounds(root,toggleArea).contains(symbol));
+                    assertTrue("time within edit area",digits.right<=bounds(root,toggleArea).left);
                 }
-                assertTrue("label within card",label.bottom<=h && label.height()>0);
-                assertTrue("switch and state tappable",bounds(root,toggleArea).contains(track)
-                    && bounds(root,toggleArea).contains(label));
-                assertTrue("time within edit area",digits.right<=bounds(root,toggleArea).left);
             }
         }
     }

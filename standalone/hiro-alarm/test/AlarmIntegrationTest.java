@@ -812,6 +812,7 @@ public class AlarmIntegrationTest {
     @Test public void widgetOpensDirectWheelsAndSaveReschedulesItsAlarm(){
         Alarm a=pinned();a.days=31;Timetable.store(c,a);
         Editor e=openFromWidget(a);
+        assertEquals(e.body.indexOfChild(e.enabled)+1,e.body.indexOfChild(e.vibration));
         assertEquals(7,e.hours.getValue());assertEquals(30,e.minutes.getValue());
         assertEquals(23,e.hours.getMaxValue());assertEquals(59,e.minutes.getMaxValue());
         int inputId=e.getResources().getIdentifier("numberpicker_input","id","android");
@@ -997,10 +998,37 @@ public class AlarmIntegrationTest {
         assertEquals("あと 5分",counter.getText().toString());
         Timetable.delete(c,Timetable.load(c,a.id));assertNull(host.getViewFor(w).findViewById(R.id.hiro_alarm_remaining));
     }
+    @Test public void widgetIconsFollowEachSavedAlarmEvenWhenItsAlarmIsOff(){
+        AppWidgetManager manager=AppWidgetManager.getInstance(c);
+        var host=Shadows.shadowOf(manager);
+        int[] widgets=host.createWidgets(AlarmWidget.class,R.layout.widget_empty,2);
+        Alarm first=alarm(""), second=alarm("");
+        Timetable.prefs(c).edit().putString(AlarmWidget.key(widgets[0]),first.id)
+            .putString(AlarmWidget.key(widgets[1]),second.id).commit();
+        Editor e=openFromWidget(first);
+        e.vibration.performClick();editorButton(e,"保存").performClick();
+        assertWidgetIcon(host.getViewFor(widgets[0]),R.drawable.widget_vibration_off);
+        assertWidgetIcon(host.getViewFor(widgets[1]),R.drawable.widget_vibration_on);
+        // The widget switch controls the alarm. Its vibration preference is independent.
+        new AlarmWidget().onReceive(c,new Intent(AlarmWidget.TOGGLE).putExtra("id",first.id)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,widgets[0]));
+        assertFalse(Timetable.load(c,first.id).enabled);
+        assertWidgetIcon(host.getViewFor(widgets[0]),R.drawable.widget_vibration_off);
+        Editor reopened=openFromWidget(first);reopened.vibration.performClick();
+        editorButton(reopened,"保存").performClick();
+        assertFalse(Timetable.load(c,first.id).enabled);
+        assertWidgetIcon(host.getViewFor(widgets[0]),R.drawable.widget_vibration_on);
+    }
+
+    private static void assertWidgetIcon(android.view.View widget,int drawable){
+        android.widget.ImageView icon=widget.findViewById(R.id.hiro_vibration_icon);
+        assertEquals(drawable,Shadows.shadowOf(icon.getDrawable()).getCreatedFromResId());
+    }
+
     @Test public void widgetCountsInWholeMinutesAndStopsOldHostSecondTicks(){
         Activity host=Robolectric.buildActivity(Activity.class).setup().windowFocusChanged(true).get();
         android.widget.FrameLayout parent=new android.widget.FrameLayout(host);host.setContentView(parent);
-        android.widget.RemoteViews old=new android.widget.RemoteViews(c.getPackageName(),R.layout.hiro_alarm_widget);
+        android.widget.RemoteViews old=new android.widget.RemoteViews(c.getPackageName(),R.layout.widget_vibration_card);
         old.setChronometerCountDown(R.id.hiro_alarm_remaining,true);
         old.setChronometer(R.id.hiro_alarm_remaining,SystemClock.elapsedRealtime()+125000,"あと %s",true);
         old.setViewVisibility(R.id.hiro_alarm_remaining,android.view.View.VISIBLE);
@@ -1011,7 +1039,7 @@ public class AlarmIntegrationTest {
         AlarmCard.display(c,7,30,true,now+125000,null,null).reapply(c,view);
         assertEquals("あと 3分",label.getText().toString());advance(2200);
         assertEquals("あと 3分",label.getText().toString());
-        android.widget.RemoteViews partial=new android.widget.RemoteViews(c.getPackageName(),R.layout.hiro_alarm_widget);
+        android.widget.RemoteViews partial=new android.widget.RemoteViews(c.getPackageName(),R.layout.widget_vibration_card);
         AlarmCard.setRemaining(c,partial,2);partial.reapply(c,view);
         assertEquals("あと 2分",label.getText().toString());
         assertEquals(1,AlarmCard.minutesLeft(true,now+1,now));

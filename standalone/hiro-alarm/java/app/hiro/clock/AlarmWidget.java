@@ -25,7 +25,7 @@ public final class AlarmWidget extends AppWidgetProvider {
             view.setOnClickPendingIntent(R.id.hiro_alarm_choose,PendingIntent.getActivity(c,w,pick,Timetable.FLAGS));
         }else{
             Intent i=Timetable.identity(c,AlarmWidget.class,TOGGLE,a.id,w).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,w);
-            view=AlarmCard.withMinutes(c,a.hour,a.minute,a.enabled,minutes,Timetable.editor(c,a.id),PendingIntent.getBroadcast(c,w,i,Timetable.FLAGS));
+            view=AlarmCard.withMinutes(c,a.hour,a.minute,a.enabled,a.vibrate,minutes,Timetable.editor(c,a.id),PendingIntent.getBroadcast(c,w,i,Timetable.FLAGS));
         }
         m.updateAppWidget(w,view);
         shownMinutes.put(w,minutes);
@@ -40,7 +40,7 @@ public final class AlarmWidget extends AppWidgetProvider {
             if(a==null)continue;
             long minutes=AlarmCard.minutesLeft(a.enabled,a.due,now);
             if(shownMinutes.get(w,-1)!=minutes){
-                RemoteViews changes=new RemoteViews(c.getPackageName(),R.layout.hiro_alarm_widget);
+                RemoteViews changes=new RemoteViews(c.getPackageName(),R.layout.widget_vibration_card);
                 AlarmCard.setRemaining(c,changes,minutes);
                 manager.partiallyUpdateAppWidget(w,changes);
                 shownMinutes.put(w,minutes);

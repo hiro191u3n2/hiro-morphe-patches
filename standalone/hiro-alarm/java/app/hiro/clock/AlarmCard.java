@@ -17,30 +17,30 @@ public final class AlarmCard {
 
     public static RemoteViews display(Context context, int hour, int minute, boolean enabled, long due,
                                      PendingIntent edit, PendingIntent toggle) {
-        return withMinutes(context, hour, minute, enabled, minutesLeft(enabled, due, System.currentTimeMillis()), edit, toggle);
+        return withMinutes(context, hour, minute, enabled, true, minutesLeft(enabled, due, System.currentTimeMillis()), edit, toggle);
     }
 
-    static RemoteViews withMinutes(Context context, int hour, int minute, boolean enabled, long minutes,
+    static RemoteViews withMinutes(Context context, int hour, int minute, boolean enabled, boolean vibrate, long minutes,
                                    PendingIntent edit, PendingIntent toggle) {
         if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
             throw new IllegalArgumentException("アラーム時刻が範囲外です");
         }
         Resources res = context.getResources();
         String pkg = context.getPackageName();
-        RemoteViews views = new RemoteViews(pkg, id(res, pkg, "layout", "hiro_alarm_widget"));
+        RemoteViews views = new RemoteViews(pkg, id(res, pkg, "layout", "widget_vibration_card"));
         int card = id(res, pkg, "id", "hiro_alarm_card");
         int time = id(res, pkg, "id", "hiro_alarm_time");
-        int state = id(res, pkg, "id", "hiro_alarm_state");
+        int vibration = id(res, pkg, "id", "hiro_vibration_icon");
         int button = id(res, pkg, "id", "hiro_alarm_toggle");
         String label = res.getString(id(res, pkg, "string", enabled ? "hiro_clock_on" : "hiro_clock_off"));
         views.setTextViewText(time, String.format(Locale.ROOT, "%02d:%02d", hour, minute));
         views.setTextColor(time, enabled ? 0xffffffff : 0xffd1d3d5);
         setRemaining(context, views, minutes);
-        views.setTextViewText(state, label);
-        views.setTextColor(state, enabled ? 0xff00d9b2 : 0xffc3c8d0);
+        views.setImageViewResource(vibration, id(res, pkg, "drawable", vibrate ? "widget_vibration_on" : "widget_vibration_off"));
         views.setImageViewResource(id(res, pkg, "id", "hiro_alarm_thumb"),
                 id(res, pkg, "drawable", enabled ? "hiro_switch_on" : "hiro_switch_off"));
-        views.setContentDescription(button, "アラーム " + label);
+        String vibrationLabel = res.getString(id(res, pkg, "string", vibrate ? "hiro_clock_on" : "hiro_clock_off"));
+        views.setContentDescription(button, res.getString(id(res, pkg, "string", "hiro_alarm_widget_status"), label, vibrationLabel));
         views.setOnClickPendingIntent(card, edit);
         views.setOnClickPendingIntent(button, toggle);
         return views;
