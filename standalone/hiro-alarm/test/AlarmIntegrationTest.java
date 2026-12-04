@@ -227,6 +227,155 @@ public class AlarmIntegrationTest {
             assertEquals(second.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
         }finally{RejectingAlarmManager.refusedId=null;}
     }
+    @Test public void coldRecoveryPreservesTheNotificationStopAndDoesNotPlayItAgain(){
+        Alarm a=alarm("");Timetable.cancel(c,a);
+        long stamp=now-30000;
+        a.due=stamp;Timetable.store(c,a);
+        assertTrue(Timetable.fire(c,a.id,stamp,now));
+        new Reconcile().onReceive(c,new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
+        Alarm resumed=Timetable.load(c,a.id);
+        assertEquals(stamp,resumed.ringing);assertEquals(stamp,resumed.soundSince);
+        Intent recovery=onlyRecovery();
+        s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(Timetable.identity(c,RingService.class,Timetable.STOP,a.id,stamp),0,1);
+        s.onStartCommand(recovery,0,2);
+        assertNull(s.current);Alarm stopped=Timetable.load(c,a.id);
+        assertEquals(1,stopped.snoozeNumber);assertEquals(0,stopped.ringing);
+    }
+
+    @Test public void staleCountdownStopCannotDismissANewTimerAtTheSameWallTime(){
+        Countdown first=Countdown.read(c);first.start(c,1000);advance(1000);
+        assertTrue(first.fire(c,first.generation,now));
+        Intent oldStop=Shadows.shadowOf(TimerNotifications.finished(c,first.ringingAlarm()).actions[0].actionIntent).getSavedIntent();
+        assertTrue(first.dismiss(c,first.ringing));
+        Countdown second=Countdown.read(c);second.start(c,1000);advance(1000);
+        assertTrue(second.fire(c,second.generation,now));
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(oldStop,0,1);
+        assertEquals(Countdown.RINGING,Countdown.read(c).phase);
+        assertEquals(now,s.current.soundStart());
+    }
+
+    private Intent onlyRecovery(){
+        var alarms=Shadows.shadowOf(c.getSystemService(AlarmManager.class)).getScheduledAlarms();
+        assertEquals(1,alarms.size());
+        return Shadows.shadowOf(alarms.get(0).operation).getSavedIntent();
+    }
+
+    @Test public void interruptedSnoozeKeepsItsOriginalThreeMinuteWindow(){
+        Alarm a=Alarm.fresh();a.snoozeNumber=3;a.ringing=now-280000;
+        a.soundSince=now-178000;Timetable.store(c,a);
+        Reconcile.onOpen(c);
+        Intent recovery=onlyRecovery();
+        s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(recovery,0,1);
+        assertNotNull(s.current);assertEquals(a.ringing,s.current.ringing);
+        assertEquals(a.soundSince,s.current.soundSince);
+        advance(3000);
+        assertNull(s.current);Alarm saved=Timetable.load(c,a.id);
+        assertEquals(4,saved.snoozeNumber);assertEquals(a.soundSince+Alarm.SNOOZE_INTERVAL,saved.due);
+    }
+
+    @Test public void interruptedFirstRingStillGetsItsUnansweredSnoozes(){
+        Alarm a=Alarm.fresh();a.ringing=now-Timetable.MAX_RING-60000;
+        a.soundSince=a.ringing;Timetable.store(c,a);
+        new Reconcile().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
+        Alarm saved=Timetable.load(c,a.id);
+        assertTrue(saved.enabled);assertEquals(1,saved.snoozeNumber);
+        assertEquals(a.soundSince+Timetable.MAX_RING+Alarm.SNOOZE_INTERVAL,saved.due);
+        assertEquals(saved.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+    }
+
+    @Test public void interruptedCountdownAcceptsTheOriginalPopupStop(){
+        Countdown t=Countdown.read(c);assertTrue(t.start(c,1000));advance(1000);
+        assertTrue(t.fire(c,t.generation,now));long stamp=t.ringing;
+        Intent stop=Shadows.shadowOf(TimerNotifications.finished(c,t.ringingAlarm()).actions[0].actionIntent).getSavedIntent();
+        Reconcile.onOpen(c);assertEquals(stamp,Countdown.read(c).ringing);
+        assertEquals(Countdown.RINGING,Countdown.read(c).phase);Intent recovery=onlyRecovery();
+        s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(stop,0,1);s.onStartCommand(recovery,0,2);
+        assertNull(s.current);assertEquals(Countdown.IDLE,Countdown.read(c).phase);
+    }
+
+    @Test @Config(shadows=RejectingAlarmManager.class)
+    public void stoppingRemainsEffectiveWhenAndroidTemporarilyRefusesTheNextSnooze(){
+        Reconcile.onOpen(c);
+        Alarm a=alarm("");Timetable.cancel(c,a);start(a);
+        RejectingAlarmManager.refuse=true;
+        try{s.finishAlarm(false);}finally{RejectingAlarmManager.refuse=false;}
+        assertNull(s.current);Alarm stopped=Timetable.load(c,a.id);
+        assertEquals(0,stopped.ringing);assertEquals(1,stopped.snoozeNumber);
+        assertFalse(Timetable.finish(c,a.id,a.due,false,now));
+        advance(10000);
+        Alarm retried=Timetable.load(c,a.id);
+        assertEquals(1,retried.snoozeNumber);
+        assertTrue(Math.abs(retried.snoozeDeadline-stopped.snoozeDeadline)<100);
+        assertEquals(retried.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+    }
+
+    @Test public void openingTimerControlsRestoresTheInterruptedAlarmVolume(){
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,3,0);
+        assertTrue(new AlarmVolume(c).silenceUnverifiedMusic());
+        var screen=Robolectric.buildActivity(TimerSettingsActivity.class).setup();
+        assertEquals(3,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        assertFalse(audio.isStreamMute(AudioManager.STREAM_MUSIC));
+        screen.pause().stop().destroy();
+    }
+
+    @Test public void coldOpenAfterMissedClockChangeKeepsTheElapsedSnoozeDeadline(){
+        Alarm a=Alarm.fresh();a.snoozeNumber=1;a.snoozeBoot=Countdown.bootCount(c);
+        a.snoozeDeadline=android.os.SystemClock.elapsedRealtime()+290000;
+        a.due=System.currentTimeMillis()+3890000;Timetable.install(c,a);
+        long before=System.currentTimeMillis();
+        Reconcile.onOpen(c);
+        Alarm saved=Timetable.load(c,a.id);
+        assertEquals(1,saved.snoozeNumber);
+        assertTrue(Math.abs(saved.due-(before+290000))<1500);
+        assertEquals(saved.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+        assertEquals(1,Shadows.shadowOf(c.getSystemService(AlarmManager.class)).getScheduledAlarms().size());
+    }
+
+    @Test @Config(shadows=RejectingAlarmManager.class)
+    public void earlyCountdownDeliveryAndTemporaryRefusalDoNotInterruptTheOtherAlarm(){
+        Alarm a=alarm("");Timetable.cancel(c,a);start(a);
+        Countdown t=Countdown.read(c);t.start(c,60000);
+        var mgr=c.getSystemService(AlarmManager.class);
+        mgr.cancel(PendingIntent.getForegroundService(c,0,t.alarmIntent(c),Timetable.FLAGS));
+        RejectingAlarmManager.refusedId=Countdown.ID;
+        try{s.onStartCommand(t.alarmIntent(c),0,2);}
+        finally{RejectingAlarmManager.refusedId=null;}
+        assertEquals(a.id,s.current.id);assertTrue(s.sound.tone.isPlaying());
+        assertEquals(t.deadline,Countdown.read(c).deadline);advance(10000);
+        assertNotNull(mgr.getNextAlarmClock());
+        assertEquals(Countdown.RUNNING,Countdown.read(c).phase);
+    }
+
+    @Test public void updateDuringLegacyCountdownStillAcceptsItsNotificationStop(){
+        long oldStamp=System.currentTimeMillis()-25000;
+        c.createDeviceProtectedStorageContext().getSharedPreferences("countdown",Context.MODE_PRIVATE)
+            .edit().putInt("phase",Countdown.RINGING).putLong("duration",30000)
+            .putLong("generation",7).putLong("ringing",oldStamp).putLong("soundSince",oldStamp).commit();
+        new Reconcile().onReceive(c,new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
+        Intent recovery=onlyRecovery();
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(recovery,0,1);
+        assertEquals(oldStamp,s.current.ringing);assertEquals(oldStamp,s.current.soundStart());
+        s.onStartCommand(Timetable.identity(c,RingService.class,Timetable.STOP,Countdown.ID,oldStamp),0,2);
+        assertNull(s.current);assertEquals(Countdown.IDLE,Countdown.read(c).phase);
+    }
+
+    @Test public void recoveringLongQueueFinishesCurrentSoundBeforeStartingWaitingSnooze(){
+        Alarm owner=Alarm.fresh();owner.ringing=now-600000;owner.soundSince=now-60000;
+        Alarm waiting=Alarm.fresh();waiting.snoozeNumber=2;waiting.ringing=now-1000000;
+        waiting.soundSince=Alarm.WAITING_FOR_SPEAKER;
+        Timetable.store(c,owner);Timetable.store(c,waiting);
+        Reconcile.onOpen(c);assertEquals(waiting.ringing,Timetable.load(c,waiting.id).ringing);
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(onlyRecovery(),0,1);
+        assertEquals(owner.id,s.current.id);s.finishAlarm(false);
+        assertEquals(waiting.id,s.current.id);assertEquals(2,s.current.snoozeNumber);
+        assertTrue("waiting snooze should get a fresh sound window",s.current.soundSince>=now);
+        advance(200);assertTrue("queued tone should be audible",s.sound.tone.isPlaying());
+    }
+
     @Test public void musicPickerSkipsSongsWithBlankTitles(){
         var screen=Robolectric.buildActivity(Editor.class).setup();MusicPicker picker=new MusicPicker(screen.get());
         android.media.MediaDescription empty=new android.media.MediaDescription.Builder().setMediaId("bad").setTitle("  ").build();

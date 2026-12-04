@@ -22,7 +22,10 @@ final class Alarm {
     // Keep the occurrence token stable while another alarm owns the speaker.
     static final long WAITING_FOR_SPEAKER = -1;
     long soundSince;
-    long soundStart(){return soundSince>0?soundSince:ringing;}
+    // A countdown uses its run number for actions and its wall time for sound and queue order.
+    long timerFiredAt;
+    long firedAt(){return timerFiredAt>0?timerFiredAt:ringing;}
+    long soundStart(){return soundSince>0?soundSince:firedAt();}
     long soundAge(long now){return soundSince==WAITING_FOR_SPEAKER?0:Math.max(0,now-soundStart());}
     String playlist = "";
     MusicChoice choice;

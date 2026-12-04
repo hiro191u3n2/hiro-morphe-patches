@@ -136,13 +136,21 @@ final class Countdown {
 
     boolean fire(Context c, long token, long now) {
         if (phase != RUNNING || generation != token) return false;
-        if (left() > 0) { schedule(c); return false; }
+        if (left() > 0) {
+            try { schedule(c); }
+            catch (SecurityException | IllegalStateException refused) {
+                android.util.Log.w("Countdown","Early delivery, re-registration deferred",refused);
+                Reconcile.retryLater(c);
+            }
+            return false;
+        }
         long late = Math.max(0, SystemClock.elapsedRealtime() - deadline);
         if (late >= Timetable.MAX_RING) { reset(c); return false; }
         phase = RINGING;
         remaining = 0;
-        ringing = now - late;
-        soundSince = RingService.speakerBusy() ? Alarm.WAITING_FOR_SPEAKER : ringing;
+        wallDeadline = now - late;
+        ringing = generation;
+        soundSince = RingService.speakerBusy() ? Alarm.WAITING_FOR_SPEAKER : wallDeadline;
         save(c);
         cancel(c, alarmIntent(c));
         Timetable.notifyScreens(c,true);
@@ -153,6 +161,8 @@ final class Countdown {
         if (phase != RINGING) return null;
         Alarm a = new Alarm(ID);
         a.ringing = ringing;
+        // Older releases used the wall-clock time as the stop token.
+        a.timerFiredAt = ringing == generation ? wallDeadline : ringing;
         a.soundSince = soundSince;
         a.vibrate = vibrate;
         return a;
@@ -178,12 +188,10 @@ final class Countdown {
         long now = System.currentTimeMillis(), elapsed = SystemClock.elapsedRealtime();
         if (phase == RINGING) {
             if (RingService.instance != null) return;
-            long start = soundSince > 0 ? soundSince : ringing;
-            if (now - start >= Timetable.MAX_RING) { dismiss(c, ringing); return; }
-            phase = RUNNING;
-            deadline = elapsed - Math.max(0, now - start);
-            generation++;
-            ringing = 0;
+            Alarm alarm = ringingAlarm();
+            if (!Timetable.canResumeSound(c, alarm, now)) { dismiss(c, ringing); return; }
+            Reconcile.resumeRinging(c, PendingIntent.getActivity(c, 0, TimerSettingsActivity.open(c), Timetable.FLAGS));
+            return;
         } else if (phase == RUNNING) {
             int currentBoot = bootCount(c);
             boolean reboot = boot != currentBoot || (currentBoot < 0 &&

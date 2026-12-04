@@ -8,7 +8,29 @@ public final class Reconcile extends BroadcastReceiver {
 
     private static Context restoredApplication;
     private static final String RETRY_ACTION="retryAlarmRestoreAction";
+    static final String RESUME_RINGING="app.hiro.clock.RESUME_RINGING";
+    private static final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private static final long FIRST_RETRY=5000;
+    private static long retryDelay=FIRST_RETRY;
+    private static Runnable pendingRetry;
+
+    // All interrupted occurrences share one wake-up. The service reads current state on delivery.
+    static void resumeRinging(Context c,PendingIntent show){
+        PendingIntent operation=PendingIntent.getForegroundService(c,0,
+            new Intent(c,RingService.class).setAction(RESUME_RINGING),Timetable.FLAGS);
+        AlarmManager.AlarmClockInfo wake=new AlarmManager.AlarmClockInfo(System.currentTimeMillis(),show);
+        c.getSystemService(AlarmManager.class).setAlarmClock(wake,operation);
+    }
+    static void retryLater(Context c){
+        restoredApplication=null;
+        if(pendingRetry!=null)return;
+        Context app=c.getApplicationContext();
+        pendingRetry=()->{pendingRetry=null;onOpen(app);};
+        handler.postDelayed(pendingRetry,retryDelay);
+        retryDelay=Math.min(300_000,retryDelay*2);
+    }
     static void onOpen(Context c){
+        if(RingService.instance==null)new AlarmVolume(c).restore();
         if(restoredApplication!=c.getApplicationContext())restore(c,Timetable.prefs(c).getString(RETRY_ACTION,null));
     }
     private static void restore(Context c,String action){
@@ -22,9 +44,12 @@ public final class Reconcile extends BroadcastReceiver {
         boolean restored=Timetable.reconcile(c,action) && timerReady;
         restoredApplication=restored?c.getApplicationContext():null;
         if(restored){
+            if(pendingRetry!=null){handler.removeCallbacks(pendingRetry);pendingRetry=null;}
+            retryDelay=FIRST_RETRY;
             if(prefs.contains(RETRY_ACTION))prefs.edit().remove(RETRY_ACTION).apply();
-        }else if(action!=null){
-            prefs.edit().putString(RETRY_ACTION,action).apply();
+        }else{
+            if(action!=null)prefs.edit().putString(RETRY_ACTION,action).apply();
+            retryLater(c);
         }
     }
 

@@ -23,7 +23,7 @@ public final class MainActivity extends Page {
     @Override protected void onSaveInstanceState(Bundle b){
         super.onSaveInstanceState(b);b.putLong("timerDraft",countdown.draft());
     }
-    @Override protected void onResume(){super.onResume();if(RingService.instance==null)new AlarmVolume(this).restore();CountdownOverlay.sync(this,Countdown.read(this));draw();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;}
+    @Override protected void onResume(){super.onResume();CountdownOverlay.sync(this,Countdown.read(this));draw();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;}
     @Override protected void onPause(){countdown.hide();if(registered){unregisterReceiver(updates);registered=false;}super.onPause();}
     void draw(){
         page(getString(R.string.app_name));

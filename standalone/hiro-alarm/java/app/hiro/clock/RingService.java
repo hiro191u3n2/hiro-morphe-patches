@@ -9,6 +9,9 @@ public final class RingService extends Service {
     static final String CHANNEL="wake_v1";
     static final String RETRY_MUSIC="app.hiro.clock.RETRY_MUSIC";
     static final int NOTICE=730;
+    private static final java.util.Comparator<Alarm> PLAY_ORDER=java.util.Comparator
+        .comparing((Alarm a)->a.soundSince==Alarm.WAITING_FOR_SPEAKER)
+        .thenComparingLong(Alarm::firedAt);
     static final String WAKE_PANEL="screenOffAlarmControls";
     static final String OVER_APPS="musicAlarmScreenOverApps";
     // Existing installations may have enabled this second attempt for a sleeping screen.
@@ -45,21 +48,21 @@ public final class RingService extends Service {
     @Override public int onStartCommand(Intent i,int flags,int startId){
         String action=i==null?null:i.getAction();
         if(Timetable.FIRE.equals(action)){
-            boolean accepted=Timetable.fire(this,i.getStringExtra("id"),i.getLongExtra("stamp",0),System.currentTimeMillis());
-            if(!accepted && current==null)startForeground(NOTICE,new Notification.Builder(this,CHANNEL)
-                .setSmallIcon(R.drawable.mark).setContentTitle("アラーム").build());
+            Timetable.fire(this,i.getStringExtra("id"),i.getLongExtra("stamp",0),System.currentTimeMillis());
         }else if(RETRY_MUSIC.equals(action)){
             retryMusic(i.getStringExtra("id"),i.getLongExtra("stamp",0));
         }else if(i!=null && (Timetable.STOP.equals(action)||Timetable.SNOOZE.equals(action))){
             Timetable.finish(this,i.getStringExtra("id"),i.getLongExtra("stamp",0),Timetable.SNOOZE.equals(action),System.currentTimeMillis());
         }
-        sync();return current==null?START_NOT_STICKY:START_STICKY;
+        sync(Timetable.FIRE.equals(action) || Reconcile.RESUME_RINGING.equals(action));
+        return current==null?START_NOT_STICKY:START_STICKY;
     }
     static void postSync(){
         RingService s=instance;
         if(s!=null)s.handler.post(()->{if(instance==s)s.sync();});
     }
-    void sync(){
+    void sync(){sync(false);}
+    private void sync(boolean foregroundStart){
         Countdown countdown=Countdown.read(this);
         Alarm timer=countdown.ringingAlarm();
         Alarm live=current==null?null:Timetable.occurrence(this,current.id);
@@ -76,9 +79,14 @@ public final class RingService extends Service {
         for(Alarm a:alarms){
             if(a.ringing<=0)continue;
             if(a.soundAge(now)>=a.ringDuration())Timetable.expire(this,a,now);
-            else if(current==null || a.ringing<current.ringing)current=a;
+            else if(current==null || PLAY_ORDER.compare(a,current)<0)current=a;
         }
-        if(current==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return;}
+        if(current==null){
+            // Even a late, already-dismissed exact alarm was delivered as a foreground service.
+            if(foregroundStart)startForeground(NOTICE,new Notification.Builder(this,CHANNEL)
+                .setSmallIcon(R.drawable.mark).setContentTitle("アラーム").build());
+            stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return;
+        }
         boolean isTimer=Countdown.ID.equals(current.id);
         if(current.soundSince==Alarm.WAITING_FOR_SPEAKER){
             current.soundSince=now;

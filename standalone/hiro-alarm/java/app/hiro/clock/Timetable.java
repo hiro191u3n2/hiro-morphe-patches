@@ -93,7 +93,7 @@ final class Timetable {
                 changed(c);return false;
             }
         }
-        if(now+1000<stamp){install(c,a);return false;}
+        if(now+1000<stamp){installContinuation(c,a);return false;}
         if(a.snoozeNumber>0 && now-stamp>=Alarm.SNOOZE_RING){
             scheduleSnooze(c,a,a.snoozeNumber,stamp,now);changed(c);return false;
         }
@@ -113,16 +113,19 @@ final class Timetable {
         if(Countdown.ID.equals(a.id)){Countdown.read(c).dismiss(c,a.ringing);return;}
         Alarm live=load(c,a.id);
         if(live==null || live.ringing==0 || live.ringing!=a.ringing)return;
-        // Keep an unanswered repeat on its original five-minute cadence.
-        long last=live.snoozeNumber==0?now:live.soundStart();
-        scheduleSnooze(c,live,live.snoozeNumber+1,last+Alarm.SNOOZE_INTERVAL,now);
+        continueAfterTimeout(c,live,now);
         changed(c);
+    }
+    private static boolean continueAfterTimeout(Context c,Alarm a,long now){
+        long start=a.soundStart();
+        long last=a.snoozeNumber==0?Math.min(now,start+MAX_RING):start;
+        return scheduleSnooze(c,a,a.snoozeNumber+1,last+Alarm.SNOOZE_INTERVAL,now);
     }
     private static long snoozeDue(Context c,Alarm a){
         if(a.snoozeDeadline<=0 || a.snoozeBoot!=Countdown.bootCount(c))return a.due;
         return System.currentTimeMillis()+(a.snoozeDeadline-android.os.SystemClock.elapsedRealtime());
     }
-    private static void scheduleSnooze(Context c,Alarm a,int number,long due,long now){
+    private static boolean scheduleSnooze(Context c,Alarm a,int number,long due,long now){
         a.ringing=0;a.soundSince=0;
         // After a reboot or delayed delivery skip elapsed slots, without playing them in a burst.
         long missed=now-due;
@@ -139,46 +142,73 @@ final class Timetable {
             a.snoozeNumber=0;a.snoozeDeadline=0;a.enabled=a.days!=0;
             a.due=a.enabled?a.next(Instant.ofEpochMilli(now),ZoneId.systemDefault()):0;
         }
-        install(c,a);
+        return installContinuation(c,a);
+    }
+    private static boolean installContinuation(Context c,Alarm a){
+        try{install(c,a);return true;}
+        catch(SecurityException | IllegalStateException refused){
+            // Stopping is final even when the OS temporarily refuses the next reservation.
+            store(c,a);
+            android.util.Log.w("Timetable","Next alarm registration deferred",refused);
+            Reconcile.retryLater(c);
+            return false;
+        }
+    }
+    static boolean canResumeSound(Context c,Alarm alarm,long now){
+        if(alarm.soundSince!=Alarm.WAITING_FOR_SPEAKER)return alarm.soundAge(now)<alarm.ringDuration();
+        if(now-alarm.firedAt()<MAX_RING)return true;
+        // A long queue may still have an audible owner, even across a process restart.
+        List<Alarm> others=all(c);
+        Alarm timer=Countdown.read(c).ringingAlarm();
+        if(timer!=null)others.add(timer);
+        for(Alarm other:others){
+            if(other.ringing>0 && other.soundSince!=Alarm.WAITING_FOR_SPEAKER &&
+                other.soundAge(now)<other.ringDuration())return true;
+        }
+        return false;
     }
     static boolean reconcile(Context c,String action){
         long now=System.currentTimeMillis();
         boolean restored=true;
         for(Alarm a:all(c)){
-            try{reconcileAlarm(c,a,action,now);}
+            try{restored &= reconcileAlarm(c,a,action,now);}
             catch(SecurityException | IllegalStateException refused){
                 restored=false;android.util.Log.w("Timetable","Alarm re-registration deferred",refused);
             }
         }
         changed(c);return restored;
     }
-    private static void reconcileAlarm(Context c,Alarm a,String action,long now){
+    private static boolean reconcileAlarm(Context c,Alarm a,String action,long now){
         boolean zoneChange=Intent.ACTION_TIMEZONE_CHANGED.equals(action);
         boolean wallClockChange=zoneChange || Intent.ACTION_TIME_CHANGED.equals(action);
-        if(!a.enabled)return;
-        if(a.ringing!=0 && (RingService.active(a.id,a.ringing) ||
-                (a.soundSince==Alarm.WAITING_FOR_SPEAKER && RingService.speakerBusy())))return;
-        if(a.snoozeNumber>0){
-            long due=a.ringing!=0?a.soundStart():a.due;
-            if(a.ringing==0 && wallClockChange)due=snoozeDue(c,a);
-            long old=a.due;
-            scheduleSnooze(c,a,a.snoozeNumber,due,now);
-            if(old!=0 && old!=a.due)cancel(c,a.id,old);
-            return;
-        }
+        if(!a.enabled)return true;
         if(a.ringing!=0){
-            long old=a.soundStart();a.ringing=0;a.soundSince=0;
-            if(now>=old && now-old<MAX_RING){a.due=now+1000;install(c,a);return;}
-            if(a.days==0){a.enabled=false;a.due=0;store(c,a);return;}
+            if(RingService.active(a.id,a.ringing) ||
+                    (a.soundSince==Alarm.WAITING_FOR_SPEAKER && RingService.speakerBusy()))return true;
+            if(!canResumeSound(c,a,now))return continueAfterTimeout(c,a,now);
+            Reconcile.resumeRinging(c,editor(c,a.id));
+            return true;
+        }
+        if(a.snoozeNumber>0){
+            // A cold start may be our first opportunity to notice a wall-clock change.
+            boolean bootWithoutCount=Countdown.bootCount(c)<0 &&
+                (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action));
+            long due=bootWithoutCount?a.due:snoozeDue(c,a);
+            if(Math.abs(due-a.due)<=1000)due=a.due;
+            long old=a.due;
+            boolean registered=scheduleSnooze(c,a,a.snoozeNumber,due,now);
+            if(old!=0 && old!=a.due)cancel(c,a.id,old);
+            return registered;
         }
         if(a.due>0 && a.due<=now && !zoneChange && (!wallClockChange || now-a.due<MAX_RING)){
-            if(now-a.due<MAX_RING){install(c,a);return;}
-            if(a.days==0){a.enabled=false;a.due=0;store(c,a);return;}
+            if(now-a.due<MAX_RING){install(c,a);return true;}
+            if(a.days==0){a.enabled=false;a.due=0;store(c,a);return true;}
         }
         long old=a.due;
         if(wallClockChange || a.due<=now)a.due=a.next(Instant.ofEpochMilli(now),ZoneId.systemDefault());
         install(c,a);
         if(old!=0 && old!=a.due)cancel(c,a.id,old);
+        return true;
     }
     static void changed(Context c) {
         notifyScreens(c,false);
