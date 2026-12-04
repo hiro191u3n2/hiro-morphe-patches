@@ -80,6 +80,15 @@ final class MusicChoice {
     String requestedId(int index,boolean useList){
         return useList&&!listId.isEmpty()?listId:tracks.get(index).id;
     }
+    long queueId(MediaController player,int index){
+        try{
+            List<QueueItem> queue=player.getQueue();
+            if(queue!=null)for(QueueItem item:queue){
+                if(item!=null && tracks.get(index).matches(Track.from(item.getDescription())))return item.getQueueId();
+            }
+        }catch(RuntimeException unavailable){/* The queue can disappear when the player reconnects. */}
+        return QueueItem.UNKNOWN_ID;
+    }
     boolean sendId(MediaController player,int index,boolean useList,java.util.function.BooleanSupplier beforePlay){
         if(player==null)return false;
         String id=requestedId(index,useList);

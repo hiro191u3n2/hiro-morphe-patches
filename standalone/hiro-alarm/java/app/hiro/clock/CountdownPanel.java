@@ -68,6 +68,8 @@ final class CountdownPanel {
         TextView heading = page.label("カウントダウン", 19, Page.WHITE);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         card.addView(heading);
+        String settings = android.os.Build.VERSION.SDK_INT >= 36 ? "残り時間のライブ通知を許可" : "残り時間の通知設定";
+        card.addView(page.actionButton(settings, false, page::openTimerNotifications), -1, -2);
         if (timer.phase == Countdown.IDLE) {
             showPicker(draft >= 0 ? draft : timer.duration);
         } else {

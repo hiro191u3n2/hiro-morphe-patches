@@ -73,13 +73,13 @@ final class AppleSessions {
 
     MediaController current(boolean requested, MediaController preferred) {
         ArrayList<MediaController> players = new ArrayList<>();
+        if (browserPlayer != null) players.add(browserPlayer);
         if (access) {
             try {
                 players.addAll(service.getSystemService(MediaSessionManager.class)
                     .getActiveSessions(new ComponentName(service, PlaybackAccess.class)));
             } catch (SecurityException denied) { access = false; }
         }
-        if (browserPlayer != null) players.add(browserPlayer);
         int bestRank = -1;
         MediaController best = null;
         for (MediaController player : players) {

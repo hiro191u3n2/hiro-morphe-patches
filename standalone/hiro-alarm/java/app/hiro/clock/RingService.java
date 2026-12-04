@@ -7,6 +7,7 @@ import java.util.List;
 
 public final class RingService extends Service {
     static final String CHANNEL="wake_v1";
+    static final String RETRY_MUSIC="app.hiro.clock.RETRY_MUSIC";
     static final int NOTICE=730;
     static RingService instance;
     Alarm current;
@@ -100,10 +101,20 @@ public final class RingService extends Service {
             .setOnlyAlertOnce(!show);
         n.addAction(new Notification.Action.Builder(null,"5分スヌーズ",action(Timetable.SNOOZE)).build());
         n.addAction(new Notification.Action.Builder(null,"停止",action(Timetable.STOP)).build());
+        if(!current.playlist.isEmpty() && sound!=null && sound.state==WakeAudio.Result.TONE){
+            PendingIntent retry=PendingIntent.getActivity(this,0,ringIntent(this,current).setAction(RETRY_MUSIC),Timetable.FLAGS);
+            n.addAction(new Notification.Action.Builder(null,"登録曲を再生",retry).build());
+        }
         n.setFullScreenIntent(open,true);
         return n.build();
     }
     void refreshNotification(){if(current!=null && !Countdown.ID.equals(current.id))getSystemService(NotificationManager.class).notify(NOTICE,notification(false));}
+    void retryMusic(String id,long stamp){
+        if(!active(id,stamp) || current.playlist.isEmpty() || sound==null || sound.state!=WakeAudio.Result.TONE)return;
+        sound.end();
+        sound=new WakeAudio(this,current);
+        refreshNotification();sound.start();
+    }
     void finishAlarm(boolean snooze){
         if(current!=null)Timetable.finish(this,current.id,current.ringing,snooze,System.currentTimeMillis());sync();
     }

@@ -9,7 +9,14 @@ public final class RingActivity extends Page {
     String id;long stamp;boolean registered;
     final BroadcastReceiver updates=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){check();}};
     @Override protected void onCreate(Bundle b){super.onCreate(b);setShowWhenLocked(true);setTurnScreenOn(true);draw();}
-    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);draw();}
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);draw();retryIfRequested();}
+    @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)retryIfRequested();}
+    private void retryIfRequested(){
+        if(!RingService.RETRY_MUSIC.equals(getIntent().getAction()) || Page.foreground()!=this)return;
+        getIntent().setAction("ring");
+        RingService service=RingService.instance;
+        if(service!=null)service.retryMusic(id,stamp);
+    }
     void draw(){
         id=getIntent().getStringExtra("id");stamp=getIntent().getLongExtra("stamp",0);
         Alarm a=Timetable.occurrence(this,id);if(a==null||a.ringing!=stamp||stamp==0){finish();return;}

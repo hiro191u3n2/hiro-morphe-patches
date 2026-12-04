@@ -8,6 +8,7 @@ import android.media.browse.MediaBrowser;
 import android.media.session.*;
 import android.net.Uri;
 import android.os.*;
+import android.view.KeyEvent;
 import java.util.ArrayDeque;
 
 final class WakeAudio {
@@ -20,6 +21,9 @@ final class WakeAudio {
     boolean resolving, corrected, sentId, resumeTried;
     int currentTrack=-1, requestedTrack=0;
     boolean triedPrepare;
+    boolean triedQueue, triedTrackId, triedWake, wokePlayer;
+    long coldWakeAt=-1, nextQueueCheck;
+    final java.util.Set<MediaSession.Token> commandedSessions=new java.util.HashSet<>();
     final MusicStartGate intro=new MusicStartGate();
     MediaSession.Token preparingSession;
     long prepareDeadline;
@@ -122,6 +126,9 @@ final class WakeAudio {
     private void sent(){
         if(!requestSent){sentAt=SystemClock.elapsedRealtime();resumeTried=false;}
         requestSent=true;
+        if(controller!=null){
+            commandedSessions.add(controller.getSessionToken());
+        }
     }
     private boolean armMusicOutput(){
         intro.reset();
@@ -181,6 +188,75 @@ final class WakeAudio {
         controller.getTransportControls().playFromSearch(request.getStringExtra(android.app.SearchManager.QUERY),request.getExtras());
         sentId=false;sent();
     }
+    // Media keys can restart a dormant player. Only use the route Android attributes to Apple.
+    private boolean appleMediaKey(int code){
+        if(!sessions.access)return false;
+        try{
+            MediaSessionManager manager=owner.getSystemService(MediaSessionManager.class);
+            if(!AppleMusicRequest.PLAYER.equals(manager.getMediaKeyEventSessionPackageName()))return false;
+            long time=SystemClock.uptimeMillis();
+            audio.dispatchMediaKeyEvent(new KeyEvent(time,time,KeyEvent.ACTION_DOWN,code,0));
+            audio.dispatchMediaKeyEvent(new KeyEvent(time,time,KeyEvent.ACTION_UP,code,0));
+            return true;
+        }catch(RuntimeException unavailable){return false;}
+    }
+
+    private void reconnectPlayer(long now){
+        if(state!=Result.WAITING || choice==null)return;
+        if(controller==null){
+            if(!requestSent && !triedWake && sessions.access && now-started>=1200 && !musicActiveAtStart && !audio.isMusicActive()
+                    && volume.silenceUnverifiedMusic()){
+                triedWake=true;
+                wokePlayer=appleMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY);
+                if(wokePlayer){sentAt=now;coldWakeAt=now;}
+            }
+            return;
+        }
+        if(wokePlayer && !requestSent && isPlaying(controller)){
+            sessions.acceptSelection(controller);
+            if(selection(controller)<0)pause(controller);
+        }
+        if(requestSent && commandedSessions.size()<2 && !commandedSessions.contains(controller.getSessionToken())
+                && selection(controller)<0 && !AppleSessions.transitioning(AppleSessions.state(controller))){
+            // A fresh browser/session token did not receive commands sent to the previous token.
+            requestSent=false;triedQueue=false;triedTrackId=false;preparingSession=null;
+        }
+    }
+    private boolean retryRegisteredTrack(long now,int matched,int playerState){
+        if(choice==null || controller==null || !requestSent || matched>=0 ||
+                now-sentAt<1200 || AppleSessions.transitioning(playerState))return false;
+        try{
+            if(!triedQueue && now>=nextQueueCheck){
+                nextQueueCheck=now+1000;
+                long id=choice.queueId(controller,requestedTrack);
+                if(id!=MediaSession.QueueItem.UNKNOWN_ID && armMusicOutput()){
+                    triedQueue=true;
+                    controller.getTransportControls().skipToQueueItem(id);
+                    sentAt=now;resumeTried=false;mismatchAt=-1;sentId=false;
+                    return true;
+                }
+            }
+            // Some sessions publish only play/pause yet accept a saved track ID.
+            PlaybackState playback=controller.getPlaybackState();
+            String trackId=choice.tracks.get(requestedTrack).id;
+            if(!triedTrackId && !sentId && now-sentAt>=2400 && !trackId.isEmpty() &&
+                    playback!=null && playback.getActions()!=0 &&
+                    (playback.getActions() & PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)==0 && armMusicOutput()){
+                triedTrackId=true;
+                controller.getTransportControls().playFromMediaId(trackId,null);
+                sentAt=now;resumeTried=false;mismatchAt=-1;sentId=true;
+                return true;
+            }
+            return false;
+        }catch(RuntimeException unavailable){return false;}
+    }
+
+    private void cancelWake(){
+        if(!wokePlayer)return;
+        wokePlayer=false;
+        if(controller!=null && AppleMusicRequest.PLAYER.equals(controller.getPackageName()))pause(controller);
+        else appleMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
+    }
     private int selection(MediaController player){
         if(choice!=null)return intro.open?choice.index(player):choice.startIndex(player);
         try{
@@ -236,6 +312,7 @@ final class WakeAudio {
         if(state==Result.ENDED)return;
         long now=SystemClock.elapsedRealtime();
         controller=sessions.current(requestSent,owned);
+        reconnectPlayer(now);
         if(controller==null && preparingSession!=null && now>=prepareDeadline)preparingSession=null;
         if(resolving && now-started>=2200){
             resolving=false;if(resolver!=null)resolver.close();
@@ -244,6 +321,9 @@ final class WakeAudio {
         int playerState=AppleSessions.state(controller);
         int matched=controller==null?MusicChoice.PENDING:selection(controller);
         if(state==Result.WAITING && requestSent){
+            if(retryRegisteredTrack(now,matched,playerState)){
+                h.removeCallbacks(poll);h.postDelayed(poll,150);return;
+            }
             intro.observe(controller,matched,playerState,now);
             if(choice!=null && intro.needsAudibleStart(controller,now)){
                 volume.prepareMusic();
@@ -326,6 +406,7 @@ final class WakeAudio {
             }else noOutputSince=-1;
             if(shouldBeAudible && !missingOutput){
                 h.removeCallbacks(outputDeadline);
+                wokePlayer=false;coldWakeAt=-1;
                 currentTrack=matched;corrected=false;lostAt=0;loading=false;owned=controller;
                 if(state!=Result.MUSIC){state=Result.MUSIC;owner.refreshNotification();}
             }else if(state==Result.WAITING){
@@ -337,8 +418,11 @@ final class WakeAudio {
                 // A verified song may begin just before the ordinary startup deadline.
                 if(selectedPlaying && !intro.open)timeout+=3000;
                 if(elapsed>=timeout){
-                    fallback(!requestSent && !sessions.access && sessions.browserPlayer==null
-                        ?"Apple Musicの再生状態にアクセスできません":"Apple Musicの再生開始を確認できませんでした");return;
+                    String reason=controller==null?(sessions.access?"Apple Musicのプレーヤーに接続できませんでした":
+                        "Apple Musicの再生状態にアクセスできません"):
+                        playerState==PlaybackState.STATE_PAUSED?"Apple Musicが一時停止したままです":
+                        matched<0?"Apple Musicで登録曲を確認できませんでした":"Apple Musicの再生開始を確認できませんでした";
+                    fallback(reason);return;
                 }
                 if(!resolving && !loading && !playing && !startingAudio){
                     if(sentId && controller!=null && elapsed>=SEARCH_RETRY_DELAY && !(choice!=null && matched>=0 && playerState==PlaybackState.STATE_PAUSED)){
@@ -367,6 +451,7 @@ final class WakeAudio {
     }
     void fallback(String reason){
         if(state==Result.ENDED || state==Result.TONE)return;
+        cancelWake();
         if(requestSent && sessions.attributable(controller) && isPlaying(controller))pause(controller);
         volume.restore(AudioManager.STREAM_MUSIC);
         volume.maximum(AudioManager.STREAM_ALARM);
@@ -383,6 +468,7 @@ final class WakeAudio {
         startTone(!owner.getSystemService(UserManager.class).isUserUnlocked() ||
             (verifyLocalOutput && !playlist.isEmpty()));
         if(requestSent){h.removeCallbacks(poll);h.postDelayed(poll,500);}
+        else if(coldWakeAt>=0)pauseLateSession(coldWakeAt);
     }
     private void startTone(boolean useBundled){
         if(state!=Result.TONE)return;
@@ -428,8 +514,9 @@ final class WakeAudio {
     }
     void end(){
         if(state==Result.ENDED)return;
-        boolean pending=requestSent && owned==null && SystemClock.elapsedRealtime()-sentAt<LOAD_TIMEOUT;
+        boolean pending=(requestSent || coldWakeAt>=0) && owned==null && SystemClock.elapsedRealtime()-sentAt<LOAD_TIMEOUT;
         state=Result.ENDED;h.removeCallbacksAndMessages(null);
+        cancelWake();
         if(requestSent){
             MediaController live=sessions.current(true,owned);
             MediaController target=sessions.attributable(live) && isPlaying(live)?live:owned;
@@ -439,19 +526,20 @@ final class WakeAudio {
         releaseTone();
         if(toneFocus!=null)try{audio.abandonAudioFocusRequest(toneFocus);}catch(RuntimeException ignored){}
         // Apple may publish a session just after the user stops a still-pending search.
-        if(pending && sessions.access){
-            Runnable cancelLate=new Runnable(){
-                public void run(){
-                    if(run!=generation || SystemClock.elapsedRealtime()-sentAt>LOAD_TIMEOUT)return;
-                    MediaController candidate=sessions.current(true,null);
-                    if(sessions.attributable(candidate) && isPlaying(candidate)){pause(candidate);return;}
-                    h.postDelayed(this,350);
-                }
-            };
-            h.postDelayed(cancelLate,350);
-        }
+        if(pending)pauseLateSession(sentAt);
         volume.restore();
         if(resolver!=null)resolver.close();
         if(browser!=null)try{browser.disconnect();}catch(RuntimeException ignored){}
+    }
+    private void pauseLateSession(long issuedAt){
+        if(!sessions.access)return;
+        h.postDelayed(new Runnable(){
+            public void run(){
+                if(run!=generation || SystemClock.elapsedRealtime()-issuedAt>LOAD_TIMEOUT)return;
+                MediaController candidate=sessions.current(true,null);
+                if(sessions.attributable(candidate) && isPlaying(candidate)){pause(candidate);return;}
+                h.postDelayed(this,350);
+            }
+        },350);
     }
 }

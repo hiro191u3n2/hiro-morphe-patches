@@ -3,7 +3,6 @@ package app.hiro.clock;
 import android.app.*;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 
@@ -12,15 +11,6 @@ final class TimerNotifications {
     static final int RUNNING_ID = 731, FINISHED_ID = 732;
     // Public Notification.EXTRA_REQUEST_PROMOTED_ONGOING, also usable with older compile SDKs.
     static final String REQUEST_PROMOTION = "android.requestPromotedOngoing";
-
-    static boolean needsLivePermission(NotificationManager manager) {
-        if (Build.VERSION.SDK_INT < 36 || !manager.areNotificationsEnabled()) return false;
-        try {
-            return Boolean.FALSE.equals(NotificationManager.class.getMethod("canPostPromotedNotifications").invoke(manager));
-        } catch (ReflectiveOperationException unavailable) {
-            return false;
-        }
-    }
 
     static void updateRunning(Context c, Countdown timer) {
         NotificationManager manager = c.getSystemService(NotificationManager.class);
