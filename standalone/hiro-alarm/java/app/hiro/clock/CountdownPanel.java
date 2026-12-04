@@ -70,6 +70,8 @@ final class CountdownPanel {
         card.addView(heading);
         String settings = android.os.Build.VERSION.SDK_INT >= 36 ? "残り時間のライブ通知を許可" : "残り時間の通知設定";
         card.addView(page.actionButton(settings, false, page::openTimerNotifications), -1, -2);
+        if (TimerNotifications.galaxyLiveSettings())
+            card.addView(page.actionButton("Galaxyのライブ通知を確認", false, page::showGalaxyLiveSettings), -1, -2);
         if (timer.phase == Countdown.IDLE) {
             showPicker(draft >= 0 ? draft : timer.duration);
         } else {

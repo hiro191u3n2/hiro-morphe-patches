@@ -90,6 +90,8 @@ final class AppleSessions {
             }
         }
         if (browserPlayer != null) players.add(browserPlayer);
+        MediaController notificationPlayer=PlaybackAccess.player();
+        if(notificationPlayer!=null && WakeAudio.hasAccess(service))players.add(notificationPlayer);
         int bestRank = -1;
         MediaController best = null;
         for (MediaController player : players) {

@@ -12,6 +12,32 @@ final class TimerNotifications {
     // Public Notification.EXTRA_REQUEST_PROMOTED_ONGOING, also usable with older compile SDKs.
     static final String REQUEST_PROMOTION = "android.requestPromotedOngoing";
 
+    static boolean galaxyLiveSettings() {
+        return android.os.Build.VERSION.SDK_INT >= 36 && "samsung".equalsIgnoreCase(android.os.Build.MANUFACTURER);
+    }
+
+    static String promotionStatus(Context c) {
+        NotificationManager manager=c.getSystemService(NotificationManager.class);
+        if(!manager.areNotificationsEnabled())return "アプリの通知がオフです。";
+        NotificationChannel channel=manager.getNotificationChannel(RUNNING_CHANNEL);
+        if(channel!=null && channel.getImportance()<=NotificationManager.IMPORTANCE_MIN)
+            return "「カウントダウン中」の通知がオフ、または最小に設定されています。";
+        // Read the public Android 16 API on devices that implement it.
+        try {
+            boolean allowed=(Boolean)NotificationManager.class.getMethod("canPostPromotedNotifications").invoke(manager);
+            if(!allowed)return "Androidのライブ通知は未許可です。";
+            for(android.service.notification.StatusBarNotification n:manager.getActiveNotifications()){
+                if(n.getId()!=RUNNING_ID)continue;
+                int promoted=Notification.class.getField("FLAG_PROMOTED_ONGOING").getInt(null);
+                return (n.getNotification().flags & promoted)!=0?"Androidは計測中の通知をライブ通知として処理しています。":
+                        "Androidは計測中の通知を通常の通知として表示しています。";
+            }
+            return "Androidのライブ通知は許可されています。";
+        }catch(ReflectiveOperationException | RuntimeException unavailable){
+            return "Androidのライブ通知の状態を取得できませんでした。";
+        }
+    }
+
     static void registerRunningChannel(Context c) {
         NotificationChannel channel = new NotificationChannel(RUNNING_CHANNEL, "カウントダウン中",
                 NotificationManager.IMPORTANCE_LOW);
@@ -31,6 +57,13 @@ final class TimerNotifications {
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         Bundle extras = new Bundle();
         extras.putBoolean(REQUEST_PROMOTION, true);
+        if(galaxyLiveSettings()){
+            extras.putInt("android.ongoingActivityNoti.style",1);
+            extras.putString("android.ongoingActivityNoti.primaryInfo","カウントダウン中");
+            extras.putString("android.ongoingActivityNoti.nowbarPrimaryInfo","カウントダウン中");
+            extras.putParcelable("android.ongoingActivityNoti.chipIcon",
+                    android.graphics.drawable.Icon.createWithResource(c,R.drawable.hourglass));
+        }
         Notification n = new Notification.Builder(c, RUNNING_CHANNEL)
                 .setSmallIcon(R.drawable.hourglass).setContentTitle("カウントダウン中")
                 .setContentIntent(PendingIntent.getActivity(c, 0, list, Timetable.FLAGS))

@@ -141,7 +141,8 @@ final class MusicPicker {
                 return player;
             }
         }catch(SecurityException ignored){}
-        return null;
+        MediaController notified=PlaybackAccess.player();
+        return AppleSessions.state(notified)==PlaybackState.STATE_PLAYING?notified:null;
     }
     static MusicChoice currentTrack(Context c){
         MediaController player=playingApple(c);

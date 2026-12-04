@@ -1186,4 +1186,134 @@ public class AlarmIntegrationTest {
         Editor editor=Robolectric.buildActivity(Editor.class).setup().get();assertNotNull(editor.playlist);
         assertTrue(editor.enabled.isChecked());
     }
+    private void allowAlarmScreen(){
+        Timetable.prefs(c).edit().putBoolean(RingService.OVER_APPS,true).commit();
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true);
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        Shadows.shadowOf(c.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
+    }
+    private void appleLauncher(){
+        Intent main=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(AppleMusicRequest.PLAYER);
+        ResolveInfo info=new ResolveInfo();info.activityInfo=new ActivityInfo();
+        info.activityInfo.name="test.AppleHome";info.activityInfo.packageName=AppleMusicRequest.PLAYER;
+        info.activityInfo.applicationInfo=new ApplicationInfo();info.activityInfo.applicationInfo.packageName=AppleMusicRequest.PLAYER;
+        info.activityInfo.enabled=true;info.activityInfo.exported=true;
+        Shadows.shadowOf(c.getPackageManager()).addResolveInfoForIntent(main,info);
+        assertNotNull(c.getPackageManager().getLaunchIntentForPackage(AppleMusicRequest.PLAYER));
+    }
+    @Test public void otherAppVisibleColdMusicAlarmOpensControlsAndSelectsSongAfterAppleStarts(){
+        allowAlarmScreen();
+        MediaController player=apple(PlaybackState.STATE_PAUSED);appleLauncher();
+        var sessions=Shadows.shadowOf(c.getSystemService(MediaSessionManager.class));sessions.clearControllers();
+        start(pinned());
+        Intent open=Shadows.shadowOf(s).getNextStartedActivity();
+        assertNotNull(open);assertEquals(RingActivity.class.getName(),open.getComponent().getClassName());
+        var screen=Robolectric.buildActivity(RingActivity.class,open).setup();screen.windowFocusChanged(true);
+        advance(9800);assertTrue(s.sound.searchActivityStarted);assertTrue(s.sound.launcherAt>=0);
+        assertFalse(s.sound.requestSent);assertNull(MockTransport.lastId);
+        assertEquals(0,c.getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_MUSIC));
+        MockTransport.onMediaId=()->{meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);};
+        sessions.addController(player);advance(2800);
+        assertEquals("list-exact",MockTransport.lastId);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        assertNull(s.sound.tone);screen.pause().stop().destroy();
+    }
+    @Test public void optionalScreenRequiresBothUserPreferenceAndPermission(){
+        allowAlarmScreen();org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false);
+        start(pinned());assertNull(Shadows.shadowOf(s).getNextStartedActivity());s.finishAlarm(false);
+        allowAlarmScreen();Timetable.prefs(c).edit().putBoolean(RingService.OVER_APPS,false).commit();
+        start(pinned());assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+    }
+    @Test public void lockScreenStillUsesSystemFullScreenNotification(){
+        allowAlarmScreen();screenOff();start(pinned());
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());assertNotNull(s.notification(true).fullScreenIntent);
+    }
+    @Test public void coldMusicCanUseAnExportedPlaybackServiceWithoutAnyActivity(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        var sessions=Shadows.shadowOf(c.getSystemService(MediaSessionManager.class));sessions.clearControllers();
+        ResolveInfo info=new ResolveInfo();info.serviceInfo=new ServiceInfo();
+        info.serviceInfo.applicationInfo=new ApplicationInfo();info.serviceInfo.applicationInfo.packageName=AppleMusicRequest.PLAYER;
+        info.serviceInfo.name="test.ButtonService";info.serviceInfo.packageName=AppleMusicRequest.PLAYER;
+        info.serviceInfo.enabled=true;info.serviceInfo.exported=true;
+        org.robolectric.util.ReflectionHelpers.setField(info.serviceInfo,"mForegroundServiceType",ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        Shadows.shadowOf(c.getPackageManager()).addResolveInfoForIntent(new Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(AppleMusicRequest.PLAYER),info);
+        start(pinned());advance(4100);
+        Intent command=Shadows.shadowOf(s).getNextStartedService();assertNotNull(command);
+        assertEquals(Intent.ACTION_MEDIA_BUTTON,command.getAction());assertEquals("test.ButtonService",command.getComponent().getClassName());
+        assertEquals(android.view.KeyEvent.KEYCODE_MEDIA_PLAY,command.getParcelableExtra(Intent.EXTRA_KEY_EVENT,android.view.KeyEvent.class).getKeyCode());
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        MockTransport.onMediaId=()->{meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);};
+        sessions.addController(player);advance(2800);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+    }
+    @Implements(MediaController.class)
+    public static class NotificationPlayer extends MockController{
+        static String owner;
+        @Implementation protected String getPackageName(){return owner;}
+    }
+    private android.service.notification.StatusBarNotification mediaNotice(String pkg,MediaSession.Token token){
+        Notification n=new Notification();n.extras.putParcelable(Notification.EXTRA_MEDIA_SESSION,token);
+        return new android.service.notification.StatusBarNotification(pkg,pkg,5,null,500,0,n,android.os.Process.myUserHandle(),null,now);
+    }
+    @Test @Config(shadows=NotificationPlayer.class)
+    public void onlyAppleOwnedMediaNotificationCanSupplyDormantSession(){
+        var listener=Robolectric.buildService(PlaybackAccess.class).create().get();listener.onListenerConnected();
+        MediaController original=apple(PlaybackState.STATE_PAUSED);
+        Shadows.shadowOf(c.getSystemService(MediaSessionManager.class)).clearControllers();
+        var notice=mediaNotice(AppleMusicRequest.PLAYER,original.getSessionToken());
+        NotificationPlayer.owner="another.player";listener.onNotificationPosted(notice);assertNull(PlaybackAccess.player());
+        NotificationPlayer.owner=AppleMusicRequest.PLAYER;
+        listener.onNotificationPosted(mediaNotice("another.player",original.getSessionToken()));assertNull(PlaybackAccess.player());
+        listener.onNotificationPosted(notice);
+        MediaController player=PlaybackAccess.player();assertNotNull(player);
+        setState(player,PlaybackState.STATE_PAUSED);
+        MockTransport.onMediaId=()->{meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);};
+        start(pinned());advance(2600);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        assertSame(player,s.sound.owned);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        listener.onNotificationRemoved(notice);assertNull(PlaybackAccess.player());
+        listener.onNotificationPosted(notice);listener.onListenerDisconnected();assertNull(PlaybackAccess.player());listener.onDestroy();
+    }
+    @Test public void connectionDetailsRemainAvailableAfterDismissingAlarm(){
+        apple(PlaybackState.STATE_PAUSED);Shadows.shadowOf(c.getSystemService(MediaSessionManager.class)).clearControllers();
+        start(pinned());advance(13000);assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        var ring=openRing();
+        assertEquals(android.view.View.VISIBLE,editorButton(ring.get(),"登録曲を再生").getVisibility());
+        s.finishAlarm(false);ring.pause().stop().destroy();
+        var list=Robolectric.buildActivity(MainActivity.class).setup();
+        editorButton(list.get(),"前回のApple Music接続結果").performClick();
+        var dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(dialog);assertTrue(Shadows.shadowOf(dialog).getMessage().toString().contains("停止画面が前面に来ず"));
+        list.pause().stop().destroy();
+    }
+    @Test public void samsungRequestsNowBarWithTickingCountdownAndShowsDeviceSettings(){
+        String make=Build.MANUFACTURER;int sdk=Build.VERSION.SDK_INT;
+        try{
+            org.robolectric.shadows.ShadowBuild.setManufacturer("samsung");
+            org.robolectric.util.ReflectionHelpers.setStaticField(Build.VERSION.class,"SDK_INT",37);
+            var page=Robolectric.buildActivity(MainActivity.class).setup();
+            Countdown timer=Countdown.read(c);timer.start(c,30000);
+            Notification n=timerNotice(TimerNotifications.RUNNING_ID);
+            assertEquals(1,n.extras.getInt("android.ongoingActivityNoti.style"));
+            assertEquals(timer.wallDeadline,n.when);assertTrue(n.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN));
+            assertNull(n.extras.getString("android.ongoingActivityNoti.chipExpandedText"));
+            editorButton(page.get(),"Galaxyのライブ通知を確認").performClick();
+            var dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();assertNotNull(dialog);
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();advance(0);
+            assertEquals(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,Shadows.shadowOf(page.get()).getNextStartedActivity().getAction());
+            page.pause().stop().destroy();
+        }finally{
+            org.robolectric.shadows.ShadowBuild.setManufacturer(make);
+            org.robolectric.util.ReflectionHelpers.setStaticField(Build.VERSION.class,"SDK_INT",sdk);
+        }
+    }
+    @Test public void headsUpActionOpensControlsAndRequestsMusicBeforeTimeout(){
+        MediaController player=apple(PlaybackState.STATE_PAUSED);
+        var sessions=Shadows.shadowOf(c.getSystemService(MediaSessionManager.class));sessions.clearControllers();
+        start(pinned());WakeAudio waiting=s.sound;assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+        Notification n=s.notification(false);Notification.Action play=n.actions[n.actions.length-1];
+        assertEquals("登録曲を再生",play.title);
+        var page=Robolectric.buildActivity(RingActivity.class,Shadows.shadowOf(play.actionIntent).getSavedIntent()).setup();
+        page.windowFocusChanged(true);assertSame(waiting,s.sound);assertTrue(waiting.searchActivityStarted);
+        meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);
+        sessions.addController(player);advance(2800);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        page.pause().stop().destroy();
+    }
 }

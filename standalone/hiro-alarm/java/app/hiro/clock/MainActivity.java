@@ -62,11 +62,38 @@ public final class MainActivity extends Page {
             sw.setMinHeight(dp(48));sw.setOnCheckedChangeListener((v,on)->{a.enabled=on;Timetable.save(this,a);});row.addView(sw);space(8);
         }
         button("＋  アラームを追加",true,()->startActivity(new Intent(this,Editor.class)));
+        if(alarms.stream().anyMatch(a->!a.playlist.isEmpty())){
+            Switch foreground=new Switch(this);
+            foreground.setText("他のアプリ使用中もアラーム画面を開く");
+            foreground.setTextColor(WHITE);foreground.setMinHeight(dp(48));
+            foreground.setChecked(RingService.showOverApps(this));
+            foreground.setOnCheckedChangeListener((v,on)->{
+                Timetable.prefs(this).edit().putBoolean(RingService.OVER_APPS,on).apply();
+                if(on && !Settings.canDrawOverlays(this))
+                    launchSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));
+            });
+            body.addView(foreground,-1,-2);
+            note("音楽アラームの時刻に停止画面を開き、Apple Musicに登録曲を依頼できます。端末の「他のアプリの上に表示」を使用します。");
+        }
         space(16);countdown.attach();
+        String failure=Timetable.prefs(this).getString("lastMusicFailure","");
+        if(!failure.isEmpty()){
+            button("前回のApple Music接続結果",false,()->new AlertDialog.Builder(this)
+                .setTitle("前回のApple Music接続結果").setMessage(failure)
+                .setPositiveButton("閉じる",null).show());
+        }
         if(!WakeAudio.hasAccess(this)){
             space(12);note("Apple Musicの再生確認と停止に「通知へのアクセス」を使います。通知本文は読み取りません。");
             button("Apple Musicの再生確認を許可",false,()->launchSettings(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         }
+    }
+    void showGalaxyLiveSettings(){
+        String instructions="「ライブ通知」の一覧に「アラーム」がない場合は、開発者向けオプションに「すべてのアプリのライブ通知」があればオンにしてください。カウントダウンを開始し、一覧を開き直してください。";
+        new AlertDialog.Builder(this).setTitle("Galaxyのライブ通知")
+            .setMessage(TimerNotifications.promotionStatus(this)+"\n\n"+instructions)
+            .setPositiveButton("通知設定", (d,w)->openTimerNotifications())
+            .setNeutralButton("開発者向けオプション",(d,w)->launchSettings(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)))
+            .setNegativeButton("閉じる",null).show();
     }
     void openTimerNotifications(){
         if(Build.VERSION.SDK_INT>=36 && getSystemService(NotificationManager.class).areNotificationsEnabled()){
@@ -76,7 +103,7 @@ public final class MainActivity extends Page {
         }
         launchSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));
     }
-    void launchSettings(Intent i){try{startActivity(i);}catch(ActivityNotFoundException e){message("端末の設定から許可してください");}}
+    void launchSettings(Intent i){try{startActivity(i);}catch(ActivityNotFoundException | SecurityException e){message("端末の設定から許可してください");}}
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         super.onRequestPermissionsResult(code,permissions,results);restoreTimerNotice();draw();
     }

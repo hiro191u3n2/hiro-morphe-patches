@@ -9,6 +9,10 @@ public final class RingService extends Service {
     static final String CHANNEL="wake_v1";
     static final String RETRY_MUSIC="app.hiro.clock.RETRY_MUSIC";
     static final int NOTICE=730;
+    static final String OVER_APPS="musicAlarmScreenOverApps";
+    static boolean showOverApps(Context c){
+        return Timetable.prefs(c).getBoolean(OVER_APPS,false) && android.provider.Settings.canDrawOverlays(c);
+    }
     static RingService instance;
     Alarm current;
     WakeAudio sound;
@@ -66,6 +70,11 @@ public final class RingService extends Service {
             !((RingActivity)visible).shows(current.id,current.ringing))){
             try{visible.startActivity(ringIntent(this,current));}catch(RuntimeException unavailable){/* Notification is already posted. */}
         }
+        else if(!isTimer && visible==null && !current.playlist.isEmpty() && showOverApps(this)
+                && !TimerNotifications.lockedOrAsleep(this)){
+            // The user enabled the visible ringing screen for music alarms while another app is open.
+            try{startActivity(ringIntent(this,current));}catch(RuntimeException unavailable){/* The alarm notification remains actionable. */}
+        }
         getSystemService(VibratorManager.class).getDefaultVibrator().vibrate(
             VibrationEffect.createWaveform(new long[]{0,350,300,350,2600},0),
             new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_ALARM).build());
@@ -101,16 +110,24 @@ public final class RingService extends Service {
             .setOnlyAlertOnce(!show);
         n.addAction(new Notification.Action.Builder(null,"5分スヌーズ",action(Timetable.SNOOZE)).build());
         n.addAction(new Notification.Action.Builder(null,"停止",action(Timetable.STOP)).build());
-        if(!current.playlist.isEmpty() && sound!=null && sound.state==WakeAudio.Result.TONE){
+        if(!current.playlist.isEmpty() && sound!=null && (sound.state==WakeAudio.Result.TONE ||
+                (sound.state==WakeAudio.Result.WAITING && sound.controller==null))){
             PendingIntent retry=PendingIntent.getActivity(this,0,ringIntent(this,current).setAction(RETRY_MUSIC),Timetable.FLAGS);
             n.addAction(new Notification.Action.Builder(null,"登録曲を再生",retry).build());
         }
         n.setFullScreenIntent(open,true);
         return n.build();
     }
-    void refreshNotification(){if(current!=null && !Countdown.ID.equals(current.id))getSystemService(NotificationManager.class).notify(NOTICE,notification(false));}
+    void refreshNotification(){
+        if(current==null || Countdown.ID.equals(current.id))return;
+        getSystemService(NotificationManager.class).notify(NOTICE,notification(false));
+        Page visible=Page.foreground();
+        if(visible instanceof RingActivity)((RingActivity)visible).updateMusicStatus();
+    }
     void retryMusic(String id,long stamp){
-        if(!active(id,stamp) || current.playlist.isEmpty() || sound==null || sound.state!=WakeAudio.Result.TONE)return;
+        if(!active(id,stamp) || current.playlist.isEmpty() || sound==null)return;
+        if(sound.state==WakeAudio.Result.WAITING){sound.requestFromControls();return;}
+        if(sound.state!=WakeAudio.Result.TONE)return;
         sound.end();
         sound=new WakeAudio(this,current);
         refreshNotification();sound.start(true);
