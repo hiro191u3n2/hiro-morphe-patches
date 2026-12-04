@@ -46,6 +46,7 @@ final class WakeAudio {
     MediaController controller,owned;
     MediaPlayer tone;
     Ringtone systemTone;
+    private final Runnable checkTone=this::checkToneOutput;
     final boolean preferBundledTone;
     boolean retriedSilentPlayer;
     long noOutputSince=-1;
@@ -67,8 +68,10 @@ final class WakeAudio {
     }
     static void userPreview(){generation++;}
     static boolean hasAccess(Context c){
-        return c.getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(
-            new ComponentName(c,PlaybackAccess.class));
+        try{
+            return c.getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(
+                new ComponentName(c,PlaybackAccess.class));
+        }catch(RuntimeException unavailable){return false;}
     }
     void start(){start(false);}
     void start(boolean userRetry){
@@ -345,7 +348,7 @@ final class WakeAudio {
         else appleMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
     }
     private int selection(MediaController player){
-        if(choice!=null)return intro.open?choice.index(player):choice.startIndex(player);
+        if(choice!=null)return choice.startIndex(player,intro);
         try{
             String queue=NamedPlaylist.key(player.getQueueTitle());
             if(queue.isEmpty())return MusicChoice.PENDING;
@@ -593,13 +596,24 @@ final class WakeAudio {
                 if(p==tone && state==Result.TONE)try{p.start();}catch(RuntimeException e){recoverTone(p);}
             });
             player.setOnErrorListener((p,what,extra)->{recoverTone(p);return true;});
+            player.setOnCompletionListener(this::recoverTone);
             player.prepareAsync();
-            h.postDelayed(()->{
-                if(state==Result.TONE && player==tone){
-                    try{if(!player.isPlaying())recoverTone(player);}catch(RuntimeException e){recoverTone(player);}
-                }
-            },1600);
+            scheduleToneCheck(1600);
         }catch(Exception e){recoverTone(tone);}
+    }
+    private void scheduleToneCheck(long delay){
+        h.removeCallbacks(checkTone);
+        h.postDelayed(checkTone,delay);
+    }
+    private void checkToneOutput(){
+        if(state!=Result.TONE)return;
+        try{
+            if((tone!=null && tone.isPlaying()) || (systemTone!=null && systemTone.isPlaying())){
+                scheduleToneCheck(3000);return;
+            }
+        }catch(RuntimeException unavailable){/* Reopen the local alarm after an audio-service failure. */}
+        if(tone!=null)recoverTone(tone);
+        else startTone(true);
     }
     private void recoverTone(MediaPlayer failed){
         if(state!=Result.TONE || failed!=tone)return;
@@ -614,10 +628,14 @@ final class WakeAudio {
                 systemTone.setLooping(true);systemTone.setVolume(1f);systemTone.play();
             }
         }catch(RuntimeException unavailable){android.util.Log.w("HiroAlarm","System alarm sound unavailable",unavailable);}
+        scheduleToneCheck(3000);
     }
     private void releaseTone(){
-        if(tone!=null){tone.release();tone=null;}
-        if(systemTone!=null){systemTone.stop();systemTone=null;}
+        h.removeCallbacks(checkTone);
+        MediaPlayer player=tone;tone=null;
+        Ringtone ringtone=systemTone;systemTone=null;
+        if(player!=null)try{player.release();}catch(RuntimeException unavailable){android.util.Log.w("HiroAlarm","Alarm player already unavailable",unavailable);}
+        if(ringtone!=null)try{ringtone.stop();}catch(RuntimeException unavailable){android.util.Log.w("HiroAlarm","System ringtone already unavailable",unavailable);}
     }
     void end(){
         if(state==Result.ENDED)return;

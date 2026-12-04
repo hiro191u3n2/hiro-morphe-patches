@@ -3,7 +3,6 @@ package app.hiro.clock;
 import android.app.*;
 import android.content.Context;
 import android.content.Intent;
-import android.os.PowerManager;
 
 final class TimerNotifications {
     static final String FINISHED_CHANNEL = "timer_finished_v1";
@@ -28,7 +27,7 @@ final class TimerNotifications {
     }
 
     static boolean lockedOrAsleep(Context c) {
-        return !c.getSystemService(PowerManager.class).isInteractive()
+        return AlarmScreenWake.asleep(c)
                 || c.getSystemService(KeyguardManager.class).isKeyguardLocked();
     }
 
@@ -68,8 +67,10 @@ final class TimerNotifications {
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 .setVisibility(Notification.VISIBILITY_PUBLIC).setCategory(Notification.CATEGORY_ALARM)
                 .setOngoing(true).setOnlyAlertOnce(true);
-        if (lockedOrAsleep(c)) n.setFullScreenIntent(PendingIntent.getActivity(c, 0,
-                RingService.ringIntent(c, timer), Timetable.FLAGS), true);
+        if (timer.wakeScreen && timer.soundSince!=Alarm.WAITING_FOR_SPEAKER && lockedOrAsleep(c)) {
+            // A previously queued popup may already exist with the same notification ID.
+            n.setOnlyAlertOnce(false).setFullScreenIntent(RingService.fullScreen(c,timer),true);
+        }
         return n.build();
     }
 }

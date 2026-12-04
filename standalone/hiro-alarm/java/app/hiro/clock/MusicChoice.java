@@ -60,18 +60,28 @@ final class MusicChoice {
             return incomplete?PENDING:DIFFERENT;
         }catch(RuntimeException disconnected){return PENDING;}
     }
-    int startIndex(MediaController player){
+    int startIndex(MediaController player,MusicStartGate gate){
         int matched=index(player);
         if(matched<0)return matched;
         try{
             PlaybackState state=player.getPlaybackState();
             if(state==null || state.getActiveQueueItemId()==QueueItem.UNKNOWN_ID)return matched;
+            long activeItem=state.getActiveQueueItemId();
+            android.media.session.MediaSession.Token token=player.getSessionToken();
+            if(gate.sameVerifiedQueue(token,activeItem,matched))return matched;
             List<QueueItem> queue=player.getQueue();
             if(queue!=null)for(QueueItem item:queue){
-                if(item==null || item.getQueueId()!=state.getActiveQueueItemId())continue;
-                String title=text(item.getDescription().getTitle());
-                String expected=tracks.get(matched).title;
-                if(!title.isEmpty() && !expected.isEmpty() && !title.equalsIgnoreCase(expected))return PENDING;
+                if(item==null || item.getQueueId()!=activeItem)continue;
+                MediaDescription description=item.getDescription();
+                Track queued=Track.from(description);
+                Track selected=tracks.get(matched);
+                if(!queued.title.isEmpty() && !selected.title.equalsIgnoreCase(queued.title))return PENDING;
+                // A subtitle can be an album. Prefer an explicit artist when the item has the same ID.
+                android.os.Bundle extras=description.getExtras();
+                String artist=extras==null?"":text(extras.getCharSequence(MediaMetadata.METADATA_KEY_ARTIST));
+                if(artist.isEmpty() && (selected.id.isEmpty() || !selected.id.equals(queued.id)))artist=queued.artist;
+                if(!artist.isEmpty() && !selected.artist.isEmpty() && !selected.artist.equalsIgnoreCase(artist))return PENDING;
+                gate.rememberVerifiedQueue(token,activeItem,matched);
                 break;
             }
             return matched;

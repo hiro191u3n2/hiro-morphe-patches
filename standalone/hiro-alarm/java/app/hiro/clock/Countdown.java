@@ -14,7 +14,7 @@ final class Countdown {
     static final String ID = "countdown";
     static final long MAX_DURATION = (100L * 3600 - 1) * 1000;
     static final int IDLE = 0, RUNNING = 1, PAUSED = 2, RINGING = 3;
-    boolean vibrate;
+    boolean vibrate, wakeScreen;
     int phase, boot;
     long duration, remaining, deadline, wallDeadline, generation, ringing, soundSince, soundDeadline;
 
@@ -32,6 +32,8 @@ final class Countdown {
         Countdown t=new Countdown();
         t.vibrate=!Boolean.FALSE.equals(values.get("vibrate"));
         t.phase=(int)number(values,"phase",IDLE);
+        if(t.phase==RINGING)t.wakeScreen=values.get("wakeScreen") instanceof Boolean?
+            Boolean.TRUE.equals(values.get("wakeScreen")):AlarmScreenWake.asleep(c);
         t.duration=number(values,"duration",0);
         t.remaining=number(values,"remaining",t.duration);
         t.wallDeadline=number(values,"wallDeadline",0);
@@ -58,7 +60,7 @@ final class Countdown {
     }
 
     private void save(Context c) {
-        prefs(c).edit().putInt("phase", phase).putLong("duration", duration)
+        prefs(c).edit().putInt("phase", phase).putBoolean("wakeScreen",wakeScreen).putLong("duration", duration)
             .putLong("remaining", remaining).putLong("deadline", deadline)
             .putLong("wallDeadline", wallDeadline).putLong("generation", generation)
             .putLong("ringing", ringing).putLong("soundSince", soundSince).putLong("soundDeadline", soundDeadline).putInt("boot", boot).commit();
@@ -176,6 +178,7 @@ final class Countdown {
         long late = Math.max(0, SystemClock.elapsedRealtime() - deadline);
         if (late >= Timetable.MAX_RING) { reset(c); return false; }
         phase = RINGING;
+        wakeScreen = AlarmScreenWake.asleep(c);
         remaining = 0;
         wallDeadline = now - late;
         ringing = generation;
@@ -198,6 +201,7 @@ final class Countdown {
         a.soundDeadline = soundDeadline;
         a.soundBoot = boot;
         a.vibrate = vibrate;
+        a.wakeScreen = wakeScreen;
         return a;
     }
 

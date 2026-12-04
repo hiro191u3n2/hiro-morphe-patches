@@ -79,6 +79,7 @@ final class AppleSessions {
             try {
                 players.addAll(manager.getActiveSessions(new ComponentName(service, PlaybackAccess.class)));
             } catch (SecurityException denied) { access = false; }
+            catch (RuntimeException unavailable) { /* The media service can restart. Retry on the next sample. */ }
             if(access && browserPlayer==null && players.stream().noneMatch(p->AppleMusicRequest.PLAYER.equals(p.getPackageName()))){
                 try{
                     MediaSession.Token token=manager.getMediaKeyEventSession();

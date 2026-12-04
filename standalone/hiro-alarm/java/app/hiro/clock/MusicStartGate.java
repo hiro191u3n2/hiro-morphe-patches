@@ -13,6 +13,9 @@ final class MusicStartGate {
     private MediaSession.Token priorSession;
     private long priorPosition, priorTime;
     private int track, state;
+    private MediaSession.Token verifiedQueueSession;
+    private long verifiedQueueItem;
+    private int verifiedQueueTrack;
     private long since, seekAt=-1, previousAnchor;
     private boolean seekUsed, stalledStartUsed;
     boolean open, audibleStart;
@@ -34,11 +37,24 @@ final class MusicStartGate {
     }
 
     void reset(){
-        open=false;audibleStart=false;session=null;seekAt=-1;
+        open=false;audibleStart=false;session=null;verifiedQueueSession=null;seekAt=-1;
+    }
+
+    boolean sameVerifiedQueue(MediaSession.Token token,long item,int selected){
+        return open && token.equals(verifiedQueueSession) && item==verifiedQueueItem && selected==verifiedQueueTrack;
+    }
+
+    void rememberVerifiedQueue(MediaSession.Token token,long item,int selected){
+        verifiedQueueSession=token;verifiedQueueItem=item;verifiedQueueTrack=selected;
     }
 
     void observe(MediaController player,int selected,int playback,long now){
-        if(open)return;
+        if(open){
+            if(player!=null && selected>=0 && playback==PlaybackState.STATE_PLAYING && player.getSessionToken().equals(session)){
+                track=selected;return;
+            }
+            reset();
+        }
         if(player==null || selected<0){
             reset();return;
         }

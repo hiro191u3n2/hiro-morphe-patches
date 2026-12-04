@@ -109,12 +109,16 @@ public final class RingService extends Service {
     }
     private void setVibrating(boolean enabled){
         if(vibrating==enabled)return;
-        Vibrator vibrator=getSystemService(VibratorManager.class).getDefaultVibrator();
-        if(enabled){
-            vibrator.vibrate(VibrationEffect.createWaveform(new long[]{0,350,300,350,2600},0),
-                new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_ALARM).build());
-        }else vibrator.cancel();
-        vibrating=enabled;
+        try{
+            Vibrator vibrator=getSystemService(VibratorManager.class).getDefaultVibrator();
+            if(enabled){
+                vibrator.vibrate(VibrationEffect.createWaveform(new long[]{0,350,300,350,2600},0),
+                    new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_ALARM).build());
+            }else vibrator.cancel();
+            vibrating=enabled;
+        }catch(RuntimeException unavailable){
+            android.util.Log.w("RingService","Vibration unavailable",unavailable);
+        }
     }
     void alarmWindowFocused(){
         if(screenWake!=null)screenWake.confirmVisible();
@@ -131,8 +135,10 @@ public final class RingService extends Service {
         if(timer==null){waitingTimerStamp=0;return;}
         if(!Countdown.ID.equals(current.id) && timer.ringing!=waitingTimerStamp &&
                 timer.soundAge(this,System.currentTimeMillis())<Timetable.MAX_RING){
-            getSystemService(NotificationManager.class).notify(TimerNotifications.FINISHED_ID,TimerNotifications.finished(this,timer));
-            waitingTimerStamp=timer.ringing;
+            try{
+                getSystemService(NotificationManager.class).notify(TimerNotifications.FINISHED_ID,TimerNotifications.finished(this,timer));
+                waitingTimerStamp=timer.ringing;
+            }catch(RuntimeException unavailable){android.util.Log.w("RingService","Waiting timer popup unavailable",unavailable);}
         }
     }
     PendingIntent action(String action){
@@ -175,13 +181,15 @@ public final class RingService extends Service {
             PendingIntent retry=PendingIntent.getActivity(this,0,ringIntent(this,current).setAction(RETRY_MUSIC),Timetable.FLAGS);
             n.addAction(new Notification.Action.Builder(null,"登録曲を再生",retry).build());
         }
-        // Scope the Android 15+ creator opt-in to the system's immutable alarm-screen intent.
+        n.setFullScreenIntent(fullScreen(this,current),true);
+        return n.build();
+    }
+    static PendingIntent fullScreen(Context c,Alarm alarm){
+        // Scope the creator opt-in to the system's immutable alarm-screen intent.
         Bundle options=Build.VERSION.SDK_INT>=35?ActivityOptions.makeBasic()
                 .setPendingIntentCreatorBackgroundActivityStartMode(fullScreenStartMode(Build.VERSION.SDK_INT))
                 .toBundle():null;
-        PendingIntent fullScreen=PendingIntent.getActivity(this,1,ringIntent(this,current),Timetable.FLAGS,options);
-        n.setFullScreenIntent(fullScreen,true);
-        return n.build();
+        return PendingIntent.getActivity(c,1,ringIntent(c,alarm),Timetable.FLAGS,options);
     }
     void refreshNotification(){
         if(current==null || Countdown.ID.equals(current.id) || current.playlist.isEmpty())return;
@@ -194,14 +202,19 @@ public final class RingService extends Service {
     }
     void flushMusicNotice(){
         if(!musicNoticePending)return;
-        musicNoticePending=false;
-        getSystemService(NotificationManager.class).notify(timedNotice,notification(false));
+        try{
+            getSystemService(NotificationManager.class).notify(timedNotice,notification(false));
+            musicNoticePending=false;
+        }catch(RuntimeException unavailable){android.util.Log.w("RingService","Alarm status update unavailable",unavailable);}
     }
     void retryMusic(String id,long stamp){
-        if(!active(id,stamp) || current.playlist.isEmpty() || sound==null)return;
+        if(!active(id,stamp) || sound==null)return;
+        Alarm saved=Timetable.load(this,id);
+        if(saved==null || saved.ringing!=stamp || saved.playlist.isEmpty())return;
         if(sound.state==WakeAudio.Result.WAITING){sound.requestFromControls();return;}
         if(sound.state!=WakeAudio.Result.TONE)return;
         sound.end();
+        current.playlist=saved.playlist;current.choice=saved.choice;
         sound=new WakeAudio(this,current);
         refreshNotification();sound.start(true);
     }
