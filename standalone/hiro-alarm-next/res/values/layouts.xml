@@ -1,0 +1,9 @@
+<resources>
+    <!-- Keep IDs used by widgets cached by older launchers. -->
+    <item name="hiro_alarm_state" type="id"/>
+    <!-- A distinct layout ID makes launchers reinflate widgets placed before the icon was added. -->
+    <item name="widget_vibration_card" type="layout">@layout/hiro_alarm_widget</item>
+    <item name="widget_preview" type="layout">@layout/hiro_alarm_widget</item>
+    <!-- Reinflate cached host views to apply accessibility flags to the stopped Chronometer. -->
+    <item name="widget_voice_card" type="layout">@layout/hiro_alarm_widget</item>
+</resources>
