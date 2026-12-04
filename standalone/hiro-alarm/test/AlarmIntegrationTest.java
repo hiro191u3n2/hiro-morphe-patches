@@ -865,6 +865,62 @@ public class AlarmIntegrationTest {
         ring.pause().stop().destroy();
     }
 
+    private Notification timerNotice(int id){
+        return Shadows.shadowOf(c.getSystemService(NotificationManager.class)).getNotification(id);
+    }
+    @Test public void runningNoticeCountsDownToTheRealDeadlineAcrossPauseResumeAndReset(){
+        Countdown timer=Countdown.read(c);timer.start(c,45000);
+        Notification running=timerNotice(TimerNotifications.RUNNING_ID);
+        assertEquals(TimerNotifications.RUNNING_CHANNEL,running.getChannelId());
+        assertEquals(timer.wallDeadline,running.when);
+        assertTrue(running.extras.getBoolean(Notification.EXTRA_SHOW_WHEN));
+        assertTrue(running.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER));
+        assertTrue(running.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN));
+        assertTrue(running.extras.getBoolean("android.requestPromotedOngoing"));
+        assertTrue((running.flags&Notification.FLAG_ONGOING_EVENT)!=0);
+        assertEquals(NotificationManager.IMPORTANCE_LOW,c.getSystemService(NotificationManager.class)
+            .getNotificationChannel(running.getChannelId()).getImportance());
+        assertNull(running.fullScreenIntent);assertNotNull(running.contentIntent);
+        advance(5000);assertEquals(running.when,timerNotice(TimerNotifications.RUNNING_ID).when);
+        timer.pause(c);assertNull(timerNotice(TimerNotifications.RUNNING_ID));
+        advance(12000);timer.start(c,0);
+        assertEquals(timer.wallDeadline,timerNotice(TimerNotifications.RUNNING_ID).when);
+        assertEquals(40000,timer.left());
+        timer.reset(c);assertNull(timerNotice(TimerNotifications.RUNNING_ID));
+    }
+
+    @Test public void unlockedTimerPopsUpWithDirectStopAndLeavesCurrentScreenInPlace(){
+        var screen=Robolectric.buildActivity(MainActivity.class).setup();screen.windowFocusChanged(true);
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        Shadows.shadowOf(c.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
+        Countdown timer=Countdown.read(c);timer.start(c,2000);advance(2000);
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(timer.alarmIntent(c),0,1);
+        assertNull(timerNotice(TimerNotifications.RUNNING_ID));
+        Notification done=timerNotice(TimerNotifications.FINISHED_ID);
+        assertEquals(TimerNotifications.FINISHED_CHANNEL,done.getChannelId());
+        NotificationChannel channel=c.getSystemService(NotificationManager.class).getNotificationChannel(done.getChannelId());
+        assertEquals(NotificationManager.IMPORTANCE_HIGH,channel.getImportance());assertTrue(channel.shouldVibrate());
+        assertEquals(Notification.CATEGORY_ALARM,done.category);assertNull(done.fullScreenIntent);
+        assertNull(Shadows.shadowOf(screen.get()).getNextStartedActivity());
+        assertEquals("停止",done.actions[0].title);assertEquals(done.contentIntent,done.actions[0].actionIntent);
+        WakeAudio audio=s.sound;
+        s.onStartCommand(Shadows.shadowOf(done.actions[0].actionIntent).getSavedIntent(),0,2);
+        assertNull(s.current);assertEquals(WakeAudio.Result.ENDED,audio.state);
+        assertNull(timerNotice(TimerNotifications.FINISHED_ID));
+        screen.pause().stop().destroy();
+    }
+
+    @Test public void stoppingPendingTimerFromItsPopupKeepsTheEarlierAlarmRinging(){
+        Alarm regular=alarm("");Countdown timer=Countdown.read(c);timer.start(c,2000);
+        start(regular);advance(2000);s.onStartCommand(timer.alarmIntent(c),0,2);
+        Notification done=timerNotice(TimerNotifications.FINISHED_ID);assertNotNull(done);
+        WakeAudio original=s.sound;
+        s.onStartCommand(Shadows.shadowOf(done.contentIntent).getSavedIntent(),0,3);
+        assertNull(timerNotice(TimerNotifications.FINISHED_ID));assertSame(original,s.sound);
+        assertEquals(regular.id,s.current.id);assertEquals(Countdown.IDLE,Countdown.read(c).phase);
+        assertNotNull(timerNotice(RingService.NOTICE));
+    }
+
     @Test public void staleTimerDeliveryAndDismissCannotAffectTheNextCountdown(){
         Countdown timer=Countdown.read(c);assertTrue(timer.start(c,3000));long first=timer.generation;
         advance(750);timer.pause(c);long left=timer.remaining;advance(6000);assertEquals(left,timer.left());
@@ -903,6 +959,7 @@ public class AlarmIntegrationTest {
         timer=Countdown.read(c);timer.wallDeadline=System.currentTimeMillis()+42000;
         timer.reconcile(c,Intent.ACTION_LOCKED_BOOT_COMPLETED);
         assertEquals(42000,Countdown.read(c).left());
+        assertEquals(timer.wallDeadline,timerNotice(TimerNotifications.RUNNING_ID).when);
         Countdown.read(c).reconcile(c,Intent.ACTION_BOOT_COMPLETED);assertEquals(42000,Countdown.read(c).left());
         assertEquals(1,Shadows.shadowOf(c.getSystemService(AlarmManager.class)).getScheduledAlarms().size());
     }

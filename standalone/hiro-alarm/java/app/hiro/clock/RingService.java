@@ -38,12 +38,15 @@ public final class RingService extends Service {
         if(s!=null)s.handler.post(()->{if(instance==s)s.sync();});
     }
     void sync(){
+        Alarm timer=Countdown.read(this).ringingAlarm();
         Alarm live=current==null?null:Timetable.occurrence(this,current.id);
-        if(live!=null && live.ringing==current.ringing)return;
+        if(live!=null && live.ringing==current.ringing){
+            showWaitingTimer(timer);
+            return;
+        }
         clean();
         long now=System.currentTimeMillis();
         List<Alarm> alarms=Timetable.all(this);
-        Alarm timer=Countdown.read(this).ringingAlarm();
         if(timer!=null)alarms.add(timer);
         for(Alarm a:alarms){
             if(a.ringing<=0)continue;
@@ -54,11 +57,13 @@ public final class RingService extends Service {
         lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"HiroAlarm:Ringing");
         lock.acquire(Timetable.MAX_RING+2000);
         sound=new WakeAudio(this,current);
-        startForeground(NOTICE,notification(true));
+        boolean isTimer=Countdown.ID.equals(current.id);
+        startForeground(isTimer?TimerNotifications.FINISHED_ID:NOTICE,notification(true));
+        showWaitingTimer(timer);
         Page visible=Page.foreground();
-        if(visible!=null && (!(visible instanceof RingActivity) ||
+        if(!isTimer && visible!=null && (!(visible instanceof RingActivity) ||
             !((RingActivity)visible).shows(current.id,current.ringing))){
-            try{visible.startActivity(ringIntent());}catch(RuntimeException unavailable){/* Notification is already posted. */}
+            try{visible.startActivity(ringIntent(this,current));}catch(RuntimeException unavailable){/* Notification is already posted. */}
         }
         getSystemService(VibratorManager.class).getDefaultVibrator().vibrate(
             VibrationEffect.createWaveform(new long[]{0,350,300,350,2600},0),
@@ -66,29 +71,39 @@ public final class RingService extends Service {
         sound.start();
         handler.postDelayed(expire,Math.max(1000,Timetable.MAX_RING-(now-current.ringing)));
     }
+    // The timer's Stop action must be available even while an earlier alarm owns the speaker.
+    long waitingTimerStamp;
+    private void showWaitingTimer(Alarm timer){
+        if(timer==null){waitingTimerStamp=0;return;}
+        if(!Countdown.ID.equals(current.id) && timer.ringing!=waitingTimerStamp &&
+                System.currentTimeMillis()-timer.ringing<Timetable.MAX_RING){
+            getSystemService(NotificationManager.class).notify(TimerNotifications.FINISHED_ID,TimerNotifications.finished(this,timer));
+            waitingTimerStamp=timer.ringing;
+        }
+    }
     PendingIntent action(String action){
         return PendingIntent.getService(this,0,Timetable.identity(this,RingService.class,action,current.id,current.ringing),Timetable.FLAGS);
     }
-    private Intent ringIntent(){
-        return Timetable.identity(this,RingActivity.class,"ring",current.id,current.ringing)
+    static Intent ringIntent(Context c,Alarm alarm){
+        return Timetable.identity(c,RingActivity.class,"ring",alarm.id,alarm.ringing)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
     }
     Notification notification(boolean show){
-        PendingIntent open=PendingIntent.getActivity(this,0,ringIntent(),Timetable.FLAGS);
-        boolean timer=Countdown.ID.equals(current.id);
-        String message=timer?"設定した時間になりました":current.playlist.isEmpty()?"アラーム":sound!=null && sound.state==WakeAudio.Result.TONE?
+        if(Countdown.ID.equals(current.id))return TimerNotifications.finished(this,current);
+        PendingIntent open=PendingIntent.getActivity(this,0,ringIntent(this,current),Timetable.FLAGS);
+        String message=current.playlist.isEmpty()?"アラーム":sound!=null && sound.state==WakeAudio.Result.TONE?
             "通常音 · "+sound.fallbackReason:"Apple Music  ·  "+current.playlist;
         Notification.Builder n=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.mark)
-            .setContentTitle(timer?"カウントダウン終了":current.time()+"  アラーム").setContentText(message).setContentIntent(open)
+            .setContentTitle(current.time()+"  アラーム").setContentText(message).setContentIntent(open)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true)
             .setOnlyAlertOnce(!show);
-        if(!timer)n.addAction(new Notification.Action.Builder(null,"5分スヌーズ",action(Timetable.SNOOZE)).build());
+        n.addAction(new Notification.Action.Builder(null,"5分スヌーズ",action(Timetable.SNOOZE)).build());
         n.addAction(new Notification.Action.Builder(null,"停止",action(Timetable.STOP)).build());
         n.setFullScreenIntent(open,true);
         return n.build();
     }
-    void refreshNotification(){if(current!=null)getSystemService(NotificationManager.class).notify(NOTICE,notification(false));}
+    void refreshNotification(){if(current!=null && !Countdown.ID.equals(current.id))getSystemService(NotificationManager.class).notify(NOTICE,notification(false));}
     void finishAlarm(boolean snooze){
         if(current!=null)Timetable.finish(this,current.id,current.ringing,snooze,System.currentTimeMillis());sync();
     }

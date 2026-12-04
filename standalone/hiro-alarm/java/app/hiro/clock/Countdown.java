@@ -40,6 +40,7 @@ final class Countdown {
             .putLong("remaining", remaining).putLong("deadline", deadline)
             .putLong("wallDeadline", wallDeadline).putLong("generation", generation)
             .putLong("ringing", ringing).putInt("boot", boot).commit();
+        TimerNotifications.updateRunning(c, this);
     }
 
     static String format(long millis) {
@@ -139,6 +140,7 @@ final class Countdown {
         ringing = 0;
         remaining = duration;
         save(c);
+        c.getSystemService(android.app.NotificationManager.class).cancel(TimerNotifications.FINISHED_ID);
         Timetable.notifyScreens(c,true);
         return true;
     }

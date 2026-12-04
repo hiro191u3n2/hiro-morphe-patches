@@ -22,7 +22,11 @@ public final class MainActivity extends Page {
     @Override protected void onSaveInstanceState(Bundle b){
         super.onSaveInstanceState(b);b.putLong("timerDraft",countdown.draft());
     }
-    @Override protected void onResume(){super.onResume();if(RingService.instance==null)new AlarmVolume(this).restore();draw();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;}
+    @Override protected void onResume(){super.onResume();if(RingService.instance==null)new AlarmVolume(this).restore();restoreTimerNotice();draw();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;}
+    private void restoreTimerNotice(){
+        Countdown timer=Countdown.read(this);
+        if(timer.phase==Countdown.RUNNING)TimerNotifications.updateRunning(this,timer);
+    }
     @Override protected void onPause(){countdown.hide();if(registered){unregisterReceiver(updates);registered=false;}super.onPause();}
     void draw(){
         page(getString(R.string.app_name));
@@ -58,6 +62,15 @@ public final class MainActivity extends Page {
         }
         button("＋  アラームを追加",true,()->startActivity(new Intent(this,Editor.class)));
         space(16);countdown.attach();
+        if(TimerNotifications.needsLivePermission(getSystemService(NotificationManager.class))){
+            button("残り時間のライブ通知を許可",false,()->{
+                Intent settings=new Intent("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS")
+                    .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName());
+                try{startActivity(settings);}catch(ActivityNotFoundException unavailable){
+                    launchSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));
+                }
+            });
+        }
         if(!WakeAudio.hasAccess(this)){
             space(12);note("Apple Musicの再生確認と停止に「通知へのアクセス」を使います。通知本文は読み取りません。");
             button("Apple Musicの再生確認を許可",false,()->launchSettings(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
@@ -65,6 +78,6 @@ public final class MainActivity extends Page {
     }
     void launchSettings(Intent i){try{startActivity(i);}catch(ActivityNotFoundException e){message("端末の設定から許可してください");}}
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
-        super.onRequestPermissionsResult(code,permissions,results);draw();
+        super.onRequestPermissionsResult(code,permissions,results);restoreTimerNotice();draw();
     }
 }
