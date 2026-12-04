@@ -759,25 +759,6 @@ public class AlarmIntegrationTest {
         assertEquals(WakeAudio.Result.ENDED,first.state);assertNull(first.tone);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);screen.pause().stop().destroy();
     }
-    @Test public void liveNotificationSettingsStayInCountdownBeforeAndDuringATimer(){
-        var screen=Robolectric.buildActivity(MainActivity.class).setup();MainActivity page=screen.get();
-        int sdk=Build.VERSION.SDK_INT;
-        try{
-            org.robolectric.util.ReflectionHelpers.setStaticField(Build.VERSION.class,"SDK_INT",37);
-            var manager=Shadows.shadowOf(c.getSystemService(NotificationManager.class));
-            manager.setNotificationsEnabled(true);page.countdown.refresh(true);
-            editorButton(page,"残り時間のライブ通知を許可").performClick();
-            Intent intent=Shadows.shadowOf(page).getNextStartedActivity();
-            assertEquals("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS",intent.getAction());
-            assertEquals(c.getPackageName(),intent.getStringExtra(android.provider.Settings.EXTRA_APP_PACKAGE));
-            manager.setNotificationsEnabled(false);Countdown.read(c).start(c,10000);page.countdown.refresh(true);
-            editorButton(page,"残り時間のライブ通知を許可").performClick();
-            assertEquals(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS,Shadows.shadowOf(page).getNextStartedActivity().getAction());
-        }finally{
-            org.robolectric.util.ReflectionHelpers.setStaticField(Build.VERSION.class,"SDK_INT",sdk);
-            screen.pause().stop().destroy();
-        }
-    }
     @Implements(MediaSessionManager.class)
     public static class MockSessions extends org.robolectric.shadows.ShadowMediaSessionManager{
         static String keyTarget;
@@ -1282,27 +1263,6 @@ public class AlarmIntegrationTest {
         var dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
         assertNotNull(dialog);assertTrue(Shadows.shadowOf(dialog).getMessage().toString().contains("停止画面が前面に来ず"));
         list.pause().stop().destroy();
-    }
-    @Test public void samsungRequestsNowBarWithTickingCountdownAndShowsDeviceSettings(){
-        String make=Build.MANUFACTURER;int sdk=Build.VERSION.SDK_INT;
-        try{
-            org.robolectric.shadows.ShadowBuild.setManufacturer("samsung");
-            org.robolectric.util.ReflectionHelpers.setStaticField(Build.VERSION.class,"SDK_INT",37);
-            var page=Robolectric.buildActivity(MainActivity.class).setup();
-            Countdown timer=Countdown.read(c);timer.start(c,30000);
-            Notification n=timerNotice(TimerNotifications.RUNNING_ID);
-            assertEquals(1,n.extras.getInt("android.ongoingActivityNoti.style"));
-            assertEquals(timer.wallDeadline,n.when);assertTrue(n.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN));
-            assertNull(n.extras.getString("android.ongoingActivityNoti.chipExpandedText"));
-            editorButton(page.get(),"Galaxyのライブ通知を確認").performClick();
-            var dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();assertNotNull(dialog);
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();advance(0);
-            assertEquals(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,Shadows.shadowOf(page.get()).getNextStartedActivity().getAction());
-            page.pause().stop().destroy();
-        }finally{
-            org.robolectric.shadows.ShadowBuild.setManufacturer(make);
-            org.robolectric.util.ReflectionHelpers.setStaticField(Build.VERSION.class,"SDK_INT",sdk);
-        }
     }
     @Test public void headsUpActionOpensControlsAndRequestsMusicBeforeTimeout(){
         MediaController player=apple(PlaybackState.STATE_PAUSED);

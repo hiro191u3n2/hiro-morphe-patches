@@ -113,16 +113,21 @@ public final class MainActivity extends Page {
         }
     }
     void showGalaxyLiveSettings(){
-        String instructions="「ライブ通知」の一覧に「アラーム」がない場合は、開発者向けオプションに「すべてのアプリのライブ通知」があればオンにしてください。カウントダウンを開始し、一覧を開き直してください。";
         new AlertDialog.Builder(this).setTitle("Galaxyのライブ通知")
-            .setMessage(TimerNotifications.promotionStatus(this)+"\n\n"+instructions)
+            .setMessage(TimerNotifications.promotionStatus(this))
             .setPositiveButton("通知設定", (d,w)->openTimerNotifications())
             .setNeutralButton("開発者向けオプション",(d,w)->launchSettings(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)))
             .setNegativeButton("閉じる",null).show();
     }
     void openTimerNotifications(){
-        if(Build.VERSION.SDK_INT>=36 && getSystemService(NotificationManager.class).areNotificationsEnabled()){
-            Intent live=new Intent("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS")
+        NotificationManager manager=getSystemService(NotificationManager.class);
+        if(manager.areNotificationsEnabled() && TimerNotifications.channelPreventsLiveUpdates(manager)){
+            launchSettings(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()).putExtra(Settings.EXTRA_CHANNEL_ID,TimerNotifications.RUNNING_CHANNEL));
+            return;
+        }
+        if(Build.VERSION.SDK_INT>=36 && manager.areNotificationsEnabled()){
+            Intent live=new Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName());
             try{startActivity(live);return;}catch(ActivityNotFoundException | SecurityException unavailable){}
         }
