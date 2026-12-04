@@ -21,18 +21,20 @@ final class AlarmVolume {
     private boolean remember(int stream){
         String key=Integer.toString(stream);
         if(prefs.contains(key))return true;
-        return prefs.edit().putInt(key,audio.getStreamVolume(stream))
-            .putBoolean(key+"mute",audio.isStreamMute(stream)).commit();
+        if(prefs.edit().putInt(key,audio.getStreamVolume(stream))
+                .putBoolean(key+"mute",audio.isStreamMute(stream)).commit())return true;
+        prefs.edit().remove(key).remove(key+"mute").commit();
+        return false;
     }
 
     void prepareMusic(){
         musicStep=0;
-        if(audio.isVolumeFixed())return;
         try{
+            if(audio.isVolumeFixed())return;
             if(!remember(MUSIC))return;
             int start=Math.max(1,audio.getStreamMinVolume(MUSIC));
             setAudibleLevel(MUSIC,start);
-        }catch(SecurityException denied){}
+        }catch(RuntimeException unavailable){}
     }
 
     boolean silenceUnverifiedMusic(){
@@ -46,13 +48,13 @@ final class AlarmVolume {
             // The rounded media index can already be zero on a fine-volume output route.
             if(!audio.isStreamMute(MUSIC))audio.adjustStreamVolume(MUSIC,AudioManager.ADJUST_MUTE,QUIET_FLAGS);
             return audio.isStreamMute(MUSIC) || audio.getStreamVolume(MUSIC)==0;
-        }catch(SecurityException denied){return false;}
+        }catch(RuntimeException unavailable){return false;}
     }
 
     /** Advance on a verified playback sample. Missing samples leave the last audible level intact. */
     boolean raiseSelectedMusic(){
-        if(audio.isVolumeFixed())return false;
         try{
+            if(audio.isVolumeFixed())return false;
             if(!remember(MUSIC))return false;
             if(musicStep==FADE_STEPS && audio.getStreamVolume(MUSIC)>0 && !audio.isStreamMute(MUSIC))return false;
             int next=Math.min(FADE_STEPS,musicStep+1);
@@ -61,7 +63,7 @@ final class AlarmVolume {
             setAudibleLevel(MUSIC,level);
             musicStep=next;
             return musicStep<FADE_STEPS;
-        }catch(SecurityException denied){return false;}
+        }catch(RuntimeException unavailable){return false;}
     }
 
     private void setAudibleLevel(int stream,int level){
@@ -71,26 +73,33 @@ final class AlarmVolume {
     }
 
     void maximum(int stream){
-        if(audio.isVolumeFixed())return;
         try{
+            if(audio.isVolumeFixed())return;
             if(!remember(stream))return;
             setAudibleLevel(stream,audio.getStreamMaxVolume(stream));
-        }catch(SecurityException denied){}
+        }catch(RuntimeException unavailable){}
     }
 
     void restore(int stream){
         if(stream==MUSIC)musicStep=0;
         String key=Integer.toString(stream);
         if(!prefs.contains(key))return;
-        int level=prefs.getInt(key,0);
-        boolean mute=prefs.getBoolean(key+"mute",false);
+        int level;
+        boolean mute;
+        try{
+            level=prefs.getInt(key,0);
+            mute=prefs.getBoolean(key+"mute",false);
+        }catch(ClassCastException invalidBackup){
+            prefs.edit().remove(key).remove(key+"mute").commit();
+            return;
+        }
         try{
             audio.setStreamVolume(stream,level,QUIET_FLAGS);
             if(mute!=audio.isStreamMute(stream)){
                 audio.adjustStreamVolume(stream,mute?AudioManager.ADJUST_MUTE:AudioManager.ADJUST_UNMUTE,QUIET_FLAGS);
                 if(!mute && audio.getStreamVolume(stream)!=level)audio.setStreamVolume(stream,level,QUIET_FLAGS);
             }
-        }catch(SecurityException denied){return;}
+        }catch(RuntimeException unavailable){return;}
         prefs.edit().remove(key).remove(key+"mute").commit();
     }
     void restore(){restore(MUSIC);restore(AudioManager.STREAM_ALARM);}

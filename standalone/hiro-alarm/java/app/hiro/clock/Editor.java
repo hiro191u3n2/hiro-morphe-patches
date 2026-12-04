@@ -16,12 +16,14 @@ public final class Editor extends Page {
         if(a==null){finish();return;}
         choice=a.choice;
         draft=b==null?java.util.UUID.randomUUID().toString():b.getString("draft");
+        boolean missingChoice=false;
         if(b!=null && b.containsKey("pendingChoice")){
-            choice=null;
-            if(b.getBoolean("pendingChoice"))try{
+            if(!b.getBoolean("pendingChoice"))choice=null;
+            else if(b.getBoolean("draftWriteFailed"))missingChoice=true;
+            else try{
                 String json=new String(java.nio.file.Files.readAllBytes(draftFile()),java.nio.charset.StandardCharsets.UTF_8);
                 choice=MusicChoice.parse(new org.json.JSONObject(json));
-            }catch(Exception ignored){}
+            }catch(Exception unreadable){missingChoice=true;}
         }
         LinearLayout actions=new LinearLayout(this);
         actions.setPadding(dp(16),dp(4),dp(16),dp(8));
@@ -71,8 +73,9 @@ public final class Editor extends Page {
         body.addView(vibration,-1,-2);
         body.addView(label("Apple Musicのプレイリスト名",17,WHITE));
         playlist=new EditText(this);playlist.setSingleLine(true);playlist.setTextColor(WHITE);playlist.setHint("通常のアラーム音");
-        playlist.setText(b==null?a.playlist:b.getString("playlist",a.playlist));body.addView(playlist,-1,-2);
+        playlist.setText(b==null || missingChoice?a.playlist:b.getString("playlist",a.playlist));body.addView(playlist,-1,-2);
         selectedLabel=label("",14,GRAY);body.addView(selectedLabel);updateLabel();
+        if(missingChoice)message("編集中の曲を復元できませんでした。曲を変更する場合はもう一度選んでください。");
         playlist.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             public void onTextChanged(CharSequence s,int start,int before,int count){
@@ -92,17 +95,17 @@ public final class Editor extends Page {
             try{
                 WakeAudio.userPreview();
                 if(choice!=null && WakeAudio.hasAccess(this)){
-                    for(android.media.session.MediaController player:getSystemService(android.media.session.MediaSessionManager.class)
+                    try{for(android.media.session.MediaController player:getSystemService(android.media.session.MediaSessionManager.class)
                        .getActiveSessions(new ComponentName(this,PlaybackAccess.class))){
                         if(AppleMusicRequest.PLAYER.equals(player.getPackageName()) && choice.sendId(player,0,true,()->true))return;
-                    }
+                    }}catch(RuntimeException disconnected){/* Fall back to the selected song in Apple Music. */}
                 }
                 startActivity(choice==null?AppleMusicRequest.playlist(name):AppleMusicRequest.song(choice.tracks.get(0)));
             }
-            catch(ActivityNotFoundException e){message("Apple Musicをインストールしてサインインしてください");}
+            catch(ActivityNotFoundException | SecurityException e){message("Apple Musicをインストールしてサインインしてください");}
         });
         if(id!=null)button("削除",false,()->new AlertDialog.Builder(this).setMessage(a.time()+" のアラームを削除しますか？")
-                .setNegativeButton("キャンセル",null).setPositiveButton("削除",(d,w)->{Timetable.delete(this,a);finish();}).show());
+                .setNegativeButton("キャンセル",null).setPositiveButton("削除",(d,w)->{if(Timetable.delete(this,a))finish();}).show());
     }
     private void save(String id){
         if(isFinishing())return;
@@ -129,9 +132,9 @@ public final class Editor extends Page {
         if(hours==null)return;
         b.putString("draft",draft);
         if(choice!=a.choice){
+            b.putBoolean("pendingChoice",choice!=null);
             try{if(choice!=null)java.nio.file.Files.write(draftFile(),choice.json().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                b.putBoolean("pendingChoice",choice!=null);
-            }catch(Exception ignored){}
+            }catch(Exception unreadable){b.putBoolean("draftWriteFailed",true);}
         }
         hours.clearFocus();minutes.clearFocus();
         boolean creating=getIntent().getStringExtra("id")==null;

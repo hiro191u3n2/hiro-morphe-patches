@@ -2426,4 +2426,78 @@ public class AlarmIntegrationTest {
         start(alarm(""));advance(8100);
         assertNull(wakePanel());assertNull(Shadows.shadowOf(s).getNextStartedActivity());
     }
+
+    @Implements(AudioManager.class)
+    public static class UnavailableVolumeService extends org.robolectric.shadows.ShadowAudioManager {
+        @Implementation public boolean isVolumeFixed(){throw new IllegalStateException("volume route restarting");}
+        @Implementation public boolean isMusicActive(){throw new IllegalStateException("playback status unavailable");}
+    }
+    @Test @Config(shadows=UnavailableVolumeService.class)
+    public void volumeServiceFailureDoesNotPreventLocalSoundAndStop(){
+        start(pinned());advance(26000);
+        assertNotNull(s.current);assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        assertNotNull(s.sound.tone);assertTrue(s.sound.tone.isPlaying());
+        s.finishAlarm(false);assertNull(s.current);
+    }
+
+    @Test public void unavailableDisplayProbeDoesNotLoseTheAlarmDelivery(){
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        Alarm a=alarm("");
+        Context withoutDisplay=new ContextWrapper(c){
+            @Override public Object getSystemService(String name){
+                if(DISPLAY_SERVICE.equals(name))throw new IllegalStateException("display service restarting");
+                return super.getSystemService(name);
+            }
+        };
+        assertTrue(Timetable.fire(withoutDisplay,a.id,a.due,now));
+        s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(new Intent(Reconcile.RESUME_RINGING),0,1);
+        advance(50); // Deliver the asynchronous MediaPlayer preparation callback.
+        assertTrue(s.sound.tone.isPlaying());
+        assertNotNull(s.notification(false).actions);
+    }
+
+    @Test public void previewFallsBackToThePinnedSongWhenMediaAccessDisappears(){
+        apple(PlaybackState.STATE_PAUSED); Alarm a=pinned();Editor editor=openFromWidget(a);
+        MockSessions.unavailable=true;
+        try{
+            editorButton(editor,"Apple Musicで試聴").performClick();
+            Intent open=Shadows.shadowOf(editor).getNextStartedActivity();
+            assertNotNull(open);assertEquals(AppleMusicRequest.PLAYER,open.getPackage());
+            assertEquals(AppleMusicRequest.song(a.choice.tracks.get(0)).getStringExtra("query"),open.getStringExtra("query"));
+        }finally{MockSessions.unavailable=false;}
+    }
+
+    @Test public void coldStartAtTheSpeakerHandoffDoesNotDiscardTheFinishedTimer(){
+        long wall=System.currentTimeMillis();
+        long queuedAt=wall-Timetable.MAX_RING-2000L;
+        Alarm owner=alarm("");start(owner);
+        // The process stops just after the first ring's 15-minute window ends.
+        // Reconstruct its wall-clock timeline, as on a reboot without an elapsed clock.
+        s.current.soundSince=queuedAt-1000;
+        s.current.soundDeadline=0;s.current.soundBoot=-1;
+        Timetable.store(c,s.current);
+        Countdown timer=Countdown.read(c);assertTrue(timer.start(c,1000));
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofSeconds(1));
+        assertTrue(timer.fire(c,timer.generation,queuedAt));
+        assertEquals(Alarm.WAITING_FOR_SPEAKER,Countdown.read(c).soundSince);
+        s.onDestroy();s=null;
+        new Reconcile().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
+        Countdown restored=Countdown.read(c);
+        assertEquals("the timer has not yet had its turn on the speaker",Countdown.RINGING,restored.phase);
+        s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(new Intent(Reconcile.RESUME_RINGING),0,1);advance(50);
+        assertNotNull(s.current);assertEquals(Countdown.ID,s.current.id);assertTrue(s.sound.tone.isPlaying());
+        s.finishAlarm(false);assertEquals(Countdown.IDLE,Countdown.read(c).phase);
+    }
+
+    @Test public void stickyServiceRestartDoesNotPlayADayOldOrphanedTimer(){
+        var storage=c.createDeviceProtectedStorageContext().getSharedPreferences("countdown",0);
+        long yesterday=System.currentTimeMillis()-86400000L;
+        storage.edit().putInt("phase",Countdown.RINGING).putLong("duration",60000).putLong("ringing",8)
+            .putLong("generation",8).putLong("wallDeadline",yesterday).putLong("soundSince",Alarm.WAITING_FOR_SPEAKER)
+            .putLong("waitUntil",yesterday+2*Timetable.MAX_RING).putInt("boot",-1).commit();
+        s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(null,0,1);
+        assertNull(s.current);assertEquals(Countdown.IDLE,Countdown.read(c).phase);
+    }
 }

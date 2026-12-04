@@ -16,10 +16,10 @@ public final class RingService extends Service {
     static final String OVER_APPS="musicAlarmScreenOverApps";
     // Existing installations may have enabled this second attempt for a sleeping screen.
     static boolean legacyWakeRetry(Context c){
-        return Timetable.prefs(c).getBoolean(OVER_APPS,false) && android.provider.Settings.canDrawOverlays(c);
+        return Timetable.flag(c,OVER_APPS,false) && android.provider.Settings.canDrawOverlays(c);
     }
     static boolean useWakePanel(Context c){
-        boolean enabled=Timetable.prefs(c).getBoolean(WAKE_PANEL,true);
+        boolean enabled=Timetable.flag(c,WAKE_PANEL,true);
         return enabled && android.provider.Settings.canDrawOverlays(c);
     }
     static RingService instance;
@@ -34,6 +34,10 @@ public final class RingService extends Service {
     private AlarmScreenWake screenWake;
     final Runnable expire=()->{if(current!=null){Timetable.expire(this,current,System.currentTimeMillis());sync();}};
     static boolean speakerBusy(){return instance!=null && instance.current!=null;}
+    static long remainingSpeakerTime(Context c,long now){
+        Alarm owner=instance==null?null:instance.current;
+        return owner==null?0:Math.max(0,owner.ringDuration()-owner.soundAge(c,now));
+    }
     static boolean active(String id,long stamp){return instance!=null && instance.current!=null && id.equals(instance.current.id)&&stamp==instance.current.ringing;}
     @Override public IBinder onBind(Intent i){return null;}
     @Override public void onCreate(){
@@ -78,7 +82,7 @@ public final class RingService extends Service {
         if(timer!=null)alarms.add(timer);
         for(Alarm a:alarms){
             if(a.ringing<=0)continue;
-            if(a.soundAge(this,now)>=a.ringDuration())Timetable.expire(this,a,now);
+            if(!Timetable.canResumeSound(this,a,now))Timetable.expire(this,a,now);
             else if(current==null || PLAY_ORDER.compare(a,current)<0)current=a;
         }
         if(current==null){
@@ -93,8 +97,16 @@ public final class RingService extends Service {
             current.rememberSoundClock(this,now);
             if(isTimer)countdown.beginQueuedSound(this,now);else Timetable.store(this,current);
         }
-        lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"HiroAlarm:Ringing");
-        lock.acquire(current.ringDuration()+2000);
+        // A second or third speaker can extend the wait beyond the first alarm's deadline.
+        for(Alarm waiting:alarms){
+            if(waiting==current || waiting.ringing<=0 || waiting.soundSince!=Alarm.WAITING_FOR_SPEAKER)continue;
+            waiting.rememberSoundClock(this,now);
+            if(Countdown.ID.equals(waiting.id))Countdown.updateWait(this,waiting);else Timetable.store(this,waiting);
+        }
+        try{
+            lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"HiroAlarm:Ringing");
+            lock.acquire(current.ringDuration()+2000);
+        }catch(RuntimeException unavailable){android.util.Log.w("RingService","Wake lock unavailable",unavailable);}
         sound=new WakeAudio(this,current);
         timedNotice=NOTICE;
         startForeground(isTimer?TimerNotifications.FINISHED_ID:timedNotice,notification(true));
@@ -232,7 +244,8 @@ public final class RingService extends Service {
         handler.removeCallbacks(expire);
         if(sound!=null){sound.end();sound=null;}
         setVibrating(false);
-        if(lock!=null && lock.isHeld())lock.release();
+        try{if(lock!=null && lock.isHeld())lock.release();}
+        catch(RuntimeException unavailable){android.util.Log.w("RingService","Wake lock already unavailable",unavailable);}
         lock=null;current=null;
     }
     @Override public void onDestroy(){handler.removeCallbacksAndMessages(null);clean();if(instance==this)instance=null;super.onDestroy();}

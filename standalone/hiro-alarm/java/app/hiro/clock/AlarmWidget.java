@@ -15,7 +15,7 @@ public final class AlarmWidget extends AppWidgetProvider {
         updateWidgets(c,m,m.getAppWidgetIds(new ComponentName(c,AlarmWidget.class)));
     }
     static void update(Context c,AppWidgetManager m,int w){
-        Alarm a=Timetable.load(c,Timetable.prefs(c).getString(key(w),""));
+        Alarm a=Timetable.load(c,Timetable.string(c,key(w),""));
         long minutes=a==null?0:AlarmCard.minutesLeft(a.enabled,a.due,System.currentTimeMillis());
         RemoteViews view;
         if(a==null){
@@ -25,6 +25,8 @@ public final class AlarmWidget extends AppWidgetProvider {
             view.setOnClickPendingIntent(R.id.hiro_alarm_choose,PendingIntent.getActivity(c,w,pick,Timetable.FLAGS));
         }else{
             Intent i=Timetable.identity(c,AlarmWidget.class,TOGGLE,a.id,w).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,w);
+            i.setData(i.getData().buildUpon().appendPath(a.enabled?"off":"on").appendPath(Long.toString(a.switchRevision)).build());
+            i.putExtra("enabled",!a.enabled).putExtra("revision",a.switchRevision);
             view=AlarmCard.withMinutes(c,a.hour,a.minute,a.enabled,a.vibrate,minutes,Timetable.editor(c,a.id),PendingIntent.getBroadcast(c,w,i,Timetable.FLAGS));
         }
         m.updateAppWidget(w,view);
@@ -34,7 +36,7 @@ public final class AlarmWidget extends AppWidgetProvider {
     static void scheduleMinutes(Context c,AppWidgetManager manager){
         long now=System.currentTimeMillis(), next=Long.MAX_VALUE;
         for(int w:manager.getAppWidgetIds(new ComponentName(c,AlarmWidget.class))){
-            String id=Timetable.prefs(c).getString(key(w),null);
+            String id=Timetable.string(c,key(w),null);
             if(id==null)continue;
             Alarm a=Timetable.load(c,id);
             if(a==null)continue;
@@ -73,7 +75,10 @@ public final class AlarmWidget extends AppWidgetProvider {
         if(!TOGGLE.equals(i.getAction())){super.onReceive(c,i);return;}
         int w=i.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,-1);
         String id=i.getStringExtra("id");
-        if(id==null || !id.equals(Timetable.prefs(c).getString(key(w),"")))return;
-        Alarm a=Timetable.load(c,id);if(a!=null){a.enabled=!a.enabled;Timetable.save(c,a);}
+        if(id==null || !id.equals(Timetable.string(c,key(w),"")))return;
+        Alarm a=Timetable.load(c,id);
+        if(a==null || i.getLongExtra("revision",a.switchRevision)!=a.switchRevision)return;
+        boolean enabled=i.getBooleanExtra("enabled",!a.enabled);
+        if(a.enabled!=enabled){a.enabled=enabled;Timetable.save(c,a);}
     }
 }

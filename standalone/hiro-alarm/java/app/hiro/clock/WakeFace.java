@@ -69,7 +69,7 @@ final class WakeFace extends ScrollView {
         TextView heading = text("アラーム", 15, LILAC);
         heading.setLetterSpacing(0.14f);
         clock.addView(heading);
-        var when = Instant.ofEpochMilli(alarm.ringing).atZone(ZoneId.systemDefault());
+        var when = Instant.ofEpochMilli(alarm.firedAt()).atZone(ZoneId.systemDefault());
         TextView time = text(CLOCK.format(when), 82, WHITE);
         time.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         time.setFontFeatureSettings("tnum");

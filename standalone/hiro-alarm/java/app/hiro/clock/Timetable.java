@@ -13,6 +13,14 @@ final class Timetable {
     static SharedPreferences prefs(Context c) {
         return c.createDeviceProtectedStorageContext().getSharedPreferences("alarms",Context.MODE_PRIVATE);
     }
+    static boolean flag(Context c,String key,boolean fallback){
+        try{return prefs(c).getBoolean(key,fallback);}
+        catch(ClassCastException invalid){return fallback;}
+    }
+    static String string(Context c,String key,String fallback){
+        try{return prefs(c).getString(key,fallback);}
+        catch(ClassCastException invalid){return fallback;}
+    }
     static Alarm load(Context c,String id) {
         try{return decode(id,prefs(c).getString("alarm."+id,null));}
         catch(ClassCastException invalidRecord){return null;}
@@ -53,37 +61,61 @@ final class Timetable {
                 PendingIntent.FLAG_NO_CREATE|PendingIntent.FLAG_IMMUTABLE);
         if(op!=null){c.getSystemService(AlarmManager.class).cancel(op);op.cancel();}
     }
-    static void install(Context c,Alarm a) {
+    private static void register(Context c,Alarm a) {
         if(a.enabled && a.due>0) {
             AlarmManager manager=c.getSystemService(AlarmManager.class);
             manager.setAlarmClock(new AlarmManager.AlarmClockInfo(a.due,editor(c,a.id)),operation(c,a));
         }
-        store(c,a);
+    }
+    static void install(Context c,Alarm a){
+        register(c,a);store(c,a);
+    }
+    private static boolean writeUserChange(Context c,String id,String change,String previous){
+        String key="alarm."+id;
+        SharedPreferences storage=prefs(c);
+        if(storage.edit().putString(key,change).commit())return true;
+        // commit() can update the in-process value even when the disk write failed.
+        storage.edit().putString(key,previous).commit();
+        android.widget.Toast.makeText(c,"アラームの変更を保存できませんでした",android.widget.Toast.LENGTH_LONG).show();
+        return false;
     }
     static boolean save(Context c,Alarm a) {
         Alarm previous=load(c,a.id);
+        String backup=previous==null?null:previous.encode();
         if(previous!=null && previous.enabled==a.enabled && previous.hour==a.hour &&
                 previous.minute==a.minute && previous.days==a.days &&
                 (!a.enabled || previous.ringing!=0 || previous.due!=0)){
             // Changing sound or vibration must not consume an occurrence or its next snooze.
             previous.playlist=a.playlist;previous.choice=a.choice;previous.vibrate=a.vibrate;
-            store(c,previous);changed(c);return true;
+            if(!writeUserChange(c,a.id,previous.encode(),backup))return false;
+            changed(c);return true;
         }
+        if(previous!=null){
+            a.lastRingToken=Math.max(a.lastRingToken,previous.lastRingToken);
+            a.switchRevision=previous.switchRevision+1;
+        }
+        a.lastRegularSlot=0;a.firedWall=0;
         a.ringing=0;a.soundSince=0;a.snoozeNumber=0;a.snoozeDeadline=0;
         a.due=a.enabled?a.next(Instant.now(),ZoneId.systemDefault()):0;
         try{
-            install(c,a);
+            register(c,a);
         }catch(SecurityException | IllegalStateException refused){
             android.util.Log.w("Timetable","Alarm registration refused",refused);
             android.widget.Toast.makeText(c,"アラームを予約できませんでした",android.widget.Toast.LENGTH_LONG).show();
             return false;
         }
+        if(!writeUserChange(c,a.id,a.encode(),backup)){
+            if(previous==null || previous.due!=a.due)cancel(c,a);
+            return false;
+        }
         if(previous!=null && previous.due!=a.due)cancel(c,previous);
         changed(c);return true;
     }
-    static void delete(Context c,Alarm a) {
-        Alarm saved=load(c,a.id);if(saved!=null)cancel(c,saved);
-        prefs(c).edit().remove("alarm."+a.id).commit();changed(c);
+    static boolean delete(Context c,Alarm a) {
+        Alarm saved=load(c,a.id);
+        if(saved==null)return true;
+        if(!writeUserChange(c,a.id,null,saved.encode()))return false;
+        cancel(c,saved);changed(c);return true;
     }
     private static boolean matchesLocalSlot(Alarm a,ZoneId zone){
         return a.next(Instant.ofEpochMilli(a.due-1),zone)==a.due;
@@ -113,7 +145,10 @@ final class Timetable {
             scheduleSnooze(c,a,a.snoozeNumber,stamp,now);changed(c);return false;
         }
         a.wakeScreen=AlarmScreenWake.asleep(c);
-        a.due=0;a.ringing=stamp;
+        if(a.snoozeNumber==0)a.lastRegularSlot=stamp;
+        a.due=0;a.firedWall=stamp;
+        a.ringing=Math.max(stamp,a.lastRingToken+1);
+        a.lastRingToken=a.ringing;
         a.soundSince=RingService.speakerBusy()?Alarm.WAITING_FOR_SPEAKER:
             (a.snoozeNumber==0 && now-stamp>=MAX_RING?now:stamp);
         a.rememberSoundClock(c,now);
@@ -156,6 +191,7 @@ final class Timetable {
             a.snoozeBoot=Countdown.bootCount(c);
         }else{
             a.snoozeNumber=0;a.snoozeDeadline=0;a.enabled=a.days!=0;
+            if(!a.enabled)a.switchRevision++;
             a.due=a.enabled?a.next(Instant.ofEpochMilli(now),ZoneId.systemDefault()):0;
         }
         return installContinuation(c,a);
@@ -172,7 +208,10 @@ final class Timetable {
     }
     static boolean canResumeSound(Context c,Alarm alarm,long now){
         if(alarm.soundSince!=Alarm.WAITING_FOR_SPEAKER)return alarm.soundAge(c,now)<alarm.ringDuration();
-        if(now-alarm.firedAt()<MAX_RING)return true;
+        if(alarm.waitUntil>0){
+            boolean sameBoot=alarm.soundBoot>=0 && alarm.soundBoot==Countdown.bootCount(c);
+            if(sameBoot?android.os.SystemClock.elapsedRealtime()<alarm.soundDeadline:now<alarm.waitUntil)return true;
+        }else if(now-alarm.firedAt()<MAX_RING)return true;
         // A long queue may still have an audible owner, even across a process restart.
         List<Alarm> others=all(c);
         Alarm timer=Countdown.read(c).ringingAlarm();
@@ -194,7 +233,7 @@ final class Timetable {
         }
         changed(c);return restored;
     }
-    private static boolean reconcileAlarm(Context c,Alarm a,String action,long now){
+    static boolean reconcileAlarm(Context c,Alarm a,String action,long now){
         boolean zoneChange=Intent.ACTION_TIMEZONE_CHANGED.equals(action);
         boolean wallClockChange=zoneChange || Intent.ACTION_TIME_CHANGED.equals(action);
         if(!a.enabled)return true;
@@ -223,7 +262,19 @@ final class Timetable {
         if(a.due>0 && a.due<=now){
             boolean dueLocally=calendarSlot?matchesLocalSlot(a,zone):!zoneChange;
             if(dueLocally && now-a.due<MAX_RING){install(c,a);return true;}
-            if(dueLocally && !wallClockChange && a.days==0){a.enabled=false;a.due=0;store(c,a);return true;}
+            if(a.days!=0 && !zoneChange && calendarSlot && now-a.due>=MAX_RING){
+                // A shutdown can span several scheduled days. Recover the most recent eligible slot.
+                long recent=a.next(Instant.ofEpochMilli(now-MAX_RING),zone);
+                if(recent<=now && recent>a.due){
+                    long previous=a.due;a.due=recent;
+                    install(c,a);cancel(c,a.id,previous);return true;
+                }
+            }
+            if(dueLocally && !wallClockChange && a.days==0){
+                long previousDue=a.due;
+                a.enabled=false;a.switchRevision++;a.due=0;
+                store(c,a);cancel(c,a.id,previousDue);return true;
+            }
         }
         long old=a.due;
         if(calendarSlot || wallClockChange || a.due<=now)a.due=a.next(Instant.ofEpochMilli(now),zone);

@@ -27,8 +27,9 @@ final class TimerNotifications {
     }
 
     static boolean lockedOrAsleep(Context c) {
-        return AlarmScreenWake.asleep(c)
-                || c.getSystemService(KeyguardManager.class).isKeyguardLocked();
+        if(AlarmScreenWake.asleep(c))return true;
+        try{return c.getSystemService(KeyguardManager.class).isKeyguardLocked();}
+        catch(RuntimeException unavailable){return false;}
     }
 
     // Existing channels keep their vibration settings on upgrade. Use a quiet variant

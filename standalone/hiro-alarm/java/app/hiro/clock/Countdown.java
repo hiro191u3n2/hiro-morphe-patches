@@ -16,7 +16,7 @@ final class Countdown {
     static final int IDLE = 0, RUNNING = 1, PAUSED = 2, RINGING = 3;
     boolean vibrate, wakeScreen;
     int phase, boot;
-    long duration, remaining, deadline, wallDeadline, generation, ringing, soundSince, soundDeadline;
+    long duration, remaining, deadline, wallDeadline, generation, ringing, soundSince, soundDeadline, waitUntil;
 
     private static SharedPreferences prefs(Context c) {
         return c.createDeviceProtectedStorageContext().getSharedPreferences("countdown", Context.MODE_PRIVATE);
@@ -49,8 +49,17 @@ final class Countdown {
         t.generation=number(values,"generation",0);
         t.ringing=number(values,"ringing",0);
         t.soundSince=number(values,"soundSince",0);
+        t.waitUntil=number(values,"waitUntil",0);
         t.soundDeadline=number(values,"soundDeadline",0);
         t.boot=(int)number(values,"boot",-1);
+        if(t.phase==RINGING && t.ringing<=0){
+            t.ringing=t.generation>0?t.generation:t.wallDeadline;
+            if(t.ringing<=0)t.phase=IDLE;
+        }
+        if(t.phase< IDLE || t.phase>RINGING)t.phase=IDLE;
+        t.duration=Math.max(0,Math.min(MAX_DURATION,t.duration));
+        t.remaining=Math.max(0,Math.min(t.duration,t.remaining));
+        if(t.phase==PAUSED && t.remaining==0)t.phase=IDLE;
         return t;
     }
 
@@ -59,11 +68,15 @@ final class Countdown {
         Timetable.notifyScreens(c, true);
     }
 
-    private void save(Context c) {
-        prefs(c).edit().putInt("phase", phase).putBoolean("wakeScreen",wakeScreen).putLong("duration", duration)
+    private boolean write(Context c) {
+        return prefs(c).edit().putInt("phase", phase).putBoolean("wakeScreen",wakeScreen).putLong("duration", duration)
             .putLong("remaining", remaining).putLong("deadline", deadline)
             .putLong("wallDeadline", wallDeadline).putLong("generation", generation)
-            .putLong("ringing", ringing).putLong("soundSince", soundSince).putLong("soundDeadline", soundDeadline).putInt("boot", boot).commit();
+            .putLong("ringing", ringing).putLong("waitUntil",waitUntil).putLong("soundSince", soundSince).putLong("soundDeadline", soundDeadline).putInt("boot", boot).commit();
+    }
+
+    private void save(Context c) {
+        write(c);
         CountdownOverlay.sync(c, this);
     }
 
@@ -114,6 +127,7 @@ final class Countdown {
     }
 
     private boolean scheduleRun(Context c, long millis, long fullDuration) {
+        Countdown backup=read(c);
         Intent previous = phase == RUNNING ? alarmIntent(c) : null;
         duration = fullDuration;
         phase = RUNNING;
@@ -121,10 +135,15 @@ final class Countdown {
         deadline = SystemClock.elapsedRealtime() + millis;
         wallDeadline = System.currentTimeMillis() + millis;
         boot = bootCount(c);
-        generation++;
+        generation=generation<0 || generation==Long.MAX_VALUE?Math.max(1,System.currentTimeMillis()):generation+1;
         schedule(c);
-        save(c);
+        if(!write(c)){
+            backup.write(c);
+            cancel(c,alarmIntent(c));
+            throw new IllegalStateException("カウントダウンを保存できませんでした");
+        }
         if (previous != null) cancel(c, previous);
+        CountdownOverlay.sync(c,this);
         Timetable.notifyScreens(c,true);
         return true;
     }
@@ -183,8 +202,9 @@ final class Countdown {
         wallDeadline = now - late;
         ringing = generation;
         soundSince = RingService.speakerBusy() ? Alarm.WAITING_FOR_SPEAKER : wallDeadline;
-        soundDeadline = soundSince == Alarm.WAITING_FOR_SPEAKER ? 0 : deadline + Timetable.MAX_RING;
-        boot = bootCount(c);
+        Alarm occurrence=ringingAlarm();
+        occurrence.rememberSoundClock(c,now);
+        soundDeadline=occurrence.soundDeadline;waitUntil=occurrence.waitUntil;boot=occurrence.soundBoot;
         save(c);
         cancel(c, alarmIntent(c));
         Timetable.notifyScreens(c,true);
@@ -196,7 +216,8 @@ final class Countdown {
         Alarm a = new Alarm(ID);
         a.ringing = ringing;
         // Older releases used the wall-clock time as the stop token.
-        a.timerFiredAt = ringing == generation ? wallDeadline : ringing;
+        a.firedWall = ringing == generation ? wallDeadline : ringing;
+        a.waitUntil = waitUntil;
         a.soundSince = soundSince;
         a.soundDeadline = soundDeadline;
         a.soundBoot = boot;
@@ -205,11 +226,17 @@ final class Countdown {
         return a;
     }
 
+    static void updateWait(Context c,Alarm timer){
+        prefs(c).edit().putLong("waitUntil",timer.waitUntil).putLong("soundDeadline",timer.soundDeadline)
+            .putInt("boot",timer.soundBoot).commit();
+    }
+
     void beginQueuedSound(Context c, long now) {
         soundSince = now;
         soundDeadline = SystemClock.elapsedRealtime() + Timetable.MAX_RING;
         boot = bootCount(c);
-        prefs(c).edit().putLong("soundSince", now).putLong("soundDeadline", soundDeadline).putInt("boot", boot).commit();
+        waitUntil=0;
+        prefs(c).edit().putLong("waitUntil",0).putLong("soundSince", now).putLong("soundDeadline", soundDeadline).putInt("boot", boot).commit();
     }
 
     boolean dismiss(Context c, long stamp) {
@@ -229,7 +256,8 @@ final class Countdown {
             Alarm alarm = ringingAlarm();
             if(alarm.updateSoundWallTime(c,now)){
                 soundSince=alarm.soundSince;
-                prefs(c).edit().putLong("soundSince",soundSince).commit();
+                waitUntil=alarm.waitUntil;
+                prefs(c).edit().putLong("soundSince",soundSince).putLong("waitUntil",waitUntil).commit();
             }
             if (RingService.instance != null) return;
             if (!Timetable.canResumeSound(c, alarm, now)) { dismiss(c, ringing); return; }

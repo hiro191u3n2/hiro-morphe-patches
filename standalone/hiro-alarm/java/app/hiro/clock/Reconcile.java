@@ -31,7 +31,7 @@ public final class Reconcile extends BroadcastReceiver {
     }
     static void onOpen(Context c){
         if(RingService.instance==null)new AlarmVolume(c).restore();
-        if(restoredApplication!=c.getApplicationContext())restore(c,Timetable.prefs(c).getString(RETRY_ACTION,null));
+        if(restoredApplication!=c.getApplicationContext())restore(c,Timetable.string(c,RETRY_ACTION,null));
     }
     private static void restore(Context c,String action){
         android.content.SharedPreferences prefs=Timetable.prefs(c);

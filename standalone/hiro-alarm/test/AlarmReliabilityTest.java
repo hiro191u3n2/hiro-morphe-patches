@@ -1,0 +1,417 @@
+package app.hiro.clock;
+
+import android.app.AlarmManager;
+import android.appwidget.AppWidgetManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.media.AudioManager;
+import java.time.*;
+import java.util.*;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowSystemClock;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=35)
+public class AlarmReliabilityTest {
+    private Context context;
+    private TimeZone originalZone;
+    @Before public void setup() {
+        context=RuntimeEnvironment.getApplication();
+        originalZone=TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"));
+        Timetable.prefs(context).edit().clear().putBoolean(CountdownOverlay.PREFERENCE,false).commit();
+    }
+    @After public void restoreZone(){TimeZone.setDefault(originalZone);}
+
+    private static Alarm weekly(String id, long due, int mask) {
+        ZonedDateTime date=Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault());
+        Alarm alarm=new Alarm(id);
+        alarm.days=mask; alarm.hour=date.getHour(); alarm.minute=date.getMinute(); alarm.due=due;
+        return alarm;
+    }
+
+    @Test public void longShutdownStillDeliversTodaysRecentRepeatOnce() {
+        long now=System.currentTimeMillis(), recent=now/60000*60000-2*60000;
+        int weekday=1<<(Instant.ofEpochMilli(recent).atZone(ZoneId.systemDefault()).getDayOfWeek().getValue()-1);
+        Alarm alarm=weekly("weekly",recent-14*86400000L,weekday);
+        Timetable.store(context,alarm);
+        for(String action: new String[]{Intent.ACTION_LOCKED_BOOT_COMPLETED,Intent.ACTION_BOOT_COMPLETED}){
+            assertTrue(Timetable.reconcile(context,action));
+            assertEquals("recent scheduled occurrence after a two-week shutdown",recent,Timetable.load(context,alarm.id).due);
+        }
+        assertFalse(Timetable.fire(context,alarm.id,alarm.due,now));
+        assertTrue(Timetable.fire(context,alarm.id,recent,now));
+        assertFalse(Timetable.fire(context,alarm.id,recent,now));
+    }
+
+    @Test public void oldStopCannotSilenceAnotherOccurrenceAtIdenticalWallTime() {
+        long slot=System.currentTimeMillis()/60000*60000;
+        Alarm alarm=weekly("repeat",slot,127);
+        Timetable.install(context,alarm);
+        assertTrue(Timetable.fire(context,alarm.id,slot,slot));
+        long oldStop=Timetable.load(context,alarm.id).ringing;
+        assertTrue(Timetable.finish(context,alarm.id,oldStop,false,slot));
+        Alarm off=Timetable.load(context,alarm.id); off.enabled=false; assertTrue(Timetable.save(context,off));
+        Alarm on=Timetable.load(context,alarm.id); on.enabled=true; assertTrue(Timetable.save(context,on));
+        // The user rolled the clock back and explicitly armed the same local slot again.
+        Alarm rearmed=Timetable.load(context,alarm.id); rearmed.due=slot; Timetable.store(context,rearmed);
+        assertTrue(Timetable.fire(context,alarm.id,slot,slot));
+        Alarm second=Timetable.load(context,alarm.id);
+        assertFalse("previous notification stopped the newly armed occurrence",Timetable.finish(context,alarm.id,oldStop,false,slot));
+        assertEquals(slot,second.firedAt());
+        assertTrue(Timetable.finish(context,alarm.id,second.ringing,false,slot));
+    }
+
+    @Test public void endOfSnoozesDoesNotRingTwiceOnFallbackSunday() {
+        TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"));
+        ZoneId zone=ZoneId.systemDefault();
+        ZonedDateTime first=LocalDateTime.parse("2026-11-01T01:04").atZone(zone);
+        long slot=first.toInstant().toEpochMilli();
+        Alarm weekly=weekly("sunday",slot,64);
+        Timetable.install(context,weekly);
+        assertTrue(Timetable.fire(context,weekly.id,slot,slot));
+        Alarm last=Timetable.load(context,weekly.id);
+        // Ten prompt stops finish before the second 01:04.
+        last.snoozeNumber=10; Timetable.store(context,last);
+        assertTrue(Timetable.finish(context,last.id,last.ringing,false,slot+50*60000));
+        assertEquals(first.plusWeeks(1).toInstant().toEpochMilli(),Timetable.load(context,last.id).due);
+        Alarm fresh=weekly("new",slot,64);
+        assertEquals(first.withLaterOffsetAtOverlap().toInstant().toEpochMilli(),fresh.next(first.toInstant(),zone));
+    }
+
+    @Test public void redeliveredWidgetOnCannotTurnTheAlarmOff() {
+        Alarm alarm=new Alarm("from-home");alarm.enabled=false;Timetable.store(context,alarm);
+        Timetable.prefs(context).edit().putString(AlarmWidget.key(18),alarm.id).commit();
+        Intent on=Timetable.identity(context,AlarmWidget.class,AlarmWidget.TOGGLE,alarm.id,18)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,18).putExtra("enabled",true);
+        AlarmWidget widget=new AlarmWidget(); widget.onReceive(context,on);
+        long due=Timetable.load(context,alarm.id).due;
+        widget.onReceive(context,on);
+        assertTrue(Timetable.load(context,alarm.id).enabled);
+        assertTrue(due>0); assertEquals(due,Timetable.load(context,alarm.id).due);
+    }
+
+    @Test public void damagedVolumeBackupDoesNotBlockAnotherStreamsRestoreOrColdOpen() {
+        SharedPreferences prefs=context.createDeviceProtectedStorageContext().getSharedPreferences("ring_volume",0);
+        String music=Integer.toString(AudioManager.STREAM_MUSIC), alarm=Integer.toString(AudioManager.STREAM_ALARM);
+        prefs.edit().putString(music,"unreadable").putInt(alarm,3).putBoolean(alarm+"mute",false).commit();
+        Reconcile.onOpen(context);
+        assertFalse(prefs.contains(music));assertFalse(prefs.contains(alarm));
+        assertEquals(3,context.getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_ALARM));
+    }
+
+    @Test public void partialCountdownRecordStillOffersAWorkingStop() {
+        SharedPreferences prefs=context.createDeviceProtectedStorageContext().getSharedPreferences("countdown",0);
+        prefs.edit().putInt("phase",Countdown.RINGING).putLong("generation",12)
+            .putLong("duration",30000).putLong("wallDeadline",System.currentTimeMillis()).commit();
+        Countdown interrupted=Countdown.read(context);
+        assertNotNull(interrupted.ringingAlarm());
+        assertTrue(interrupted.dismiss(context,interrupted.ringingAlarm().ringing));
+        assertTrue(Countdown.read(context).start(context,1000));
+    }
+
+    @Test public void calendarAgreesWithAnIndependentMinuteIndex() {
+        // The oracle indexes actual instants. It never calls Alarm.next or constructs a zoned alarm.
+        int checked=0;
+        for(String name:new String[]{"Asia/Tokyo","America/New_York","Australia/Lord_Howe"}){
+            ZoneId zone=ZoneId.of(name);
+            for(LocalDate week:new LocalDate[]{LocalDate.of(2024,2,26),LocalDate.of(2026,12,28)}){
+                long start=week.atStartOfDay(zone).toInstant().toEpochMilli();
+                for(int minuteOfDay:new int[]{0,64,451,1439}){
+                    List<Long> slots=new ArrayList<>();
+                    List<Integer> weekdays=new ArrayList<>();
+                    for(int minute=0;minute<15*1440;minute++){
+                        long cursor=start+minute*60000L;
+                        ZonedDateTime local=Instant.ofEpochMilli(cursor).atZone(zone);
+                        if(local.getHour()*60+local.getMinute()!=minuteOfDay)continue;
+                        slots.add(cursor);weekdays.add(1<<(local.getDayOfWeek().getValue()-1));
+                    }
+                    Alarm alarm=new Alarm("calendar");
+                    alarm.hour=minuteOfDay/60;alarm.minute=minuteOfDay%60;
+                    for(int day=0;day<7;day++)for(int mask=0;mask<128;mask++)for(long delta:new long[]{-1,0,1}){
+                        alarm.days=mask;
+                        long from=slots.get(day)+delta;
+                        int i=day;
+                        while(slots.get(i)<=from || (mask!=0 && (weekdays.get(i)&mask)==0))i++;
+                        assertEquals(slots.get(i).longValue(),alarm.next(Instant.ofEpochMilli(from),zone));
+                        checked++;
+                    }
+                }
+            }
+        }
+        assertEquals(64512,checked);
+    }
+
+    @Test public void timezoneTransitionsHandleSkippedAndRepeatedLocalMinutes() {
+        String[][] slots={
+            {"America/New_York","2026-03-08T06:58:00Z","02:15","2026-03-08T07:15:00Z"},
+            {"America/New_York","2026-11-01T05:10:00Z","01:09","2026-11-01T06:09:00Z"},
+            {"Australia/Lord_Howe","2026-10-03T15:29:00Z","02:10","2026-10-03T15:40:00Z"},
+            {"Australia/Lord_Howe","2026-04-04T14:56:00Z","01:55","2026-04-04T15:25:00Z"}
+        };
+        for(String[] row:slots){
+            Alarm alarm=new Alarm("transition"); LocalTime time=LocalTime.parse(row[2]);
+            alarm.hour=time.getHour(); alarm.minute=time.getMinute(); alarm.days=127;
+            assertEquals(row[0],Instant.parse(row[3]).toEpochMilli(),alarm.next(Instant.parse(row[1]),ZoneId.of(row[0])));
+        }
+    }
+
+    @Test public void randomizedCountdownSequencesMatchIndependentStateAndActualReservations() {
+        AlarmManager manager=context.getSystemService(AlarmManager.class);
+        for(int seed=0;seed<48;seed++){
+            Random random=new Random(81011L+seed);
+            SharedPreferences prefs=context.createDeviceProtectedStorageContext().getSharedPreferences("countdown",0);
+            prefs.edit().clear().commit();
+            int phase=Countdown.IDLE;
+            long remaining=0,duration=0,token=0;
+            for(int step=0;step<80;step++){
+                Countdown app=Countdown.read(context);
+                String where="seed="+seed+" step="+step;
+                long ms=(1+random.nextInt(12))*1000;
+                switch(random.nextInt(12)){
+                    case 0: case 1:
+                        boolean canStart=phase==Countdown.IDLE || phase==Countdown.PAUSED;
+                        assertEquals(where,canStart,app.start(context,ms));
+                        if(canStart){
+                            if(phase==Countdown.IDLE)remaining=duration=ms;
+                            phase=Countdown.RUNNING;token++;
+                        }
+                        break;
+                    case 2:
+                        boolean canRestart=phase==Countdown.RUNNING || phase==Countdown.PAUSED;
+                        assertEquals(where,canRestart,app.restart(context,ms));
+                        if(canRestart){phase=Countdown.RUNNING;remaining=duration=ms;token++;}
+                        break;
+                    case 3:
+                        app.pause(context);
+                        if(phase==Countdown.RUNNING && remaining>0)phase=Countdown.PAUSED;
+                        break;
+                    case 4:
+                        app.reset(context);
+                        if(phase!=Countdown.RINGING){
+                            if(phase==Countdown.IDLE)duration=0;
+                            phase=Countdown.IDLE;remaining=duration;
+                        }
+                        break;
+                    case 5: case 6: case 7:
+                        ShadowSystemClock.advanceBy(Duration.ofMillis(ms));
+                        if(phase==Countdown.RUNNING)remaining=Math.max(0,remaining-ms);
+                        break;
+                    case 8:
+                        boolean due=phase==Countdown.RUNNING && remaining==0;
+                        assertEquals(where,due,Timetable.fire(context,Countdown.ID,token,System.currentTimeMillis()));
+                        if(due)phase=Countdown.RINGING;
+                        break;
+                    case 9:
+                        assertEquals(where,phase==Countdown.RINGING,
+                            Timetable.finish(context,Countdown.ID,token,false,System.currentTimeMillis()));
+                        if(phase==Countdown.RINGING){phase=Countdown.IDLE;remaining=duration;}
+                        break;
+                    case 10:
+                        assertFalse(where,Timetable.fire(context,Countdown.ID,token-1,System.currentTimeMillis()));
+                        assertFalse(where,Timetable.finish(context,Countdown.ID,token-1,false,System.currentTimeMillis()));
+                        break;
+                    default:
+                        if(phase==Countdown.RUNNING)app.reconcile(context,null);
+                }
+                Countdown reloaded=Countdown.read(context);
+                assertEquals(where,phase,reloaded.phase);assertEquals(where,token,reloaded.generation);
+                assertEquals(where,duration,reloaded.duration);assertEquals(where,remaining,reloaded.left());
+                var alarms=Shadows.shadowOf(manager).getScheduledAlarms();
+                assertEquals(where,phase==Countdown.RUNNING?1:0,alarms.size());
+                if(phase==Countdown.RUNNING){
+                    var alarm=alarms.get(0);
+                    assertEquals(where,AlarmManager.RTC_WAKEUP,alarm.getType());assertNotNull(alarm.getAlarmClockInfo());
+                    Intent intent=Shadows.shadowOf(alarm.operation).getSavedIntent();
+                    assertEquals(where,token,intent.getLongExtra("stamp",-1));
+                    assertEquals(where,Timetable.FIRE,intent.getAction());
+                }
+            }
+            Countdown timer=Countdown.read(context);
+            if(timer.phase==Countdown.RINGING)timer.dismiss(context,timer.ringing);else timer.reset(context);
+        }
+    }
+
+    private Context refuseNextWrite(String file) {
+        Context protectedStorage=context.createDeviceProtectedStorageContext();
+        SharedPreferences original=protectedStorage.getSharedPreferences(file,0);
+        java.util.concurrent.atomic.AtomicBoolean refuse=new java.util.concurrent.atomic.AtomicBoolean(true);
+        SharedPreferences wrapped=(SharedPreferences)java.lang.reflect.Proxy.newProxyInstance(
+            getClass().getClassLoader(),new Class<?>[]{SharedPreferences.class},(p,method,args)->{
+                if(!method.getName().equals("edit"))return method.invoke(original,args);
+                SharedPreferences.Editor editor=original.edit();
+                return java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[]{SharedPreferences.Editor.class},(proxy,edit,values)->{
+                        Object result=edit.invoke(editor,values);
+                        if(edit.getName().equals("commit") && refuse.getAndSet(false))return false;
+                        return result==editor?proxy:result;
+                    });
+            });
+        return new android.content.ContextWrapper(context){
+            @Override public Context createDeviceProtectedStorageContext(){
+                return new android.content.ContextWrapper(protectedStorage){
+                    @Override public SharedPreferences getSharedPreferences(String name,int mode){
+                        return file.equals(name)?wrapped:super.getSharedPreferences(name,mode);
+                    }
+                };
+            }
+        };
+    }
+
+    @Test public void failedDiskWriteWhileChangingTimeKeepsOriginalSystemReservation() {
+        Alarm first=new Alarm("before");first.hour=5;assertTrue(Timetable.save(context,first));
+        Alarm edited=Timetable.load(context,first.id);edited.hour=8;
+        assertFalse(Timetable.save(refuseNextWrite("alarms"),edited));
+        assertEquals(first.due,Timetable.load(context,first.id).due);
+        var alarms=Shadows.shadowOf(context.getSystemService(AlarmManager.class)).getScheduledAlarms();
+        assertEquals(1,alarms.size());assertEquals(first.due,alarms.get(0).getTriggerAtMs());
+    }
+
+    @Test public void failedDiskWriteWhileReplacingCountdownKeepsOldRun() {
+        Countdown old=Countdown.read(context);assertTrue(old.start(context,3000));
+        try {
+            assertFalse(Countdown.read(context).restart(refuseNextWrite("countdown"),24000));
+        }catch(IllegalStateException refused){/* The timer page displays this registration error. */}
+        Countdown actual=Countdown.read(context);
+        assertEquals(old.generation,actual.generation);assertEquals(old.deadline,actual.deadline);
+        var alarms=Shadows.shadowOf(context.getSystemService(AlarmManager.class)).getScheduledAlarms();
+        assertEquals(1,alarms.size());
+        assertEquals(old.generation,Shadows.shadowOf(alarms.get(0).operation).getSavedIntent().getLongExtra("stamp",0));
+    }
+
+    @Test public void lostEditorDraftRetainsSavedTrackAndItsNameTogether() {
+        Alarm alarm=new Alarm("music");
+        alarm.choice=new MusicChoice("original","",List.of(new MusicChoice.Track("saved","Original","Singer")));
+        alarm.playlist=alarm.choice.label;Timetable.store(context,alarm);
+        android.os.Bundle state=new android.os.Bundle();
+        state.putString("draft","cache-evicted");state.putBoolean("pendingChoice",true);state.putString("playlist","new song");
+        var screen=Robolectric.buildActivity(Editor.class,new Intent(context,Editor.class).putExtra("id",alarm.id)).create(state);
+        assertNotNull(screen.get().choice);
+        assertEquals("saved",screen.get().choice.tracks.get(0).id);
+        assertEquals("original",screen.get().playlist.getText().toString());
+        screen.destroy();
+    }
+
+    @Test public void everyCombinationOfTenSnoozeStopsAndTimeoutsKeepsExactlyOneNextReservation() {
+        AlarmManager manager=context.getSystemService(AlarmManager.class);
+        long first=System.currentTimeMillis()/60000*60000;
+        for(int pattern=0;pattern<1024;pattern++){
+            int days=(pattern&1)==0?0:127;
+            Alarm alarm=weekly("snooze-matrix",first,days);
+            Timetable.install(context,alarm);
+            long expectedDue=first, previousToken=0;
+            for(int number=0;number<=10;number++){
+                String where="combination="+pattern+" snooze="+number;
+                var reservations=Shadows.shadowOf(manager).getScheduledAlarms();
+                assertEquals(where,1,reservations.size());
+                var reservation=reservations.get(0);
+                assertEquals(where,expectedDue,reservation.getTriggerAtMs());
+                Intent delivery=Shadows.shadowOf(reservation.operation).getSavedIntent();
+                assertEquals(where,expectedDue,delivery.getLongExtra("stamp",0));
+                manager.cancel(reservation.operation); // Android consumed the one-shot alarm.
+                assertTrue(where,Timetable.fire(context,alarm.id,expectedDue,expectedDue));
+                Alarm live=Timetable.load(context,alarm.id);
+                assertEquals(where,number,live.snoozeNumber);
+                assertFalse(where,Timetable.fire(context,alarm.id,expectedDue,expectedDue));
+                assertFalse(where,Timetable.finish(context,alarm.id,previousToken,false,expectedDue));
+                previousToken=live.ringing;
+                if(number==0 || ((pattern >>> (number-1))&1)!=0){
+                    long pressed=expectedDue+9000;
+                    assertTrue(where,Timetable.finish(context,alarm.id,live.ringing,false,pressed));
+                    expectedDue=pressed+300000;
+                }else{
+                    assertEquals(where,180000,live.ringDuration());
+                    Timetable.expire(context,live,expectedDue+180000);
+                    expectedDue+=300000;
+                }
+                assertEquals(where,0,Timetable.load(context,alarm.id).ringing);
+            }
+            Alarm last=Timetable.load(context,alarm.id);
+            assertEquals(days!=0,last.enabled);assertEquals(0,last.snoozeNumber);
+            assertEquals(days==0?0:first+86400000L,last.due);
+            assertEquals(days==0?0:1,Shadows.shadowOf(manager).getScheduledAlarms().size());
+            Timetable.delete(context,last);
+        }
+    }
+
+    @Test public void missedRepeatsOutsideGraceAreNeverPlayedOnBoot() {
+        long now=System.currentTimeMillis(), old=now/60000*60000-16*60000;
+        Alarm weekly=weekly("too-late",old-7*86400000L,127);
+        Alarm oneShot=weekly("one-shot",old,0);
+        Timetable.install(context,weekly);Timetable.install(context,oneShot);
+        Timetable.reconcile(context,Intent.ACTION_BOOT_COMPLETED);
+        assertEquals(old+86400000L,Timetable.load(context,weekly.id).due);
+        assertFalse(Timetable.load(context,oneShot.id).enabled);
+        assertEquals(1,Shadows.shadowOf(context.getSystemService(AlarmManager.class)).getScheduledAlarms().size());
+    }
+
+    @Test public void olderWidgetSwitchCannotUndoAnInterveningEdit() {
+        Alarm a=new Alarm("bedtime");a.hour=21;Timetable.save(context,a);
+        Timetable.prefs(context).edit().putString(AlarmWidget.key(7),a.id).commit();
+        Intent stale=Timetable.identity(context,AlarmWidget.class,AlarmWidget.TOGGLE,a.id,7)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,7).putExtra("revision",a.switchRevision).putExtra("enabled",false);
+        a.hour=22;Timetable.save(context,a);
+        new AlarmWidget().onReceive(context,stale);
+        Alarm current=Timetable.load(context,a.id);assertTrue(current.enabled);assertEquals(22,current.hour);
+    }
+
+    @Test public void migratedWallTimeActionCanFinishOnlyItsOriginalRing() throws Exception {
+        long slot=System.currentTimeMillis()/60000*60000;
+        Alarm original=weekly("old-release",slot,127);original.ringing=slot;original.due=0;
+        org.json.JSONObject legacy=new org.json.JSONObject(original.encode());
+        for(String key:List.of("lastRingToken","lastRegularSlot","firedWall","switchRevision"))legacy.remove(key);
+        Timetable.prefs(context).edit().putString("alarm."+original.id,legacy.toString()).commit();
+        assertTrue(Timetable.finish(context,original.id,slot,false,slot));
+        Alarm snooze=Timetable.load(context,original.id);
+        assertTrue(Timetable.fire(context,snooze.id,snooze.due,snooze.due));
+        assertFalse(Timetable.finish(context,snooze.id,slot,false,snooze.due));
+        Alarm live=Timetable.load(context,snooze.id);
+        assertEquals(snooze.due,live.firedAt());
+        assertTrue(Timetable.finish(context,live.id,live.ringing,false,live.firedAt()));
+    }
+
+    @Test public void failedDeleteCannotRemoveOrUnscheduleTheSavedAlarm() {
+        Alarm a=new Alarm("retain");a.hour=11;Timetable.save(context,a);
+        assertFalse(Timetable.delete(refuseNextWrite("alarms"),a));
+        assertEquals(a.due,Timetable.load(context,a.id).due);
+        assertEquals(a.due,context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+    }
+
+    @Test public void recoveryWindowAcrossMidnightAndNewYearUsesTheScheduledDay(){
+        ZoneId zone=ZoneId.systemDefault();
+        long slot=LocalDateTime.parse("2026-12-31T23:59").atZone(zone).toInstant().toEpochMilli();
+        int thursdayOnly=1<<3;
+        for(long delay:new long[]{0,1,1000,14*60000+59999,15*60000,15*60000+1}){
+            Alarm recurring=weekly("midnight",slot-14*86400000L,thursdayOnly);
+            Timetable.install(context,recurring);
+            assertTrue(Timetable.reconcileAlarm(context,recurring,Intent.ACTION_BOOT_COMPLETED,slot+delay));
+            long expected=delay<Timetable.MAX_RING?slot:slot+7*86400000L;
+            assertEquals("delay="+delay,expected,Timetable.load(context,recurring.id).due);
+            assertEquals(expected,context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+            Timetable.delete(context,recurring);
+        }
+    }
+
+    @Test public void launcherSendsTheIntendedStateAndRejectsTheOldButtonAfterEditing(){
+        var manager=AppWidgetManager.getInstance(context);
+        var host=Shadows.shadowOf(manager);
+        int widget=host.createWidget(AlarmWidget.class,R.layout.widget_empty);
+        Alarm a=new Alarm("on-home");a.hour=19;Timetable.save(context,a);
+        Timetable.prefs(context).edit().putString(AlarmWidget.key(widget),a.id).commit();
+        AlarmWidget.update(context,manager,widget);
+        host.getViewFor(widget).findViewById(R.id.hiro_alarm_toggle).performClick();
+        Intent tap=Shadows.shadowOf((android.app.Application)context).getBroadcastIntents().stream()
+            .filter(i->AlarmWidget.TOGGLE.equals(i.getAction())).reduce((previous,last)->last).orElseThrow();
+        assertFalse(tap.getBooleanExtra("enabled",true));assertEquals(a.switchRevision,tap.getLongExtra("revision",-1));
+        new AlarmWidget().onReceive(context,tap);
+        Alarm edited=Timetable.load(context,a.id);edited.enabled=true;edited.hour=20;Timetable.save(context,edited);
+        new AlarmWidget().onReceive(context,tap);
+        assertTrue(Timetable.load(context,a.id).enabled);
+        assertEquals(edited.due,Timetable.load(context,a.id).due);
+    }
+}

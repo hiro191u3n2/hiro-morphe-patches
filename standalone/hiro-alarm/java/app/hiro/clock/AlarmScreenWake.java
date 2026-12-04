@@ -1,6 +1,5 @@
 package app.hiro.clock;
 
-import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -19,7 +18,7 @@ final class AlarmScreenWake {
     private final Alarm alarm;
     private final NotificationManager manager;
     private boolean watching;
-    private boolean sawScreenOn;
+    private boolean sawScreenOn, receiverRegistered;
     private AlarmWakePanel panel;
 
     AlarmScreenWake(RingService service, Alarm alarm) {
@@ -34,10 +33,15 @@ final class AlarmScreenWake {
     }
 
     static boolean asleep(Context c) {
-        if (!c.getSystemService(PowerManager.class).isInteractive()) return true;
-        int state = displayState(c);
-        return state == Display.STATE_OFF || state == Display.STATE_DOZE ||
-                state == Display.STATE_DOZE_SUSPEND || state == Display.STATE_ON_SUSPEND;
+        try {
+            if (!c.getSystemService(PowerManager.class).isInteractive()) return true;
+            int state = displayState(c);
+            return state == Display.STATE_OFF || state == Display.STATE_DOZE ||
+                    state == Display.STATE_DOZE_SUSPEND || state == Display.STATE_ON_SUSPEND;
+        } catch (RuntimeException unavailable) {
+            android.util.Log.w("AlarmScreenWake","Display state unavailable",unavailable);
+            return false;
+        }
     }
 
     private final BroadcastReceiver displayChanges = new BroadcastReceiver() {
@@ -59,7 +63,12 @@ final class AlarmScreenWake {
         IntentFilter changes = new IntentFilter(Intent.ACTION_SCREEN_ON);
         changes.addAction(Intent.ACTION_SCREEN_OFF);
         changes.addAction(Intent.ACTION_USER_PRESENT);
-        service.registerReceiver(displayChanges, changes, Context.RECEIVER_NOT_EXPORTED);
+        try {
+            service.registerReceiver(displayChanges, changes, Context.RECEIVER_NOT_EXPORTED);
+            receiverRegistered = true;
+        } catch (RuntimeException unavailable) {
+            android.util.Log.w("AlarmScreenWake","Screen receiver unavailable",unavailable);
+        }
         service.handler.postDelayed(retryNotification, 1500);
         service.handler.postDelayed(retryActivity, 3500);
         service.handler.postDelayed(deadline, 7500);
@@ -100,7 +109,9 @@ final class AlarmScreenWake {
             finish();
             return false;
         }
-        if (restricted()) {
+        boolean blocked;
+        try { blocked=restricted(); } catch (RuntimeException unavailable) { blocked=true; }
+        if (blocked) {
             finish();
             return false;
         }
@@ -131,7 +142,7 @@ final class AlarmScreenWake {
     private final Runnable retryActivity = this::requestActivity;
     private void requestActivity() {
         if (!needsRetry() || !visualAlertAllowed()) return;
-        boolean locked = service.getSystemService(KeyguardManager.class).isKeyguardLocked();
+        boolean locked = TimerNotifications.lockedOrAsleep(service);
         boolean canUsePanel = panel != null && RingService.useWakePanel(service) && (asleep(service) || locked);
         if (!RingService.legacyWakeRetry(service) && !canUsePanel) return;
         try {
@@ -140,7 +151,9 @@ final class AlarmScreenWake {
     }
 
     private boolean visualAlertAllowed() {
-        if (manager.getCurrentInterruptionFilter() == NotificationManager.INTERRUPTION_FILTER_ALL) return true;
+        try {
+            if (manager.getCurrentInterruptionFilter() == NotificationManager.INTERRUPTION_FILTER_ALL) return true;
+        } catch (RuntimeException unavailable) { return false; }
         android.service.notification.StatusBarNotification notice = postedAlarm();
         return notice != null && PlaybackAccess.allowsAlarmScreen(notice.getKey());
     }
@@ -160,7 +173,11 @@ final class AlarmScreenWake {
     void finish() {
         if (!watching) return;
         watching = false;
-        service.unregisterReceiver(displayChanges);
+        if(receiverRegistered){
+            receiverRegistered=false;
+            try { service.unregisterReceiver(displayChanges); }
+            catch(RuntimeException unavailable){android.util.Log.w("AlarmScreenWake","Screen receiver already unavailable",unavailable);}
+        }
         service.handler.removeCallbacks(retryNotification);
         service.handler.removeCallbacks(retryActivity);
         service.handler.removeCallbacks(deadline);

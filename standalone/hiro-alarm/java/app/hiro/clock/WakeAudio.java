@@ -1,7 +1,6 @@
 package app.hiro.clock;
 
 import android.app.NotificationManager;
-import android.app.KeyguardManager;
 import android.content.*;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
@@ -63,8 +62,7 @@ final class WakeAudio {
     final Runnable poll=this::inspect;
     WakeAudio(RingService owner,Alarm alarm){
         this.owner=owner;this.playlist=alarm.playlist;this.choice=alarm.choice;this.volume=new AlarmVolume(owner);sessions=new AppleSessions(owner);audio=owner.getSystemService(AudioManager.class);
-        preferBundledTone=!owner.getSystemService(PowerManager.class).isInteractive() ||
-            owner.getSystemService(KeyguardManager.class).isKeyguardLocked();
+        preferBundledTone=TimerNotifications.lockedOrAsleep(owner);
     }
     static void userPreview(){generation++;}
     static boolean hasAccess(Context c){
@@ -73,14 +71,25 @@ final class WakeAudio {
                 new ComponentName(c,PlaybackAccess.class));
         }catch(RuntimeException unavailable){return false;}
     }
+    private boolean unlocked(){
+        try{return owner.getSystemService(UserManager.class).isUserUnlocked();}
+        catch(RuntimeException unavailable){return false;}
+    }
     void start(){start(false);}
     void start(boolean userRetry){
         started=SystemClock.elapsedRealtime();
         if(playlist.isEmpty()){fallback("");return;}
-        if(!owner.getSystemService(UserManager.class).isUserUnlocked()){fallback("再起動後の初回ロック解除前");return;}
+        if(!unlocked()){fallback("再起動後の初回ロック解除前");return;}
         h.postDelayed(outputDeadline,LOAD_TIMEOUT+START_TIMEOUT);
+        try{startApple(userRetry);}
+        catch(RuntimeException unavailable){
+            android.util.Log.w("WakeAudio","Apple Music startup unavailable",unavailable);
+            fallback("Apple Musicの接続を開始できませんでした");
+        }
+    }
+    private void startApple(boolean userRetry){
         sessions.access=hasAccess(owner);
-        musicActiveAtStart=audio.isMusicActive();
+        musicActiveAtStart=musicActive();
         controller=sessions.current(false,null);
         findBrowserServices();
         if(choice==null && controller==null && services.isEmpty() &&
@@ -234,7 +243,7 @@ final class WakeAudio {
         }catch(RuntimeException unavailable){return false;}
     }
     private boolean wakeApple(){
-        if(!musicActiveAtStart && !audio.isMusicActive() && appleMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY))return true;
+        if(!musicActiveAtStart && !musicActive() && appleMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY))return true;
         // The system's last media app can be a different player. Address only Apple's public receiver.
         PackageManager pm=owner.getPackageManager();
         Intent buttons=new Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(AppleMusicRequest.PLAYER);
@@ -391,8 +400,15 @@ final class WakeAudio {
     void requestFromControls(){
         if(state==Result.WAITING && controller==null)tryVisibleAlarm(SystemClock.elapsedRealtime());
     }
+    private boolean musicActive(){
+        try{return audio.isMusicActive();}catch(RuntimeException unavailable){return false;}
+    }
+    private boolean musicMuted(){
+        try{return audio.getStreamVolume(AudioManager.STREAM_MUSIC)==0 || audio.isStreamMute(AudioManager.STREAM_MUSIC);}
+        catch(RuntimeException unavailable){return true;}
+    }
     private boolean hasLocalOutput(){
-        if(controller==null || !audio.isMusicActive())return false;
+        if(controller==null || !musicActive())return false;
         try{
             MediaController.PlaybackInfo info=controller.getPlaybackInfo();
             return info==null || info.getPlaybackType()==MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL;
@@ -416,6 +432,14 @@ final class WakeAudio {
     }
     private void inspect(){
         if(state==Result.ENDED)return;
+        try{inspectSession();}
+        catch(RuntimeException unavailable){
+            android.util.Log.w("WakeAudio","Apple Music output unavailable",unavailable);
+            if(state!=Result.TONE)fallback("Apple Musicの音声出力を確認できませんでした");
+        }
+    }
+
+    private void inspectSession(){
         long now=SystemClock.elapsedRealtime();
         controller=sessions.current(requestSent,owned);
         reconnectPlayer(now);
@@ -490,7 +514,7 @@ final class WakeAudio {
         }
         boolean canOutput=state!=Result.TONE && requestSent && selectedPlaying && intro.canFade(controller,choice!=null,now);
         boolean fading=canOutput && volume.raiseSelectedMusic();
-        boolean muted=audio.getStreamVolume(AudioManager.STREAM_MUSIC)==0 || audio.isStreamMute(AudioManager.STREAM_MUSIC);
+        boolean muted=musicMuted();
         if(state==Result.TONE){
             if(now-started>LOAD_TIMEOUT+STOP_TIMEOUT)return;
             if(requestSent && playing){pause(controller);return;}
@@ -519,7 +543,7 @@ final class WakeAudio {
             }else if(state==Result.WAITING){
                 if(requestSent && transition)loading=true;
                 // Device-wide audio can extend the bounded grace period, never establish playback.
-                boolean startingAudio=requestSent && !musicActiveAtStart && audio.isMusicActive();
+                boolean startingAudio=requestSent && !musicActiveAtStart && musicActive();
                 long elapsed=now-(requestSent?sentAt:Math.max(started,Math.max(launcherAt,coldWakeAt)));
                 long timeout=loading||startingAudio||(wokePlayer && controller==null)?LOAD_TIMEOUT:START_TIMEOUT;
                 // A verified song may begin just before the ordinary startup deadline.
@@ -545,7 +569,7 @@ final class WakeAudio {
             }else if(state==Result.MUSIC){
                 if(lostAt==0)lostAt=now;
                 if(transition)loading=true;
-                if(now-lostAt>=(loading||audio.isMusicActive()?LOAD_TIMEOUT:STOP_TIMEOUT)){
+                if(now-lostAt>=(loading||musicActive()?LOAD_TIMEOUT:STOP_TIMEOUT)){
                     fallback("Apple Musicの再生が中断しました");return;
                 }
             }
@@ -575,7 +599,7 @@ final class WakeAudio {
             audio.requestAudioFocus(toneFocus);
         }catch(RuntimeException ignored){}
         h.removeCallbacks(outputDeadline);
-        startTone(!owner.getSystemService(UserManager.class).isUserUnlocked() ||
+        startTone(!unlocked() ||
             (preferBundledTone && !playlist.isEmpty()));
         if(requestSent){h.removeCallbacks(poll);h.postDelayed(poll,500);}
         else if(coldWakeAt>=0 || searchActivityStarted)pauseLateSession(Math.max(coldWakeAt,searchActivityAt));

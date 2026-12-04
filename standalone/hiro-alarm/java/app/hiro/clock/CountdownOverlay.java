@@ -40,7 +40,7 @@ public final class CountdownOverlay extends Service {
     };
 
     static boolean enabled(Context c) {
-        return Timetable.prefs(c).getBoolean(PREFERENCE, true) && Settings.canDrawOverlays(c);
+        return Timetable.flag(c,PREFERENCE, true) && Settings.canDrawOverlays(c);
     }
 
     static void sync(Context c, Countdown timer) {

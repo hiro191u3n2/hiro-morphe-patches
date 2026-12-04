@@ -22,8 +22,9 @@ final class MusicPicker {
     MusicPicker(Editor editor){this.editor=editor;}
 
     static List<ResolveInfo> services(Context c){
-        return c.getPackageManager().queryIntentServices(new Intent(MediaBrowserService.SERVICE_INTERFACE)
-            .setPackage(AppleMusicRequest.PLAYER),0);
+        try{return c.getPackageManager().queryIntentServices(new Intent(MediaBrowserService.SERVICE_INTERFACE)
+            .setPackage(AppleMusicRequest.PLAYER),0);}
+        catch(RuntimeException unavailable){return Collections.emptyList();}
     }
     void open(){
         waiting("Apple Musicのリストを読み込み中…");
@@ -89,7 +90,11 @@ final class MusicPicker {
         return true;
     }
     void load(){
-        if(closed || browser==null || !browser.isConnected())return;
+        if(closed || browser==null)return;
+        try{subscribe();}catch(RuntimeException disconnected){unavailable();}
+    }
+    private void subscribe(){
+        if(!browser.isConnected()){unavailable();return;}
         if(subscription!=null)browser.unsubscribe(subscription);
         String id=path.isEmpty()?browser.getRoot():path.get(path.size()-1).getMediaId();
         subscription=id;waiting("曲を読み込み中…");
@@ -140,7 +145,7 @@ final class MusicPicker {
                 if(!AppleMusicRequest.PLAYER.equals(player.getPackageName()) || AppleSessions.state(player)!=PlaybackState.STATE_PLAYING)continue;
                 return player;
             }
-        }catch(SecurityException ignored){}
+        }catch(RuntimeException disconnected){}
         MediaController notified=PlaybackAccess.player();
         return AppleSessions.state(notified)==PlaybackState.STATE_PLAYING?notified:null;
     }
