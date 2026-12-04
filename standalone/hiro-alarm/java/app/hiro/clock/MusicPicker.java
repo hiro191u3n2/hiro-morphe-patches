@@ -17,6 +17,8 @@ final class MusicPicker {
     AlertDialog dialog;
     final Handler handler=new Handler(Looper.getMainLooper());
     final ArrayList<MediaItem> path=new ArrayList<>();
+    private final ArrayDeque<ComponentName> candidates=new ArrayDeque<>();
+    private MediaBrowser.SubscriptionCallback activeRead;
     String subscription;
     boolean closed;
     MusicPicker(Editor editor){this.editor=editor;}
@@ -27,20 +29,44 @@ final class MusicPicker {
         catch(RuntimeException unavailable){return Collections.emptyList();}
     }
     void open(){
-        waiting("Apple Musicのリストを読み込み中…");
         for(ResolveInfo result:services(editor)){
-            if(result.serviceInfo==null || !result.serviceInfo.exported)continue;
+            if(result.serviceInfo==null || !result.serviceInfo.exported ||
+                    !AppleMusicRequest.PLAYER.equals(result.serviceInfo.packageName))continue;
+            ComponentName service=new ComponentName(result.serviceInfo.packageName,result.serviceInfo.name);
+            if(!candidates.contains(service))candidates.add(service);
+        }
+        tryNextService();
+    }
+
+    private void disconnect(){
+        MediaBrowser previous=browser;
+        browser=null;subscription=null;activeRead=null;
+        if(previous!=null)try{previous.disconnect();}catch(RuntimeException ignored){}
+    }
+
+    private void tryNextService(){
+        if(closed)return;
+        handler.removeCallbacksAndMessages(null);
+        disconnect();
+        path.clear();
+        while(!candidates.isEmpty()){
+            BrowserConnection connection=new BrowserConnection();
             try{
-                browser=new MediaBrowser(editor,new ComponentName(result.serviceInfo.packageName,result.serviceInfo.name),
-                    new MediaBrowser.ConnectionCallback(){
-                        @Override public void onConnected(){if(!closed)load();}
-                        @Override public void onConnectionFailed(){unavailable();}
-                        @Override public void onConnectionSuspended(){unavailable();}
-                    },null);
-                browser.connect();return;
-            }catch(RuntimeException ignored){browser=null;}
+                connection.client=new MediaBrowser(editor,candidates.remove(),connection,null);
+                browser=connection.client;
+                waiting("Apple Musicのリストを読み込み中…");
+                browser.connect();
+                return;
+            }catch(RuntimeException unavailable){disconnect();}
         }
         unavailable();
+    }
+
+    private final class BrowserConnection extends MediaBrowser.ConnectionCallback {
+        MediaBrowser client;
+        @Override public void onConnected(){if(!closed && client==browser)load();}
+        @Override public void onConnectionFailed(){if(client==browser)tryNextService();}
+        @Override public void onConnectionSuspended(){if(client==browser)tryNextService();}
     }
     void replace(AlertDialog next){
         if(closed)return;
@@ -49,7 +75,7 @@ final class MusicPicker {
     }
     void waiting(String title){
         replace(new AlertDialog.Builder(editor).setMessage(title).setNegativeButton("閉じる",null).create());
-        handler.removeCallbacksAndMessages(null);handler.postDelayed(this::unavailable,7000);
+        handler.removeCallbacksAndMessages(null);handler.postDelayed(this::tryNextService,7000);
     }
     void unavailable(){
         if(closed)return;
@@ -91,19 +117,20 @@ final class MusicPicker {
     }
     void load(){
         if(closed || browser==null)return;
-        try{subscribe();}catch(RuntimeException disconnected){unavailable();}
+        try{subscribe();}catch(RuntimeException disconnected){tryNextService();}
     }
     private void subscribe(){
-        if(!browser.isConnected()){unavailable();return;}
+        if(!browser.isConnected()){tryNextService();return;}
         if(subscription!=null)browser.unsubscribe(subscription);
         String id=path.isEmpty()?browser.getRoot():path.get(path.size()-1).getMediaId();
         subscription=id;waiting("曲を読み込み中…");
-        browser.subscribe(id,new MediaBrowser.SubscriptionCallback(){
+        activeRead=new MediaBrowser.SubscriptionCallback(){
             @Override public void onChildrenLoaded(String parent,List<MediaItem> items){
-                if(!closed && parent.equals(subscription))show(items);
+                if(!closed && this==activeRead && parent.equals(subscription))show(items);
             }
-            @Override public void onError(String parent){if(parent.equals(subscription))unavailable();}
-        });
+            @Override public void onError(String parent){if(this==activeRead && parent.equals(subscription))tryNextService();}
+        };
+        browser.subscribe(id,activeRead);
     }
     void show(List<MediaItem> items){
         handler.removeCallbacksAndMessages(null);
@@ -113,6 +140,10 @@ final class MusicPicker {
             if(item==null || item.getMediaId()==null || MusicChoice.text(item.getDescription().getTitle()).isEmpty() || (!item.isBrowsable()&&!item.isPlayable()))continue;
             choices.add(item);labels.add(item.getDescription().getTitle().toString()+(item.isBrowsable()?"  ›":""));
             if(item.isPlayable()&&!item.isBrowsable())songs.add(MusicChoice.Track.from(item));
+        }
+        if(choices.isEmpty() && path.isEmpty()){
+            tryNextService();
+            return;
         }
         MediaItem current=path.isEmpty()?null:path.get(path.size()-1);
         String title=current==null?"Apple Musicから選ぶ":MusicChoice.text(current.getDescription().getTitle());
@@ -135,7 +166,7 @@ final class MusicPicker {
     void close(){
         if(closed)return;closed=true;handler.removeCallbacksAndMessages(null);
         if(dialog!=null){dialog.setOnDismissListener(null);dialog.dismiss();}
-        if(browser!=null)try{browser.disconnect();}catch(RuntimeException ignored){}
+        disconnect();
     }
     static MediaController playingApple(Context c){
         if(!WakeAudio.hasAccess(c))return null;
@@ -153,8 +184,10 @@ final class MusicPicker {
         MediaController player=playingApple(c);
         if(player!=null)try{
             MusicChoice.Track track=MusicChoice.Track.from(player.getMetadata());
-            if(!track.title.isEmpty() && (!track.artist.isEmpty()||!track.id.isEmpty()))
-                return new MusicChoice(track.title+(track.artist.isEmpty()?"":" · "+track.artist),"",List.of(track));
+            if(!track.title.isEmpty() && (!track.artist.isEmpty()||!track.id.isEmpty())){
+                MusicChoice song=new MusicChoice(track.title+(track.artist.isEmpty()?"":" · "+track.artist),"",List.of(track));
+                if(song.startIndex(player,null)==0 && AppleSessions.state(player)==PlaybackState.STATE_PLAYING)return song;
+            }
         }catch(RuntimeException disconnected){}
         return null;
     }

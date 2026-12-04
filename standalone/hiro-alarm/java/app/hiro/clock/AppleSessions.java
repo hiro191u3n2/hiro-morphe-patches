@@ -16,6 +16,7 @@ final class AppleSessions {
     private final RingService service;
     private final Map<MediaSession.Token, Track> alreadyPlaying = new HashMap<>();
     MediaController browserPlayer;
+    MediaSession.Token alternateSelection;
     private MediaController keyPlayer;
     boolean access, remotePlayerPresent;
     private long nextAccessCheck;
@@ -128,6 +129,9 @@ final class AppleSessions {
                 if (state == PlaybackState.STATE_PLAYING) rank = attributable(player) ? 6 : 2;
                 else if (transitioning(state)) rank = 4;
                 if (preferred != null && token.equals(preferred.getSessionToken())) rank++;
+                // Let the replacement finish selecting even while the original stays buffering.
+                // An active player that has actually started playback still outranks it.
+                if(requested && token.equals(alternateSelection))rank=Math.max(rank,5);
                 if (rank > bestRank) { bestRank = rank; best = player; }
             } catch (RuntimeException disconnected) { /* Another active session may already be available. */ }
         }

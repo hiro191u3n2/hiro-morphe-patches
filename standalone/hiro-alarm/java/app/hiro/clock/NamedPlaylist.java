@@ -15,7 +15,7 @@ final class NamedPlaylist {
     NamedPlaylist(MediaBrowser browser,String name,Consumer<MusicChoice> done){
         this.browser=browser;this.name=name;this.done=done;
     }
-    static String key(CharSequence s){return MusicChoice.text(s).toLowerCase(Locale.ROOT);}
+    static String key(CharSequence s){return java.text.Normalizer.normalize(MusicChoice.text(s),java.text.Normalizer.Form.NFC).toLowerCase(Locale.ROOT);}
     static MediaItem unique(List<MediaItem> items,String label){
         MediaItem found=null;
         for(MediaItem item:items)if(item!=null && item.isBrowsable() && key(item.getDescription().getTitle()).equals(key(label))){

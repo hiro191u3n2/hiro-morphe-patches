@@ -43,7 +43,6 @@ final class CountdownPanel {
         page.body.addView(card, -1, -2);
         visible = true;
         refresh(false);
-        overlayToggle.setChecked(CountdownOverlay.enabled(page));
     }
 
     void hide() {
@@ -69,6 +68,7 @@ final class CountdownPanel {
         Countdown next = Countdown.read(page);
         if (!force && timer != null && next.phase == timer.phase && next.generation == timer.generation &&
                 next.deadline == timer.deadline && next.duration == timer.duration) {
+            overlayToggle.setChecked(CountdownOverlay.enabled(page));
             vibrationToggle.setChecked(next.vibrate);
             timer = next;
             if (next.phase == Countdown.RUNNING) tick();
@@ -106,6 +106,7 @@ final class CountdownPanel {
             }
             overlayToggle.setChecked(CountdownOverlay.enabled(page));
             CountdownOverlay.sync(page, Countdown.read(page));
+            Timetable.notifyScreens(page, true);
         });
         card.addView(overlayToggle, -1, -2);
         vibrationToggle = page.vibrationSwitch(timer.vibrate);

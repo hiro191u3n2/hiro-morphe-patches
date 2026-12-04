@@ -13,6 +13,11 @@ final class MusicStartGate {
     private MediaSession.Token priorSession;
     private long priorPosition, priorTime;
     private int track, state;
+    private MediaController watchedPlayer;
+    private final MediaController.Callback queueChanges=new MediaController.Callback(){
+        @Override public void onQueueChanged(java.util.List<MediaSession.QueueItem> queue){verifiedQueueSession=null;}
+        @Override public void onSessionDestroyed(){verifiedQueueSession=null;}
+    };
     private MediaSession.Token verifiedQueueSession;
     private long verifiedQueueItem;
     private int verifiedQueueTrack;
@@ -21,12 +26,17 @@ final class MusicStartGate {
     private final java.util.Set<MediaSession.Token> audibleRetryPlayers=new java.util.HashSet<>();
     boolean open, audibleStart;
 
-    void rememberForeignPause(MediaController player,long now){
+    void rememberForeignPosition(MediaController player,long now){
         if(player==null)return;
         try{
             PlaybackState playback=player.getPlaybackState();
-            if(playback!=null && playback.getState()==PlaybackState.STATE_PAUSED && playback.getPosition()>=5000){
-                priorSession=player.getSessionToken();priorPosition=playback.getPosition();priorTime=now;
+            if(playback==null || playback.getPosition()<5000)return;
+            int previousState=playback.getState();
+            if(previousState==PlaybackState.STATE_PAUSED || previousState==PlaybackState.STATE_PLAYING){
+                priorSession=player.getSessionToken();
+                priorPosition=playback.getPosition();
+                long anchor=playback.getLastPositionUpdateTime();
+                priorTime=previousState==PlaybackState.STATE_PLAYING && anchor>0 && anchor<=now?anchor:now;
             }
         }catch(RuntimeException disconnected){/* No reliable position from this player. */}
     }
@@ -45,12 +55,31 @@ final class MusicStartGate {
         open=false;audibleStart=false;session=null;verifiedQueueSession=null;seekAt=-1;
     }
 
-    boolean sameVerifiedQueue(MediaSession.Token token,long item,int selected){
+    void stopWatchingQueue(){
+        verifiedQueueSession=null;
+        if(watchedPlayer!=null)try{watchedPlayer.unregisterCallback(queueChanges);}
+        catch(RuntimeException disconnected){/* The player may already be gone. */}
+        watchedPlayer=null;
+    }
+
+    boolean sameVerifiedQueue(MediaController player,long item,int selected){
+        MediaSession.Token token=player.getSessionToken();
+        if(watchedPlayer==null || !token.equals(watchedPlayer.getSessionToken())){
+            stopWatchingQueue();
+            try{
+                player.registerCallback(queueChanges,new android.os.Handler(android.os.Looper.getMainLooper()));
+                watchedPlayer=player;
+            }catch(RuntimeException unavailable){return false;}
+        }
         return open && token.equals(verifiedQueueSession) && item==verifiedQueueItem && selected==verifiedQueueTrack;
     }
 
     void rememberVerifiedQueue(MediaSession.Token token,long item,int selected){
-        verifiedQueueSession=token;verifiedQueueItem=item;verifiedQueueTrack=selected;
+        // An Apple queue can reuse the same item ID after being replaced.
+        // If its updates cannot be observed, always inspect the active entry again.
+        if(watchedPlayer!=null && token.equals(watchedPlayer.getSessionToken())){
+            verifiedQueueSession=token;verifiedQueueItem=item;verifiedQueueTrack=selected;
+        }
     }
 
     void observe(MediaController player,int selected,int playback,long now){

@@ -351,6 +351,7 @@ public class AlarmReliabilityTest {
                     expectedDue=pressed+300000;
                 }else{
                     assertEquals(where,180000,live.ringDuration());
+                    ShadowSystemClock.advanceBy(Duration.ofMillis(180000));
                     Timetable.expire(context,live,expectedDue+180000);
                     expectedDue+=300000;
                 }
@@ -561,4 +562,247 @@ public class AlarmReliabilityTest {
             }else assertEquals(Countdown.IDLE,Countdown.read(context).phase);
         }
     }
+
+    @Test public void bootCounterTemporarilyUnavailableCannotEraseAnActiveTimerDuringClockAdjustment() {
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,7);
+        Countdown timer=Countdown.read(context);
+        assertTrue(timer.start(context,120000));
+        long deadline=timer.deadline;
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(30));
+        SharedPreferences prefs=context.createDeviceProtectedStorageContext().getSharedPreferences("countdown",0);
+        prefs.edit().putLong("wallDeadline",System.currentTimeMillis()-3600000).commit();
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);
+        Countdown.read(context).reconcile(context,Intent.ACTION_TIME_CHANGED);
+        Countdown kept=Countdown.read(context);
+        assertEquals(Countdown.RUNNING,kept.phase);
+        assertEquals(deadline,kept.deadline);
+        assertEquals(90000,kept.left());
+        assertEquals(7,kept.boot);
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,7);
+        kept.reconcile(context,Intent.ACTION_MY_PACKAGE_REPLACED);
+        assertEquals(deadline,Countdown.read(context).deadline);
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(90));
+        assertTrue(Countdown.read(context).fire(context,timer.generation,System.currentTimeMillis()));
+    }
+
+    @Test public void newlyAvailableBootCounterCannotExtendTheTimerAfterAClockRollback() {
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);
+        Countdown timer=Countdown.read(context);
+        assertTrue(timer.start(context,60000));
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(45));
+        SharedPreferences prefs=context.createDeviceProtectedStorageContext().getSharedPreferences("countdown",0);
+        prefs.edit().putLong("wallDeadline",System.currentTimeMillis()+3600000).commit();
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,8);
+        Countdown.read(context).reconcile(context,Intent.ACTION_TIME_CHANGED);
+        Countdown kept=Countdown.read(context);
+        assertEquals(15000,kept.left());
+        assertEquals(8,kept.boot);
+        long before=System.currentTimeMillis();
+        long scheduled=context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime();
+        assertTrue(scheduled>=kept.wallDeadline && scheduled<=before+15000);
+    }
+
+    @Test public void actualBootBroadcastRestoresWallTimeWhenEitherBootCountIsUnavailable() {
+        for(int[] counts:new int[][]{{7,-1},{-1,8},{-1,-1}}){
+            android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,counts[0]);
+            Countdown timer=Countdown.read(context);
+            assertTrue(timer.start(context,120000));
+            SharedPreferences prefs=context.createDeviceProtectedStorageContext().getSharedPreferences("countdown",0);
+            long wall=System.currentTimeMillis()+23000;
+            prefs.edit().putLong("wallDeadline",wall).commit();
+            android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,counts[1]);
+            long before=System.currentTimeMillis();
+            Countdown.read(context).reconcile(context,Intent.ACTION_LOCKED_BOOT_COMPLETED);
+            long after=System.currentTimeMillis();
+            Countdown restored=Countdown.read(context);
+            assertTrue(restored.left()>=wall-after && restored.left()<=wall-before);
+            assertEquals(counts[1],restored.boot);
+            assertTrue(restored.reset(context));
+        }
+    }
+
+    @Test public void resetElapsedClockRecoversTimerBeforeBootBroadcastEvenWithoutBootCount() {
+        android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);
+        Countdown timer=Countdown.read(context);
+        assertTrue(timer.start(context,120000));
+        long wall=System.currentTimeMillis()+12000;
+        context.createDeviceProtectedStorageContext().getSharedPreferences("countdown",0).edit()
+                .putLong("deadline",android.os.SystemClock.elapsedRealtime()+86400000)
+                .putLong("wallDeadline",wall).commit();
+        long before=System.currentTimeMillis();
+        Countdown.read(context).reconcile(context,null);
+        long after=System.currentTimeMillis();
+        Countdown restored=Countdown.read(context);
+        assertTrue(restored.left()>=wall-after && restored.left()<=wall-before);
+        assertEquals(Countdown.RUNNING,restored.phase);
+        assertEquals(wall,restored.wallDeadline);
+    }
+
+    @Test public void rebootWithClockRollbackBoundsThePendingFiveMinuteSnooze(){
+        long now=System.currentTimeMillis();
+        for(int boot:new int[]{12,-1})for(boolean legacy:new boolean[]{false,true})
+                for(long remaining:new long[]{90000,3600000}){
+            android.provider.Settings.Global.putInt(context.getContentResolver(),
+                android.provider.Settings.Global.BOOT_COUNT,boot);
+            Alarm a=new Alarm("reboot-snooze");
+            a.snoozeNumber=2;a.snoozeBoot=boot==12?11:-1;
+            a.snoozeDeadline=legacy?0:15300000;a.due=now+remaining;
+            Timetable.install(context,a);
+            assertTrue(Timetable.reconcileAlarm(context,a,Intent.ACTION_LOCKED_BOOT_COMPLETED,now));
+            Alarm restored=Timetable.load(context,a.id);
+            assertEquals("boot="+boot+" remaining="+remaining,
+                now+Math.min(remaining,Alarm.SNOOZE_INTERVAL),restored.due);
+            assertEquals(2,restored.snoozeNumber);
+            assertEquals(restored.due,context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+            Timetable.delete(context,restored);
+        }
+    }
+
+    @Test @Config(shadows=AlarmIntegrationTest.RejectingAlarmManager.class)
+    public void timezoneRebookingFailureDoesNotSkipTodaysAlarmWhenTheRetryIsLate(){
+        long target=System.currentTimeMillis()/60000*60000+120000;
+        for(int days:new int[]{0,127}){
+            Alarm a=weekly("timezone-retry",target,days);
+            // A Tokyo-local alarm that Android initially booked while the phone was in UTC.
+            a.due=target+9*3600000L;
+            Timetable.install(context,a);
+            AlarmIntegrationTest.RejectingAlarmManager.refuse=true;
+            try{assertFalse(Timetable.reconcile(context,Intent.ACTION_TIMEZONE_CHANGED));}
+            finally{AlarmIntegrationTest.RejectingAlarmManager.refuse=false;}
+            long retry=target+2000;
+            assertTrue(Timetable.reconcileAlarm(context,Timetable.load(context,a.id),Intent.ACTION_TIMEZONE_CHANGED,retry));
+            Alarm restored=Timetable.load(context,a.id);
+            assertEquals("missed today's local alarm, days="+days,target,restored.due);
+            assertEquals(target,context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+            assertTrue(Timetable.fire(context,a.id,target,retry));
+            assertFalse(Timetable.fire(context,a.id,target,retry));
+            Timetable.delete(context,Timetable.load(context,a.id));
+        }
+    }
+
+    @Test public void aTemporarilyUnreadableBootCountKeepsThePendingSnooze(){
+        checkPendingSnoozeWithUncertainBoot(true);
+    }
+
+    @Test public void aNewlyAvailableBootCountKeepsThePendingSnooze(){
+        checkPendingSnoozeWithUncertainBoot(false);
+    }
+
+    private void checkPendingSnoozeWithUncertainBoot(boolean losesCounter){
+        for(boolean deliveryFirst:new boolean[]{false,true})for(long clockChange:new long[]{3600000L,-3600000L}){
+            int savedBoot=losesCounter?7:-1,currentBoot=losesCounter?-1:7;
+            android.provider.Settings.Global.putInt(context.getContentResolver(),
+                android.provider.Settings.Global.BOOT_COUNT,currentBoot);
+            long elapsed=android.os.SystemClock.elapsedRealtime();
+            long now=System.currentTimeMillis();
+            Alarm a=new Alarm("snooze-count-change");
+            a.snoozeNumber=4;a.snoozeBoot=savedBoot;a.snoozeDeadline=elapsed+90000;
+            a.due=now+90000-clockChange;
+            Timetable.install(context,a);
+            long old=a.due;
+            if(deliveryFirst){
+                Timetable.cancel(context,a);
+                assertFalse(Timetable.fire(context,a.id,old,now));
+            }
+            else assertTrue(Timetable.reconcileAlarm(context,a,Intent.ACTION_TIME_CHANGED,now));
+            long after=System.currentTimeMillis();
+            Alarm next=Timetable.load(context,a.id);
+            assertTrue("snooze stayed enabled",next.enabled);
+            assertEquals(4,next.snoozeNumber);
+            assertTrue("90 seconds remain after the clock moved",next.due>=now+90000 && next.due<=after+90000);
+            assertEquals("last confirmed boot",7,next.snoozeBoot);
+            assertEquals(next.due,context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+            assertFalse(Timetable.fire(context,a.id,old,now));
+            // Android consumes each one-shot before delivering it to the service.
+            Timetable.cancel(context,next);
+            assertTrue(Timetable.fire(context,a.id,next.due,next.due));
+            assertFalse(Timetable.fire(context,a.id,next.due,next.due));
+            Timetable.delete(context,Timetable.load(context,a.id));
+        }
+    }
+
+    @Test public void missingBootCountWithARealResetUsesTheSnoozesWallBooking(){
+        for(boolean broadcast:new boolean[]{false,true})for(boolean losesCounter:new boolean[]{false,true}){
+            int currentBoot=losesCounter?-1:22;
+            android.provider.Settings.Global.putInt(context.getContentResolver(),
+                android.provider.Settings.Global.BOOT_COUNT,currentBoot);
+            long now=System.currentTimeMillis();
+            Alarm a=new Alarm("snooze-real-reboot");a.snoozeNumber=7;
+            a.snoozeBoot=losesCounter?21:-1;
+            a.snoozeDeadline=android.os.SystemClock.elapsedRealtime()+(broadcast?90000:3600000);
+            a.due=now+30000;
+            Timetable.install(context,a);
+            assertTrue(Timetable.reconcileAlarm(context,a,broadcast?Intent.ACTION_LOCKED_BOOT_COMPLETED:null,now));
+            Alarm recovered=Timetable.load(context,a.id);
+            assertEquals(7,recovered.snoozeNumber);
+            assertEquals(now+30000,recovered.due);
+            assertEquals(currentBoot,recovered.snoozeBoot);
+            assertEquals(recovered.due,context.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+            Timetable.delete(context,recovered);
+        }
+    }
+
+
+    @Test public void activeClockAndTimerKeepTheirSoundWindowWhenTheBootCountDisappears(){
+        checkInterruptedSoundWindow(false);
+    }
+
+    @Test public void queuedClockAndTimerKeepTheirSpeakerTurnWhenTheBootCountDisappears(){
+        checkInterruptedSoundWindow(true);
+    }
+
+    private void checkInterruptedSoundWindow(boolean waiting){
+        for(boolean timer:new boolean[]{false,true})for(int[] boots:new int[][]{{8,-1},{-1,8},{-1,-1}}){
+            long now=System.currentTimeMillis(),elapsed=android.os.SystemClock.elapsedRealtime();
+            android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,boots[1]);
+            Alarm a=saveSoundWindow(timer,waiting,boots[0],now-3600000,elapsed,90000);
+            if(timer)Countdown.read(context).reconcile(context,Intent.ACTION_TIME_CHANGED);
+            else assertTrue(Timetable.reconcileAlarm(context,a,Intent.ACTION_TIME_CHANGED,now));
+            Alarm saved=Timetable.occurrence(context,a.id);
+            assertNotNull("timer="+timer+" waiting="+waiting,saved);
+            assertEquals("a fresh ringing token must survive",a.ringing,saved.ringing);
+            assertEquals(elapsed+90000,saved.soundDeadline);
+            assertEquals(boots[1]>=0?boots[1]:boots[0],saved.soundBoot);
+            assertTrue(Timetable.canResumeSound(context,saved,now));
+            if(waiting)assertTrue("wait was rebased to the new clock",Math.abs(saved.waitUntil-(now+90000))<1000);
+            else assertEquals(saved.ringDuration()-90000,saved.soundAge(context,now));
+            ShadowSystemClock.advanceBy(Duration.ofMillis(90001));
+            assertFalse("the original sound window must still end",Timetable.canResumeSound(context,saved,now));
+        }
+    }
+
+    @Test public void realBootRebuildsActiveAndQueuedClockAndTimerDeadlinesFromWallTime(){
+        for(boolean timer:new boolean[]{false,true})for(boolean waiting:new boolean[]{false,true})
+                for(long wallLeft:new long[]{-60000,30000}){
+            long before=System.currentTimeMillis(),elapsed=android.os.SystemClock.elapsedRealtime();
+            android.provider.Settings.Global.putInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);
+            Alarm a=saveSoundWindow(timer,waiting,19,before+wallLeft-90000,elapsed,90000);
+            if(timer)Countdown.read(context).reconcile(context,Intent.ACTION_LOCKED_BOOT_COMPLETED);
+            else assertTrue(Timetable.reconcileAlarm(context,a,Intent.ACTION_LOCKED_BOOT_COMPLETED,before));
+            Alarm saved=Timetable.occurrence(context,a.id);
+            if(wallLeft<0){assertTrue(saved==null || saved.ringing==0);continue;}
+            assertNotNull(saved);assertEquals(a.ringing,saved.ringing);assertEquals(-1,saved.soundBoot);
+            long after=System.currentTimeMillis();
+            assertTrue("recovered from the saved 30 seconds",saved.soundDeadline<=elapsed+wallLeft &&
+                saved.soundDeadline>=elapsed+wallLeft-(after-before));
+            assertTrue(Timetable.canResumeSound(context,saved,before));
+            ShadowSystemClock.advanceBy(Duration.ofMillis(30001));
+            assertFalse(Timetable.canResumeSound(context,saved,before));
+        }
+    }
+
+    private Alarm saveSoundWindow(boolean timer,boolean waiting,int boot,long wall,long elapsed,long left){
+        Alarm a=new Alarm(timer?Countdown.ID:"clock-sound-window");
+        a.ringing=97;a.firedWall=wall-Timetable.MAX_RING;
+        a.soundSince=waiting?Alarm.WAITING_FOR_SPEAKER:wall-Timetable.MAX_RING+left;
+        a.waitUntil=waiting?wall+left:0;a.soundBoot=boot;a.soundDeadline=elapsed+left;
+        if(timer){
+            context.createDeviceProtectedStorageContext().getSharedPreferences("countdown",0).edit().clear()
+                .putInt("phase",Countdown.RINGING).putLong("generation",97).putLong("ringing",97)
+                .putLong("wallDeadline",a.firedWall).putLong("soundSince",a.soundSince).putLong("waitUntil",a.waitUntil)
+                .putLong("soundDeadline",a.soundDeadline).putInt("boot",boot).commit();
+        }else Timetable.store(context,a);
+        return a;
+    }
+
 }

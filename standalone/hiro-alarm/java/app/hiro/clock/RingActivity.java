@@ -9,8 +9,8 @@ public final class RingActivity extends Page {
     private final Runnable releaseDisplay=()->getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     private WakeFace wake;
     final BroadcastReceiver updates=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){check();}};
-    @Override protected void onCreate(Bundle b){super.onCreate(b);setShowWhenLocked(true);setTurnScreenOn(true);draw();}
-    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);draw();retryIfRequested();}
+    @Override protected void onCreate(Bundle b){super.onCreate(b);setShowWhenLocked(true);setTurnScreenOn(true);draw(getIntent());}
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);draw(i);retryIfRequested();}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);
         if(focused){
             RingService service=RingService.instance;
@@ -21,15 +21,22 @@ public final class RingActivity extends Page {
         if(!RingService.RETRY_MUSIC.equals(getIntent().getAction()) || Page.foreground()!=this)return;
         getIntent().setAction("ring");
         RingService service=RingService.instance;
-        if(service!=null)service.retryMusic(id,stamp);
+        if(service!=null && RingService.active(id,stamp))service.retryMusic(id,stamp);
+        else startOrRestore(Timetable.identity(this,RingService.class,RingService.RETRY_MUSIC,id,stamp));
     }
     @Override protected void onDestroy(){getWindow().getDecorView().removeCallbacks(releaseDisplay);super.onDestroy();}
-    void draw(){
+    private void draw(Intent target){
         String previousId=id;long previousStamp=stamp;
-        id=getIntent().getStringExtra("id");stamp=getIntent().getLongExtra("stamp",0);
-        Alarm a=Timetable.occurrence(this,id);if(a==null||a.ringing!=stamp||stamp==0){finish();return;}
+        String nextId=target.getStringExtra("id");long nextStamp=target.getLongExtra("stamp",0);
+        Alarm a=Timetable.occurrence(this,nextId);
+        if(a==null || nextStamp==0 || a.ringing!=nextStamp || a.soundSince==Alarm.WAITING_FOR_SPEAKER ||
+                (!Countdown.ID.equals(nextId) && !a.wakeScreen)){
+            // A delayed system notification can reach the singleTop activity for a newer alarm.
+            if(id==null || !RingService.active(id,stamp))finish();
+            return;
+        }
+        setIntent(target);id=nextId;stamp=nextStamp;
         boolean timer=Countdown.ID.equals(id);
-        if(!timer && !a.wakeScreen){finish();return;}
         if(!timer && (!id.equals(previousId) || stamp!=previousStamp)){
             setShowWhenLocked(true);setTurnScreenOn(true);
             getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON |
@@ -54,7 +61,19 @@ public final class RingActivity extends Page {
         }
     }
     @Override protected void onResume(){super.onResume();updateMusicStatus();
+        if(!isFinishing() && RingService.instance==null)
+            startOrRestore(new Intent(this,RingService.class).setAction(Reconcile.RESUME_RINGING));
         if(RingService.instance!=null)RingService.instance.alarmWindowFocused();}
+    private void startOrRestore(Intent command){
+        try{
+            startService(command);
+        }catch(IllegalStateException | SecurityException denied){
+            // Visibility can change while Android is restoring the alarm activity.
+            android.app.PendingIntent controls=android.app.PendingIntent.getActivity(this,0,getIntent(),Timetable.FLAGS);
+            try{Reconcile.resumeRinging(this,controls);}
+            catch(IllegalStateException | SecurityException unavailable){Reconcile.retryLater(this);}
+        }
+    }
     void updateMusicStatus(){
         if(wake==null)return;
         RingService service=RingService.instance;

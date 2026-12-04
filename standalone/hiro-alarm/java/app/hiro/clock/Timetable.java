@@ -125,7 +125,7 @@ final class Timetable {
         Alarm a=load(c,id);
         if(a==null||!a.enabled||stamp<=0||a.due!=stamp||a.ringing!=0)return false;
         if(a.snoozeNumber>0){
-            long adjusted=snoozeDue(c,a);
+            long adjusted=rebaseSnoozeDue(c,a,now,false);
             if(Math.abs(adjusted-stamp)>1000){
                 // The old RTC intent can arrive before Android broadcasts its clock correction.
                 scheduleSnooze(c,a,a.snoozeNumber,adjusted,now);
@@ -173,11 +173,23 @@ final class Timetable {
         long last=a.snoozeNumber==0?Math.min(now,start+MAX_RING):start;
         return scheduleSnooze(c,a,a.snoozeNumber+1,last+Alarm.SNOOZE_INTERVAL,now);
     }
-    private static long snoozeDue(Context c,Alarm a){
-        if(a.snoozeDeadline<=0 || a.snoozeBoot!=Countdown.bootCount(c))return a.due;
-        return System.currentTimeMillis()+(a.snoozeDeadline-android.os.SystemClock.elapsedRealtime());
+    private static long rebaseSnoozeDue(Context c,Alarm a,long now,boolean bootBroadcast){
+        int currentBoot=Countdown.bootCount(c);
+        long elapsed=android.os.SystemClock.elapsedRealtime();
+        boolean reboot=a.snoozeBoot>=0 && currentBoot>=0 ? a.snoozeBoot!=currentBoot :
+            bootBroadcast || elapsed<a.snoozeDeadline-Alarm.SNOOZE_INTERVAL;
+        if(reboot || currentBoot>=0)a.snoozeBoot=currentBoot;
+        if(a.snoozeDeadline<=0 || reboot){
+            // The previous boot's elapsed clock is gone. A wall-clock rollback cannot
+            // make a pending five-minute snooze longer than a fresh one.
+            return Math.min(a.due,now+Alarm.SNOOZE_INTERVAL);
+        }
+        return System.currentTimeMillis()+(a.snoozeDeadline-elapsed);
     }
     private static boolean scheduleSnooze(Context c,Alarm a,int number,long due,long now){
+        // A new snooze needs a new boot reference. Rebooking the same one retains the
+        // identity updated by rebaseSnoozeDue, even if the counter is temporarily hidden.
+        if(number!=a.snoozeNumber)a.snoozeBoot=Countdown.bootCount(c);
         a.ringing=0;a.soundSince=0;
         // After a reboot or delayed delivery skip elapsed slots, without playing them in a burst.
         long endOfSeries=due+(Alarm.SNOOZE_LIMIT-number)*Alarm.SNOOZE_INTERVAL+Alarm.SNOOZE_RING;
@@ -190,7 +202,6 @@ final class Timetable {
         if(number<=Alarm.SNOOZE_LIMIT){
             a.snoozeNumber=number;a.due=due;
             a.snoozeDeadline=android.os.SystemClock.elapsedRealtime()+(due-System.currentTimeMillis());
-            a.snoozeBoot=Countdown.bootCount(c);
         }else{
             a.snoozeNumber=0;a.snoozeDeadline=0;a.enabled=a.days!=0;
             if(!a.enabled)a.switchRevision++;
@@ -213,8 +224,7 @@ final class Timetable {
     static boolean canResumeSound(Context c,Alarm alarm,long now){
         if(alarm.soundSince!=Alarm.WAITING_FOR_SPEAKER)return alarm.soundAge(c,now)<alarm.ringDuration();
         if(alarm.waitUntil>0){
-            boolean sameBoot=alarm.soundDeadline>0 && alarm.soundBoot>=0 && alarm.soundBoot==Countdown.bootCount(c);
-            return sameBoot?android.os.SystemClock.elapsedRealtime()<alarm.soundDeadline:now<alarm.waitUntil;
+            return alarm.withinSpeakerWait(c,now);
         }else if(now-alarm.firedAt()<MAX_RING)return true;
         // A long queue may still have an audible owner, even across a process restart.
         List<Alarm> others=all(c);
@@ -242,7 +252,7 @@ final class Timetable {
         boolean wallClockChange=zoneChange || Intent.ACTION_TIME_CHANGED.equals(action);
         if(!a.enabled)return true;
         if(a.ringing!=0){
-            if(a.updateSoundWallTime(c,now))store(c,a);
+            if(a.updateSoundWallTime(c,now,action))store(c,a);
             if(RingService.active(a.id,a.ringing) ||
                     (a.soundSince==Alarm.WAITING_FOR_SPEAKER && RingService.speakerBusy()))return true;
             if(!canResumeSound(c,a,now))return continueAfterTimeout(c,a,now);
@@ -251,9 +261,8 @@ final class Timetable {
         }
         if(a.snoozeNumber>0){
             // A cold start may be our first opportunity to notice a wall-clock change.
-            boolean bootWithoutCount=Countdown.bootCount(c)<0 &&
-                (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action));
-            long due=bootWithoutCount?a.due:snoozeDue(c,a);
+            boolean bootBroadcast=Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action);
+            long due=rebaseSnoozeDue(c,a,now,bootBroadcast);
             if(Math.abs(due-a.due)<=1000)due=a.due;
             long old=a.due;
             boolean registered=scheduleSnooze(c,a,a.snoozeNumber,due,now);
@@ -271,7 +280,7 @@ final class Timetable {
                 long recent=a.next(Instant.ofEpochMilli(now-MAX_RING),zone);
                 if(recent<=now && recent>a.due){
                     long previous=a.due;a.due=recent;
-                    install(c,a);cancel(c,a.id,previous);return true;
+                    return replaceCalendarReservation(c,a,previous);
                 }
             }
             if(dueLocally && !wallClockChange && a.days==0){
@@ -282,9 +291,13 @@ final class Timetable {
         }
         long old=a.due;
         if(calendarSlot || wallClockChange || a.due<=now)a.due=a.next(Instant.ofEpochMilli(now),zone);
-        install(c,a);
+        return replaceCalendarReservation(c,a,old);
+    }
+    private static boolean replaceCalendarReservation(Context c,Alarm a,long old){
+        // Persist the intended local slot even if Android cannot register it until after it is due.
+        boolean registered=installContinuation(c,a);
         if(old!=0 && old!=a.due)cancel(c,a.id,old);
-        return true;
+        return registered;
     }
     static void changed(Context c) {
         notifyScreens(c,false);

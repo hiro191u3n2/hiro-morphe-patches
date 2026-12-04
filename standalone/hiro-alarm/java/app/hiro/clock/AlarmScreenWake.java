@@ -47,7 +47,7 @@ final class AlarmScreenWake {
     private final BroadcastReceiver displayChanges = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent intent) {
             if (Intent.ACTION_USER_PRESENT.equals(intent.getAction())) {
-                if (panel != null) finish();
+                finish();
             } else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
                 if (!asleep(service)) sawScreenOn = true;
                 confirmVisible();

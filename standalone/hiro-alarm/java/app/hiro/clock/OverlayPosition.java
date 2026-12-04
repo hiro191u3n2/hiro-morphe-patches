@@ -46,8 +46,14 @@ final class OverlayPosition extends GestureDetector.SimpleOnGestureListener impl
 
     private void restore() {
         readBounds();
-        moveTo(prefs.contains(RIGHT) ? Math.round(prefs.getFloat(RIGHT, 0) * maxRight) : defaultRight,
-                prefs.contains(TOP) ? Math.round(prefs.getFloat(TOP, 0) * maxTop) : defaultTop);
+        java.util.Map<String,?> saved=prefs.getAll();
+        moveTo(offset(saved.get(RIGHT), maxRight, defaultRight), offset(saved.get(TOP), maxTop, defaultTop));
+    }
+
+    private static int offset(Object value, int maximum, int fallback) {
+        if (!(value instanceof Float)) return fallback;
+        float fraction=(Float)value;
+        return fraction >= 0 && fraction <= 1 ? Math.round(fraction * maximum) : fallback;
     }
 
     private void moveTo(int right, int top) {

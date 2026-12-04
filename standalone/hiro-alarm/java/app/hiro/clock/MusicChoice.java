@@ -75,7 +75,7 @@ final class MusicChoice {
             if(state==null || state.getActiveQueueItemId()==QueueItem.UNKNOWN_ID)return matched;
             long activeItem=state.getActiveQueueItemId();
             android.media.session.MediaSession.Token token=player.getSessionToken();
-            if(gate.sameVerifiedQueue(token,activeItem,matched))return matched;
+            if(gate!=null && gate.sameVerifiedQueue(player,activeItem,matched))return matched;
             List<QueueItem> queue=player.getQueue();
             if(queue!=null)for(QueueItem item:queue){
                 if(item==null || item.getQueueId()!=activeItem)continue;
@@ -88,7 +88,7 @@ final class MusicChoice {
                 String artist=extras==null?"":text(extras.getCharSequence(MediaMetadata.METADATA_KEY_ARTIST));
                 if(artist.isEmpty() && (selected.id.isEmpty() || !selected.id.equals(queued.id)))artist=queued.artist;
                 if(!artist.isEmpty() && !selected.artist.isEmpty() && !sameLabel(selected.artist,artist))return PENDING;
-                gate.rememberVerifiedQueue(token,activeItem,matched);
+                if(gate!=null)gate.rememberVerifiedQueue(token,activeItem,matched);
                 break;
             }
             return matched;

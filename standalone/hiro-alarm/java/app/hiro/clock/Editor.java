@@ -11,6 +11,7 @@ public final class Editor extends Page {
     MusicChoice choice; MusicPicker picker; String draft; TextView selectedLabel;
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
+        if(!AlarmWidget.editTargetIsCurrent(this,getIntent())){finish();return;}
         String id=getIntent().getStringExtra("id");
         a=id==null?Alarm.fresh():Timetable.load(this,id);
         if(a==null){finish();return;}
@@ -86,7 +87,7 @@ public final class Editor extends Page {
         button("Apple Musicのリストから選ぶ",false,()->{if(picker!=null)picker.close();picker=new MusicPicker(this);picker.open();});
         button("再生中の曲を登録",false,()->{
             MusicChoice song=MusicPicker.currentTrack(this);
-            if(song==null){message("通知へのアクセスを許可し、Apple Musicで曲を再生してから押してください");return;}
+            if(song==null){message("Apple Musicに登録したい曲が表示され、再生が始まってから押してください。通知へのアクセスも必要です。");return;}
             selected(song);
         });
         button("Apple Musicで試聴",false,()->{

@@ -265,10 +265,11 @@ final class Countdown {
         long now = System.currentTimeMillis(), elapsed = SystemClock.elapsedRealtime();
         if (phase == RINGING) {
             Alarm alarm = ringingAlarm();
-            if(alarm.updateSoundWallTime(c,now)){
+            if(alarm.updateSoundWallTime(c,now,action)){
                 soundSince=alarm.soundSince;
                 waitUntil=alarm.waitUntil;
-                prefs(c).edit().putLong("soundSince",soundSince).putLong("waitUntil",waitUntil).commit();
+                soundDeadline=alarm.soundDeadline;boot=alarm.soundBoot;
+                updateWait(c,alarm);
             }
             if (RingService.instance != null) return;
             if (!Timetable.canResumeSound(c, alarm, now)) { dismiss(c, ringing); return; }
@@ -276,15 +277,18 @@ final class Countdown {
             return;
         } else if (phase == RUNNING) {
             int currentBoot = bootCount(c);
-            boolean reboot = boot != currentBoot || (currentBoot < 0 &&
-                (Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action) || Intent.ACTION_BOOT_COMPLETED.equals(action)));
+            // A missing boot counter alone isn't a restart. A clock adjustment must not
+            // discard elapsed time when the settings provider is temporarily unavailable.
+            boolean reboot = boot >= 0 && currentBoot >= 0 ? boot != currentBoot :
+                    Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action) || Intent.ACTION_BOOT_COMPLETED.equals(action)
+                    || elapsed < deadline - remaining;
             if (reboot) deadline = elapsed + Math.min(remaining, wallDeadline - now);
+            if (reboot || currentBoot >= 0) boot = currentBoot;
         } else return;
         if (elapsed - deadline >= Timetable.MAX_RING) {
             if(!reset(c))throw new IllegalStateException("期限切れのカウントダウンを保存できませんでした");
             return;
         }
-        boot = bootCount(c);
         wallDeadline = now + (deadline - elapsed);
         remaining = Math.max(0,deadline-elapsed);
         schedule(c);

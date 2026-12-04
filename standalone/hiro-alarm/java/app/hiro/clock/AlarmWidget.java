@@ -9,6 +9,12 @@ public final class AlarmWidget extends AppWidgetProvider {
     static final String MINUTE="app.hiro.clock.WIDGET_MINUTE";
     private static final android.util.SparseLongArray shownMinutes=new android.util.SparseLongArray();
     static String key(int id){return "widget."+id;}
+    static boolean editTargetIsCurrent(Context c,Intent intent){
+        if(!intent.hasExtra(AppWidgetManager.EXTRA_APPWIDGET_ID))return true;
+        int widget=intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,AppWidgetManager.INVALID_APPWIDGET_ID);
+        String assigned=Timetable.string(c,key(widget),null);
+        return assigned!=null && assigned.equals(intent.getStringExtra("id"));
+    }
     static void refresh(Context c){
         AppWidgetManager m=c.getSystemService(AppWidgetManager.class);
         if(m==null)return;
@@ -27,7 +33,10 @@ public final class AlarmWidget extends AppWidgetProvider {
             Intent i=Timetable.identity(c,AlarmWidget.class,TOGGLE,a.id,w).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,w);
             i.setData(i.getData().buildUpon().appendPath(a.enabled?"off":"on").appendPath(Long.toString(a.switchRevision)).build());
             i.putExtra("enabled",!a.enabled).putExtra("revision",a.switchRevision);
-            view=AlarmCard.withMinutes(c,a.hour,a.minute,a.enabled,a.vibrate,minutes,Timetable.editor(c,a.id),PendingIntent.getBroadcast(c,w,i,Timetable.FLAGS));
+            Intent edit=Timetable.identity(c,Editor.class,"edit",a.id,w)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,w);
+            view=AlarmCard.withMinutes(c,a.hour,a.minute,a.enabled,a.vibrate,minutes,
+                PendingIntent.getActivity(c,w,edit,Timetable.FLAGS),PendingIntent.getBroadcast(c,w,i,Timetable.FLAGS));
         }
         m.updateAppWidget(w,view);
         shownMinutes.put(w,minutes);
@@ -73,9 +82,46 @@ public final class AlarmWidget extends AppWidgetProvider {
         for(int w:ids)update(c,m,w);
         scheduleMinutes(c,m);
     }
+    private static String restoredFrom(int widget){return "widgetRestoredFrom."+widget;}
+    @Override public void onRestored(Context c,int[] oldIds,int[] newIds){
+        SharedPreferences prefs=Timetable.prefs(c);
+        java.util.Set<Integer> destinations=new java.util.HashSet<>();
+        for(int id:newIds)destinations.add(id);
+        java.util.Map<String,String> changes=new java.util.LinkedHashMap<>();
+        for(int i=0;i<newIds.length;i++){
+            int old=oldIds[i],target=newIds[i];
+            String source=Integer.toString(old);
+            if(source.equals(Timetable.string(c,restoredFrom(target),null)))continue;
+            if(!destinations.contains(old)){
+                changes.put(key(old),null);changes.put(restoredFrom(old),null);
+            }
+            changes.put(key(target),Timetable.string(c,key(old),null));
+            changes.put(restoredFrom(target),source);
+        }
+        if(!changes.isEmpty()){
+            // Read the entire mapping before modifying it: IDs can overlap or swap.
+            // Keep each replay marker in the same transaction as its new assignment.
+            SharedPreferences.Editor move=prefs.edit(),undo=prefs.edit();
+            for(java.util.Map.Entry<String,String> item:changes.entrySet()){
+                String field=item.getKey();
+                undo.putString(field,Timetable.string(c,field,null));
+                move.putString(field,item.getValue());
+            }
+            if(!move.commit()){undo.commit();return;}
+        }
+        AppWidgetManager manager=AppWidgetManager.getInstance(c);
+        android.os.Bundle done=new android.os.Bundle();
+        done.putBoolean(AppWidgetManager.OPTION_APPWIDGET_RESTORE_COMPLETED,true);
+        for(int id:oldIds)shownMinutes.delete(id);
+        for(int id:newIds){
+            shownMinutes.delete(id);
+            if(!manager.getAppWidgetOptions(id).getBoolean(AppWidgetManager.OPTION_APPWIDGET_RESTORE_COMPLETED))
+                manager.updateAppWidgetOptions(id,done);
+        }
+    }
     @Override public void onDeleted(Context c,int[] ids){
         SharedPreferences.Editor e=Timetable.prefs(c).edit();
-        for(int w:ids){e.remove(key(w));shownMinutes.delete(w);}
+        for(int w:ids){e.remove(key(w)).remove(restoredFrom(w));shownMinutes.delete(w);}
         e.apply();scheduleMinutes(c,AppWidgetManager.getInstance(c));
     }
     @Override public void onReceive(Context c,Intent i){

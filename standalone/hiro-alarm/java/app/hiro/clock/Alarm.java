@@ -41,23 +41,49 @@ final class Alarm {
             soundDeadline=elapsed+ringDuration()-Math.max(0,now-soundStart());
         }
     }
+    private long maximumSoundWindow(){
+        return soundSince==WAITING_FOR_SPEAKER?2*Timetable.MAX_RING:ringDuration();
+    }
+    private boolean sameSoundClock(int currentBoot,long elapsed,boolean bootBroadcast){
+        if(soundDeadline<=0)return false;
+        if(soundBoot>=0 && currentBoot>=0)return soundBoot==currentBoot;
+        // A reset uptime cannot leave more than an entire sound or speaker-wait window.
+        return !bootBroadcast && elapsed>=soundDeadline-maximumSoundWindow();
+    }
     long soundStart(android.content.Context c,long now){
         if(soundSince==WAITING_FOR_SPEAKER)return firedAt();
-        if(soundDeadline<=0 || soundBoot<0 || soundBoot!=Countdown.bootCount(c))return soundStart();
-        return now+(soundDeadline-android.os.SystemClock.elapsedRealtime())-ringDuration();
+        long elapsed=android.os.SystemClock.elapsedRealtime();
+        if(!sameSoundClock(Countdown.bootCount(c),elapsed,false))return soundStart();
+        return now+(soundDeadline-elapsed)-ringDuration();
     }
-    boolean updateSoundWallTime(android.content.Context c,long now){
-        if(soundSince==WAITING_FOR_SPEAKER){
-            if(waitUntil<=0 || soundBoot<0 || soundBoot!=Countdown.bootCount(c))return false;
-            long wall=now+(soundDeadline-android.os.SystemClock.elapsedRealtime());
-            if(Math.abs(wall-waitUntil)<=1000)return false;
-            waitUntil=wall;return true;
+    boolean withinSpeakerWait(android.content.Context c,long now){
+        long elapsed=android.os.SystemClock.elapsedRealtime();
+        return sameSoundClock(Countdown.bootCount(c),elapsed,false)?elapsed<soundDeadline:now<waitUntil;
+    }
+    boolean updateSoundWallTime(android.content.Context c,long now,String action){
+        boolean waiting=soundSince==WAITING_FOR_SPEAKER;
+        if(soundDeadline<=0 || (waiting && waitUntil<=0))return false;
+        long elapsed=android.os.SystemClock.elapsedRealtime();
+        int currentBoot=Countdown.bootCount(c);
+        boolean bootBroadcast=android.content.Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action) ||
+            android.content.Intent.ACTION_BOOT_COMPLETED.equals(action);
+        boolean changed=false;
+        if(!sameSoundClock(currentBoot,elapsed,bootBroadcast)){
+            // Re-anchor once on this boot, retaining any already-expired wall booking.
+            long wallEnd=waiting?waitUntil:soundStart()+ringDuration();
+            soundDeadline=elapsed+Math.min(maximumSoundWindow(),wallEnd-now);
+            soundBoot=currentBoot;changed=true;
+        }else if(currentBoot>=0 && soundBoot!=currentBoot){
+            soundBoot=currentBoot;changed=true;
         }
-        long adjusted=soundStart(c,now);
-        if(Math.abs(adjusted-soundStart())<=1000)return false;
-        // Keep a wall-clock fallback for the next boot, when this elapsed deadline no longer applies.
-        soundSince=adjusted;
-        return true;
+        long end=now+(soundDeadline-elapsed);
+        if(waiting){
+            if(Math.abs(end-waitUntil)>1000){waitUntil=end;changed=true;}
+        }else{
+            long start=end-ringDuration();
+            if(Math.abs(start-soundStart())>1000){soundSince=start;changed=true;}
+        }
+        return changed;
     }
     long soundAge(android.content.Context c,long now){
         return soundSince==WAITING_FOR_SPEAKER?0:Math.max(0,now-soundStart(c,now));

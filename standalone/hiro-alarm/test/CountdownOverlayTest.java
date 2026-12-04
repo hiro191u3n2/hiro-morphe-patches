@@ -270,4 +270,37 @@ public class CountdownOverlayTest {
         assertFalse(Arrays.asList(pkg.requestedPermissions).contains("android.permission.POST_PROMOTED_NOTIFICATIONS"));
         assertTrue(pkg.applicationInfo.metaData==null || !pkg.applicationInfo.metaData.containsKey("com.samsung.android.support.ongoing_activity"));
     }
+
+    @Test public void unreadableSavedPositionUsesDefaultForThatAxisWithoutStoppingTheTimer(){
+        Timetable.prefs(c).edit().putString("timer_overlay_right","invalid")
+                .putFloat("timer_overlay_top",0.5f).commit();
+        Countdown timer=start(60000);
+        advance(30);
+        LinearLayout pill=overlay();
+        assertNotNull(pill);
+        var p=(WindowManager.LayoutParams)pill.getLayoutParams();
+        assertEquals(10,p.x);
+        assertTrue(p.y>6);
+        assertEquals(60000,timer.duration);
+        assertEquals(Countdown.RUNNING,Countdown.read(c).phase);
+        assertNotNull(c.getSystemService(AlarmManager.class).getNextAlarmClock());
+    }
+
+    @Test public void overlaySwitchStaysInSyncAcrossTwoVisibleTimerPanels(){
+        var home=Robolectric.buildActivity(MainActivity.class).setup();
+        var settings=Robolectric.buildActivity(TimerSettingsActivity.class).setup();
+        try{
+            ArrayList<View> fromHome=new ArrayList<>(),fromSettings=new ArrayList<>();
+            home.get().body.findViewsWithText(fromHome,"残り時間を右上に表示",View.FIND_VIEWS_WITH_TEXT);
+            settings.get().body.findViewsWithText(fromSettings,"残り時間を右上に表示",View.FIND_VIEWS_WITH_TEXT);
+            Switch first=(Switch)fromHome.get(0),second=(Switch)fromSettings.get(0);
+            assertTrue(first.isChecked());assertTrue(second.isChecked());
+            second.performClick();advance(0);
+            assertFalse(first.isChecked());assertFalse(second.isChecked());
+            first.performClick();advance(0);
+            assertTrue(second.isChecked());assertTrue(first.isChecked());
+        }finally{
+            settings.pause().stop().destroy();home.pause().stop().destroy();
+        }
+    }
 }

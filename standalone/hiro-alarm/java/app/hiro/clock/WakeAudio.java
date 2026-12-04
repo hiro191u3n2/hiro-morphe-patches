@@ -55,7 +55,7 @@ final class WakeAudio {
     final Runnable outputDeadline=this::finishStalledStart;
     AudioFocusRequest toneFocus;
     private static int generation;
-    final int run=++generation;
+    private int run;
     boolean requestSent, triedScreen, searchActivityStarted, bundled, loading;
     long searchActivityAt=-1;
     boolean musicActiveAtStart;
@@ -95,6 +95,8 @@ final class WakeAudio {
         }
     }
     private void startApple(boolean userRetry){
+        // A local timer may take the speaker while an earlier Apple request is still in flight.
+        run=++generation;
         sessions.access=hasAccess(owner);
         musicActiveAtStart=musicActive();
         controller=sessions.current(false,null);
@@ -191,7 +193,7 @@ final class WakeAudio {
     }
     private boolean armMusicOutput(){
         intro.reset();
-        if(controller!=null && selection(controller)<0)intro.rememberForeignPause(controller,SystemClock.elapsedRealtime());
+        if(controller!=null && selection(controller)<0)intro.rememberForeignPosition(controller,SystemClock.elapsedRealtime());
         return volume.silenceUnverifiedMusic();
     }
 
@@ -334,16 +336,16 @@ final class WakeAudio {
         }
         if(!requestSent)return;
         int playback=AppleSessions.state(controller);
-        if(AppleSessions.transitioning(playback))return;
         if(playback==PlaybackState.STATE_PLAYING && selection(controller)>=0)return;
         if(commandedSessions.contains(controller.getSessionToken())){
-            if(state!=Result.WAITING || now-firstCommandAt<7000 || playback==PlaybackState.STATE_PLAYING)return;
+            if(state!=Result.WAITING || now-firstCommandAt<7000)return;
             MediaController alternate=sessions.current(true,null,commandedSessions);
             if(alternate==null)return;
+            if(AppleSessions.transitioning(AppleSessions.state(alternate)))return;
             controller=alternate;
+            sessions.alternateSelection=alternate.getSessionToken();
             if(isPlaying(controller) && selection(controller)>=0)return;
-            if(AppleSessions.transitioning(AppleSessions.state(controller)))return;
-        }
+        }else if(AppleSessions.transitioning(playback))return;
         // A different Apple session cannot complete a selection sent to its predecessor.
         if(state==Result.MUSIC){
             state=Result.WAITING;
@@ -384,8 +386,14 @@ final class WakeAudio {
     private void cancelWake(){
         if(!wokePlayer)return;
         wokePlayer=false;
-        if(controller!=null && AppleMusicRequest.PLAYER.equals(controller.getPackageName()))pause(controller);
-        else if(coldService!=null){
+        // Resolve the route again: a remote session can appear between polling and Stop.
+        MediaController live=sessions.current(true,controller);
+        if(live!=null){
+            if(sessions.attributable(live))pause(live);
+            return;
+        }
+        if(sessions.remotePlayerPresent)return;
+        if(coldService!=null){
             try{owner.startService(buttonServiceIntent(coldService,KeyEvent.KEYCODE_MEDIA_PAUSE));}catch(RuntimeException unavailable){}
             if(coldReceiver!=null)sendAppleButton(coldReceiver,KeyEvent.KEYCODE_MEDIA_PAUSE);
         }
@@ -580,6 +588,7 @@ final class WakeAudio {
             }else noOutputSince=-1;
             if(shouldBeAudible && !missingOutput){
                 h.removeCallbacks(outputDeadline);
+                sessions.alternateSelection=null;
                 wokePlayer=false;coldWakeAt=-1;
                 currentTrack=matched;corrected=false;lostAt=0;loading=false;owned=controller;
                 if(state!=Result.MUSIC){
@@ -626,9 +635,13 @@ final class WakeAudio {
         h.removeCallbacks(poll);h.postDelayed(poll,nextPoll);
     }
     private void pause(MediaController c){
-        if(c!=null && AppleMusicRequest.PLAYER.equals(c.getPackageName())){
-            try{c.getTransportControls().pause();}catch(RuntimeException ignored){}
-        }
+        if(c==null)return;
+        try{
+            if(!AppleMusicRequest.PLAYER.equals(c.getPackageName()))return;
+            MediaController.PlaybackInfo route=c.getPlaybackInfo();
+            if(route!=null && route.getPlaybackType()==MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE)return;
+            c.getTransportControls().pause();
+        }catch(RuntimeException disconnected){/* The route can change after the last sample. */}
     }
     void fallback(String reason){
         if(state==Result.ENDED || state==Result.TONE)return;
@@ -711,6 +724,7 @@ final class WakeAudio {
     }
     void end(){
         if(state==Result.ENDED)return;
+        intro.stopWatchingQueue();
         long lastStart=Math.max(sentAt,Math.max(searchActivityAt,coldWakeAt));
         boolean pending=(requestSent || coldWakeAt>=0 || searchActivityStarted) && owned==null && SystemClock.elapsedRealtime()-lastStart<LOAD_TIMEOUT;
         state=Result.ENDED;h.removeCallbacksAndMessages(null);
@@ -735,7 +749,12 @@ final class WakeAudio {
             public void run(){
                 if(run!=generation || SystemClock.elapsedRealtime()-issuedAt>LOAD_TIMEOUT)return;
                 MediaController candidate=sessions.current(true,null);
-                if(sessions.attributable(candidate) && isPlaying(candidate)){pause(candidate);return;}
+                if(sessions.attributable(candidate) && isPlaying(candidate)){
+                    // A manual selection on the same Apple player can start after dismissal.
+                    // Read the queue once without reopening the finished alarm's callback.
+                    int matched=choice==null?selection(candidate):choice.startIndex(candidate,null);
+                    if(matched>=0){pause(candidate);return;}
+                }
                 h.postDelayed(this,350);
             }
         },350);

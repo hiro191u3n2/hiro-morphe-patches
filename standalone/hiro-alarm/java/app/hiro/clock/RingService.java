@@ -62,12 +62,11 @@ public final class RingService extends Service {
         String action=i==null?null:i.getAction();
         if(Timetable.FIRE.equals(action)){
             Timetable.fire(this,i.getStringExtra("id"),i.getLongExtra("stamp",0),System.currentTimeMillis());
-        }else if(RETRY_MUSIC.equals(action)){
-            retryMusic(i.getStringExtra("id"),i.getLongExtra("stamp",0));
         }else if(i!=null && (Timetable.STOP.equals(action)||Timetable.SNOOZE.equals(action))){
             Timetable.finish(this,i.getStringExtra("id"),i.getLongExtra("stamp",0),Timetable.SNOOZE.equals(action),System.currentTimeMillis());
         }
         sync(Timetable.FIRE.equals(action) || Reconcile.RESUME_RINGING.equals(action));
+        if(RETRY_MUSIC.equals(action))retryMusic(i.getStringExtra("id"),i.getLongExtra("stamp",0));
         return current==null?START_NOT_STICKY:START_STICKY;
     }
     static void postSync(){
