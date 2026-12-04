@@ -7,7 +7,10 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.hardware.input.InputManager;
+import android.content.res.Configuration;
+import android.os.SystemClock;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
@@ -78,7 +81,7 @@ public class CountdownOverlayTest {
     private String digits() { return ((TextView) overlay().getChildAt(2)).getText().toString(); }
     private void advance(int ms) { Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms)); }
 
-    @Test public void countdownIsTranslucentRightAlignedAndDoesNotInterceptOtherApps() {
+    @Test public void overlayHasLargerControlsAndOnlyTakesTouchesWithinItsWindow() {
         var activity = Robolectric.buildActivity(MainActivity.class).setup();
         Countdown t = start(152000);
         activity.pause().stop().destroy();
@@ -89,10 +92,14 @@ public class CountdownOverlayTest {
         assertTrue(p.x > 0 && p.y > 0);
         assertTrue((p.getFitInsetsTypes() & WindowInsets.Type.statusBars()) != 0);
         assertTrue(p.isFitInsetsIgnoringVisibility());
-        assertTrue(p.alpha > 0 && p.alpha < 1);
-        assertTrue(p.alpha <= c.getSystemService(InputManager.class).getMaximumObscuringOpacityForTouch());
-        int passThrough = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-        assertEquals(passThrough, p.flags & passThrough);
+        assertEquals(57, pill.getMinimumHeight());
+        assertEquals(30, pill.getChildAt(0).getLayoutParams().height);
+        assertEquals(31.5f, ((TextView) pill.getChildAt(2)).getTextSize(), 0.1f);
+        int alpha = ((android.graphics.drawable.GradientDrawable)pill.getBackground()).getColor().getDefaultColor() >>> 24;
+        assertTrue(alpha * p.alpha / 255 > 0.78 && alpha * p.alpha / 255 < 1.0);
+        assertEquals(0, p.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        assertTrue((p.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) != 0);
+        assertTrue((p.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0);
         assertEquals(0, p.flags & (WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON));
         assertEquals("02:32", digits());advance(1000);assertEquals("02:31", digits());
         t.pause(c);assertNull(overlay());
@@ -100,6 +107,82 @@ public class CountdownOverlayTest {
         start(0);
         assertEquals("02:31", digits());
         Countdown.read(c).reset(c);assertNull(overlay());
+    }
+
+    private void touch(View view, long down, int action, float x, float y) {
+        MotionEvent motion = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
+        view.dispatchTouchEvent(motion);
+        motion.recycle();
+    }
+
+    @Test public void tapOpensDurationWheelsWithoutResettingAndOnlyRestartsOnApply() {
+        Countdown current = start(152000);
+        LinearLayout pill = overlay();
+        long down = SystemClock.uptimeMillis();
+        touch(pill,down,MotionEvent.ACTION_DOWN,40,24);advance(40);
+        touch(pill,down,MotionEvent.ACTION_UP,40,24);
+        Intent opened = Shadows.shadowOf(service.get()).getNextStartedActivity();
+        assertNotNull(opened);
+        assertEquals(TimerSettingsActivity.class.getName(), opened.getComponent().getClassName());
+        assertEquals(opened.getComponent(), Shadows.shadowOf(TimerNotifications.overlayService(c).contentIntent).getSavedIntent().getComponent());
+        var screen = Robolectric.buildActivity(TimerSettingsActivity.class, opened).setup();
+        assertEquals(current.deadline, Countdown.read(c).deadline);
+        ArrayList<View> matches = new ArrayList<>();
+        screen.get().body.findViewsWithText(matches,"15分", View.FIND_VIEWS_WITH_TEXT);
+        assertTrue(matches.stream().anyMatch(v -> v instanceof android.widget.Button && v.performClick()));
+        assertEquals(current.deadline, Countdown.read(c).deadline);
+        screen.recreate();
+        matches.clear();screen.get().body.findViewsWithText(matches,"この時間で再スタート",View.FIND_VIEWS_WITH_TEXT);
+        assertTrue(matches.stream().anyMatch(v -> v instanceof android.widget.Button && v.performClick()));
+        Countdown replacement = Countdown.read(c);
+        assertEquals(900000,replacement.duration);
+        assertTrue(replacement.generation > current.generation);
+        assertFalse(replacement.fire(c,current.generation,System.currentTimeMillis()));
+        assertEquals(1,Shadows.shadowOf(c.getSystemService(AlarmManager.class)).getScheduledAlarms().size());
+        screen.pause().stop().destroy();
+    }
+
+    @Test public void longPressMovesWindowAndRemembersReleaseWithoutOpeningSettings() {
+        start(152000);advance(30);
+        LinearLayout pill = overlay();
+        var position = (WindowManager.LayoutParams) pill.getLayoutParams();
+        int x = position.x, y = position.y;
+        long down = SystemClock.uptimeMillis();
+        touch(pill,down,MotionEvent.ACTION_DOWN,45,22);
+        advance(ViewConfiguration.getLongPressTimeout()+100);
+        touch(pill,down,MotionEvent.ACTION_MOVE,20,104);
+        touch(pill,down,MotionEvent.ACTION_UP,20,104);
+        assertEquals(x+25,position.x);assertEquals(y+82,position.y);
+        assertNull(Shadows.shadowOf(service.get()).getNextStartedActivity());
+        service.get().onConfigurationChanged(new Configuration(c.getResources().getConfiguration()));
+        advance(30);pill = overlay();
+        position = (WindowManager.LayoutParams) pill.getLayoutParams();
+        assertEquals(x+25,position.x,1);assertEquals(y+82,position.y,1);
+        down = SystemClock.uptimeMillis();
+        touch(pill,down,MotionEvent.ACTION_DOWN,30,22);
+        advance(ViewConfiguration.getLongPressTimeout()+100);
+        touch(pill,down,MotionEvent.ACTION_MOVE,9000,-9000);
+        touch(pill,down,MotionEvent.ACTION_UP,9000,-9000);
+        assertEquals(0,position.x);assertEquals(0,position.y);
+        assertNull(Shadows.shadowOf(service.get()).getNextStartedActivity());
+    }
+
+    @Test public void aCancelledDragRestoresThePositionAndAnEarlySwipeDoesNotMoveOrOpen() {
+        start(152000);advance(40);
+        LinearLayout pill = overlay();
+        WindowManager.LayoutParams p = (WindowManager.LayoutParams)pill.getLayoutParams();
+        int x = p.x, y = p.y;
+        long down = SystemClock.uptimeMillis();
+        touch(pill,down,MotionEvent.ACTION_DOWN,50,24);
+        advance(20);touch(pill,down,MotionEvent.ACTION_MOVE,10,66);
+        advance(ViewConfiguration.getLongPressTimeout()+100);
+        touch(pill,down,MotionEvent.ACTION_UP,10,66);
+        assertEquals(x,p.x);assertEquals(y,p.y);
+        down=SystemClock.uptimeMillis();touch(pill,down,MotionEvent.ACTION_DOWN,50,24);
+        advance(ViewConfiguration.getLongPressTimeout()+100);touch(pill,down,MotionEvent.ACTION_MOVE,20,88);
+        assertTrue(p.y>y);touch(pill,down,MotionEvent.ACTION_CANCEL,20,88);
+        assertEquals(x,p.x);assertEquals(y,p.y);
+        assertNull(Shadows.shadowOf(service.get()).getNextStartedActivity());
     }
 
     @Test public void screenOffStopsTicksAndWakeRecalculatesFromTheSameDeadline() {

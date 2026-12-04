@@ -14,7 +14,8 @@ import android.widget.TextView;
 
 /** The duration picker and live countdown on the alarm list. */
 final class CountdownPanel {
-    final MainActivity page;
+    final Page page;
+    private final boolean settingsScreen;
     final LinearLayout card;
     final Handler handler = new Handler(Looper.getMainLooper());
     Countdown timer;
@@ -25,8 +26,9 @@ final class CountdownPanel {
     private boolean visible, requestedFire;
     private final Runnable tick = this::tick;
 
-    CountdownPanel(MainActivity page, long draft) {
+    CountdownPanel(Page page, long draft, boolean settingsScreen) {
         this.page = page;
+        this.settingsScreen = settingsScreen;
         this.draft = draft;
         card = new LinearLayout(page);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -67,9 +69,11 @@ final class CountdownPanel {
         card.removeAllViews();
         hours = minutes = seconds = null;
         remaining = null;
-        TextView heading = page.label("カウントダウン", 19, Page.WHITE);
-        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        card.addView(heading);
+        if (!settingsScreen) {
+            TextView heading = page.label("カウントダウン", 19, Page.WHITE);
+            heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            card.addView(heading);
+        }
         overlayToggle = new android.widget.Switch(page);
         overlayToggle.setText("残り時間を右上に表示");
         overlayToggle.setTextColor(Page.WHITE);
@@ -101,7 +105,6 @@ final class CountdownPanel {
             remaining.setPadding(0, 0, 0, page.dp(12));
             card.addView(remaining);
         }
-        draft = -1;
         LinearLayout actions = row();
         if (timer.phase == Countdown.RINGING) {
             addButton(actions, "停止", true, () -> {
@@ -117,7 +120,27 @@ final class CountdownPanel {
                     timer.phase == Countdown.PAUSED ? "再開" : "開始";
             addButton(actions, title, true, this::startOrPause);
         }
+        if (settingsScreen && (timer.phase == Countdown.RUNNING || timer.phase == Countdown.PAUSED)) {
+            showPicker(draft >= 0 ? draft : timer.duration);
+            card.addView(page.actionButton("この時間で再スタート", true, this::restart), -1, -2);
+        }
+        draft = -1;
         if (timer.phase == Countdown.RUNNING) tick();
+    }
+
+    private void restart() {
+        Countdown active = Countdown.read(page);
+        if (active.phase != timer.phase || active.generation != timer.generation) { refresh(true); return; }
+        try {
+            if (!active.restart(page, draft())) {
+                page.message("1秒以上の時間を指定してください");
+                return;
+            }
+        } catch (SecurityException denied) {
+            page.message("端末の設定で正確なアラームを許可してください");
+            return;
+        }
+        refresh(true);
     }
 
     private LinearLayout row() {

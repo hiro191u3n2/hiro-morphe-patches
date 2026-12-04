@@ -58,5 +58,6 @@ abstract class Page extends Activity {
         wheel.setTextSize(size);wheel.setTextColor(WHITE);return wheel;
     }
     void note(String text){TextView n=label(text,14,GRAY);n.setPadding(0,dp(4),0,dp(6));body.addView(n);}
+    void launchSettings(Intent i){try{startActivity(i);}catch(ActivityNotFoundException | SecurityException e){message("端末の設定から許可してください");}}
     void message(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
 }

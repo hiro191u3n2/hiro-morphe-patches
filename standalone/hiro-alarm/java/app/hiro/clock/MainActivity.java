@@ -18,7 +18,7 @@ public final class MainActivity extends Page {
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
         RingService.registerAlarmChannel(this);
-        countdown=new CountdownPanel(this,b==null?-1:b.getLong("timerDraft",-1));
+        countdown=new CountdownPanel(this,b==null?-1:b.getLong("timerDraft",-1),false);
     }
     @Override protected void onSaveInstanceState(Bundle b){
         super.onSaveInstanceState(b);b.putLong("timerDraft",countdown.draft());
@@ -107,7 +107,6 @@ public final class MainActivity extends Page {
             button("Apple Musicの再生確認を許可",false,()->launchSettings(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         }
     }
-    void launchSettings(Intent i){try{startActivity(i);}catch(ActivityNotFoundException | SecurityException e){message("端末の設定から許可してください");}}
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         super.onRequestPermissionsResult(code,permissions,results);draw();
     }

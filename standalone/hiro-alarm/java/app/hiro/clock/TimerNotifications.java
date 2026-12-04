@@ -19,11 +19,10 @@ final class TimerNotifications {
             channel.setShowBadge(false);
             manager.createNotificationChannel(channel);
         }
-        Intent open = new Intent(c, MainActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Intent open = TimerSettingsActivity.open(c);
         return new Notification.Builder(c, channelId)
                 .setSmallIcon(R.drawable.hourglass).setContentTitle("カウントダウン中")
-                .setContentText("タップしてタイマーを開く").setShowWhen(false)
+                .setContentText("タップしてタイマー設定を開く").setShowWhen(false)
                 .setContentIntent(PendingIntent.getActivity(c, 0, open, Timetable.FLAGS))
                 .setOngoing(true).setOnlyAlertOnce(true).build();
     }

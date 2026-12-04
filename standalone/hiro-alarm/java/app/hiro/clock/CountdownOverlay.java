@@ -10,7 +10,6 @@ import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
-import android.hardware.input.InputManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -26,7 +25,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** A read-only display of the persisted timer. Countdown owns the deadline and the ringing alarm. */
+/** Floating countdown controls. Countdown owns the deadline and the ringing alarm. */
 public final class CountdownOverlay extends Service {
     static final String PREFERENCE = "countdown_overlay";
     private static CountdownOverlay active;
@@ -122,27 +121,26 @@ public final class CountdownOverlay extends Service {
         windows = ui.getSystemService(WindowManager.class);
         LinearLayout row = new LinearLayout(ui);
         row.setGravity(Gravity.CENTER);
-        row.setPadding(dp(ui, 10), dp(ui, 3), dp(ui, 12), dp(ui, 3));
-        row.setMinimumHeight(dp(ui, 38));
+        row.setPadding(dp(ui, 15), dp(ui, 5), dp(ui, 18), dp(ui, 5));
+        row.setMinimumHeight(dp(ui, 57));
         GradientDrawable background = new GradientDrawable();
-        background.setCornerRadius(dp(ui, 30));
-        background.setColor(0xe3151c25);
-        background.setStroke(dp(ui, 1), 0x72ffffff);
+        background.setCornerRadius(dp(ui, 45));
+        background.setColor(0xd0151c25);
         row.setBackground(background);
 
         ImageView icon = new ImageView(ui);
         icon.setImageResource(R.drawable.hourglass);
         icon.setColorFilter(0xff64f5cc);
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(icon, dp(ui, 20), dp(ui, 20));
+        row.addView(icon, dp(ui, 30), dp(ui, 30));
         TextView caption = new TextView(ui);
         caption.setText("残り");
-        caption.setPadding(dp(ui, 5), 0, dp(ui, 6), 0);
-        caption.setTextSize(13);
+        caption.setPadding(dp(ui, 8), 0, dp(ui, 9), 0);
+        caption.setTextSize(19.5f);
         caption.setTextColor(Page.WHITE);
         row.addView(caption);
         digits = new TextView(ui);
-        digits.setTextSize(21);
+        digits.setTextSize(31.5f);
         digits.setSingleLine();
         digits.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         digits.setFontFeatureSettings("tnum");
@@ -150,15 +148,15 @@ public final class CountdownOverlay extends Service {
         row.addView(digits);
 
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(-2, -2, type,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
         p.setFitInsetsTypes(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
         p.setFitInsetsIgnoringVisibility(true);
         p.gravity = Gravity.TOP | Gravity.RIGHT;
         p.x = dp(ui, 10);
         p.y = dp(ui, 6);
-        // Android applies touch-through opacity to the whole window, including its transparent corners.
-        p.alpha = Math.min(0.78f, getSystemService(InputManager.class).getMaximumObscuringOpacityForTouch());
+        row.setOnClickListener(v -> startActivity(TimerSettingsActivity.open(this)));
+        new OverlayPosition(row, windows, p);
         p.setTitle("カウントダウンの残り時間");
         windows.addView(row, p);
         pill = row;

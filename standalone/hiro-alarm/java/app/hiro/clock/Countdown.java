@@ -66,8 +66,8 @@ final class Countdown {
             AlarmManager.ELAPSED_REALTIME_WAKEUP, Math.max(SystemClock.elapsedRealtime(), deadline), op);
     }
 
-    private void cancel(Context c) {
-        PendingIntent op = PendingIntent.getForegroundService(c, 0, alarmIntent(c),
+    private void cancel(Context c, Intent intent) {
+        PendingIntent op = PendingIntent.getForegroundService(c, 0, intent,
             PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
         if (op != null) {
             c.getSystemService(AlarmManager.class).cancel(op);
@@ -78,7 +78,17 @@ final class Countdown {
     boolean start(Context c, long millis) {
         if (phase == PAUSED) millis = remaining;
         else if (phase != IDLE || millis < 1000 || millis > MAX_DURATION) return false;
-        if (phase == IDLE) duration = millis;
+        return scheduleRun(c, millis, phase == IDLE ? millis : duration);
+    }
+
+    boolean restart(Context c, long millis) {
+        if ((phase != RUNNING && phase != PAUSED) || millis < 1000 || millis > MAX_DURATION) return false;
+        return scheduleRun(c, millis, millis);
+    }
+
+    private boolean scheduleRun(Context c, long millis, long fullDuration) {
+        Intent previous = phase == RUNNING ? alarmIntent(c) : null;
+        duration = fullDuration;
         phase = RUNNING;
         remaining = millis;
         deadline = SystemClock.elapsedRealtime() + millis;
@@ -87,6 +97,7 @@ final class Countdown {
         generation++;
         schedule(c);
         save(c);
+        if (previous != null) cancel(c, previous);
         Timetable.notifyScreens(c,true);
         return true;
     }
@@ -98,7 +109,7 @@ final class Countdown {
         remaining = left;
         phase = PAUSED;
         save(c);
-        cancel(c);
+        cancel(c, alarmIntent(c));
         Timetable.notifyScreens(c,true);
     }
 
@@ -109,7 +120,7 @@ final class Countdown {
         phase = IDLE;
         remaining = duration;
         save(c);
-        if (scheduled) cancel(c);
+        if (scheduled) cancel(c, alarmIntent(c));
         Timetable.notifyScreens(c,true);
     }
 
@@ -122,7 +133,7 @@ final class Countdown {
         remaining = 0;
         ringing = now - late;
         save(c);
-        cancel(c);
+        cancel(c, alarmIntent(c));
         Timetable.notifyScreens(c,true);
         return true;
     }
