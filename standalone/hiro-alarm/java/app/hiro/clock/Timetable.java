@@ -83,7 +83,7 @@ final class Timetable {
         if(Countdown.ID.equals(a.id)){Countdown.read(c).dismiss(c,a.ringing);return;}
         Alarm live=load(c,a.id);
         if(live==null || live.ringing==0 || live.ringing!=a.ringing)return;
-        // An unanswered repeat gets one minute of sound within its five-minute slot.
+        // Keep an unanswered repeat on its original five-minute cadence.
         long last=live.snoozeNumber==0?now:live.ringing;
         scheduleSnooze(c,live,live.snoozeNumber+1,last+Alarm.SNOOZE_INTERVAL,now);
         changed(c);

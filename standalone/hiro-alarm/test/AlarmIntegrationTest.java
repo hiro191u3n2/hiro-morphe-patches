@@ -89,20 +89,20 @@ public class AlarmIntegrationTest {
             long due=stopped+300_000L*number;
             assertTrue(Timetable.fire(c,a.id,due,due));
             Alarm live=Timetable.load(c,a.id);
-            assertEquals(number,live.snoozeNumber);assertEquals(60_000,live.ringDuration());
-            Timetable.expire(c,live,due+60_230);
-            Timetable.expire(c,live,due+60_230);
+            assertEquals(number,live.snoozeNumber);assertEquals(180_000,live.ringDuration());
+            Timetable.expire(c,live,due+180_230);
+            Timetable.expire(c,live,due+180_230);
         }
         Alarm next=Timetable.load(c,a.id);
         assertTrue(next.enabled);assertEquals(0,next.snoozeNumber);
-        assertEquals(a.next(Instant.ofEpochMilli(stopped+3_060_230),ZoneId.systemDefault()),next.due);
+        assertEquals(a.next(Instant.ofEpochMilli(stopped+3_180_230),ZoneId.systemDefault()),next.due);
         assertTrue(Timetable.fire(c,a.id,next.due,next.due));
         assertTrue(Timetable.finish(c,a.id,next.due,false,next.due));
         assertEquals(1,Timetable.load(c,a.id).snoozeNumber);
     }
     @Test public void snoozeSurvivesRebootSkipsExpiredSlotsAndOffCancelsRemainder() throws Exception {
         Alarm a=alarm("");
-        long first=System.currentTimeMillis()-11*60_000;
+        long first=System.currentTimeMillis()-13*60_000;
         a.due=first;
         org.json.JSONObject previous=new org.json.JSONObject(a.encode());
         previous.remove("snoozeNumber");previous.put("snoozed",true);
@@ -119,12 +119,13 @@ public class AlarmIntegrationTest {
     }
     @Test public void snoozeTimeoutSilencesAudioAndKeepsNextExactAlarm(){
         Alarm a=Alarm.fresh();a.snoozeNumber=1;
-        a.due=System.currentTimeMillis()-59_000;
+        a.due=System.currentTimeMillis()-179_000;
         Timetable.store(c,a);start(a);
         assertNotNull(s.current);assertEquals(1,s.current.snoozeNumber);
         assertTrue(s.notification(true).extras.getString(Notification.EXTRA_TITLE).contains("1/10"));
         WakeAudio previous=s.sound;
-        advance(1100);
+        advance(600);assertSame(previous,s.sound);assertNotNull(s.current);
+        advance(500);
         assertNull(s.current);assertEquals(WakeAudio.Result.ENDED,previous.state);
         Alarm next=Timetable.load(c,a.id);assertEquals(2,next.snoozeNumber);assertEquals(a.due+300_000,next.due);
         assertEquals(next.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());

@@ -7,7 +7,7 @@ import org.json.*;
 final class Alarm {
     static final int SNOOZE_MINUTES = 5, SNOOZE_LIMIT = 10;
     static final long SNOOZE_INTERVAL = SNOOZE_MINUTES * 60_000L;
-    static final long SNOOZE_RING = 60_000L;
+    static final long SNOOZE_RING = 3 * 60_000L;
     final String id;
     // Zero for a normal occurrence, 1–10 for a scheduled or ringing snooze.
     int snoozeNumber;
