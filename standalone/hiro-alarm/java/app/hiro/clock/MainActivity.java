@@ -18,17 +18,12 @@ public final class MainActivity extends Page {
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
         RingService.registerAlarmChannel(this);
-        TimerNotifications.registerRunningChannel(this);
         countdown=new CountdownPanel(this,b==null?-1:b.getLong("timerDraft",-1));
     }
     @Override protected void onSaveInstanceState(Bundle b){
         super.onSaveInstanceState(b);b.putLong("timerDraft",countdown.draft());
     }
-    @Override protected void onResume(){super.onResume();if(RingService.instance==null)new AlarmVolume(this).restore();restoreTimerNotice();draw();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;}
-    private void restoreTimerNotice(){
-        Countdown timer=Countdown.read(this);
-        if(timer.phase==Countdown.RUNNING)TimerNotifications.updateRunning(this,timer);
-    }
+    @Override protected void onResume(){super.onResume();if(RingService.instance==null)new AlarmVolume(this).restore();CountdownOverlay.sync(this,Countdown.read(this));draw();registerReceiver(updates,new IntentFilter("app.hiro.clock.CHANGED"),RECEIVER_NOT_EXPORTED);registered=true;}
     @Override protected void onPause(){countdown.hide();if(registered){unregisterReceiver(updates);registered=false;}super.onPause();}
     void draw(){
         page(getString(R.string.app_name));
@@ -112,32 +107,8 @@ public final class MainActivity extends Page {
             button("Apple Musicの再生確認を許可",false,()->launchSettings(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         }
     }
-    void showGalaxyLiveSettings(){
-        new AlertDialog.Builder(this).setTitle("Galaxyのライブ通知")
-            .setMessage(TimerNotifications.promotionStatus(this))
-            .setPositiveButton("通知設定", (d,w)->openTimerNotifications())
-            .setNeutralButton("計測中の通知カテゴリ",(d,w)->openTimerChannel())
-            .setNegativeButton("閉じる",null).show();
-    }
-    void openTimerChannel(){
-        launchSettings(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-            .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()).putExtra(Settings.EXTRA_CHANNEL_ID,TimerNotifications.RUNNING_CHANNEL));
-    }
-    void openTimerNotifications(){
-        NotificationManager manager=getSystemService(NotificationManager.class);
-        if(manager.areNotificationsEnabled() && TimerNotifications.channelPreventsLiveUpdates(manager)){
-            openTimerChannel();
-            return;
-        }
-        if(Build.VERSION.SDK_INT>=36 && manager.areNotificationsEnabled()){
-            Intent live=new Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName());
-            try{startActivity(live);return;}catch(ActivityNotFoundException | SecurityException unavailable){}
-        }
-        launchSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));
-    }
     void launchSettings(Intent i){try{startActivity(i);}catch(ActivityNotFoundException | SecurityException e){message("端末の設定から許可してください");}}
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
-        super.onRequestPermissionsResult(code,permissions,results);restoreTimerNotice();draw();
+        super.onRequestPermissionsResult(code,permissions,results);draw();
     }
 }

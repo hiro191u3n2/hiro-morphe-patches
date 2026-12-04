@@ -40,7 +40,7 @@ final class Countdown {
             .putLong("remaining", remaining).putLong("deadline", deadline)
             .putLong("wallDeadline", wallDeadline).putLong("generation", generation)
             .putLong("ringing", ringing).putInt("boot", boot).commit();
-        TimerNotifications.updateRunning(c, this);
+        CountdownOverlay.sync(c, this);
     }
 
     static String format(long millis) {

@@ -1025,14 +1025,6 @@ public class AlarmIntegrationTest {
     private Notification timerNotice(int id){
         return Shadows.shadowOf(c.getSystemService(NotificationManager.class)).getNotification(id);
     }
-    @Test public void oneUiCanDiscoverLiveTimerSupportBeforeTheFirstCountdown() throws Exception{
-        var screen=Robolectric.buildActivity(MainActivity.class).setup();
-        var app=c.getPackageManager().getApplicationInfo(c.getPackageName(),PackageManager.GET_META_DATA);
-        assertTrue(app.metaData!=null && app.metaData.getBoolean("com.samsung.android.support.ongoing_activity"));
-        assertNotNull(c.getSystemService(NotificationManager.class).getNotificationChannel(TimerNotifications.RUNNING_CHANNEL));
-        assertNull(timerNotice(TimerNotifications.RUNNING_ID));
-        screen.pause().stop().destroy();
-    }
     @Test public void lockedAppleCanFinishBufferingPastEightSeconds(){
         screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
         start(pinned());setState(player,PlaybackState.STATE_BUFFERING);advance(11500);
@@ -1059,34 +1051,13 @@ public class AlarmIntegrationTest {
         start(pinned());advance(5800);
         assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
     }
-    @Test public void runningNoticeCountsDownToTheRealDeadlineAcrossPauseResumeAndReset(){
-        Countdown timer=Countdown.read(c);timer.start(c,45000);
-        Notification running=timerNotice(TimerNotifications.RUNNING_ID);
-        assertEquals(TimerNotifications.RUNNING_CHANNEL,running.getChannelId());
-        assertEquals(timer.wallDeadline,running.when);
-        assertTrue(running.extras.getBoolean(Notification.EXTRA_SHOW_WHEN));
-        assertTrue(running.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER));
-        assertTrue(running.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN));
-        assertTrue(running.extras.getBoolean("android.requestPromotedOngoing"));
-        assertTrue((running.flags&Notification.FLAG_ONGOING_EVENT)!=0);
-        assertEquals(NotificationManager.IMPORTANCE_LOW,c.getSystemService(NotificationManager.class)
-            .getNotificationChannel(running.getChannelId()).getImportance());
-        assertNull(running.fullScreenIntent);assertNotNull(running.contentIntent);
-        advance(5000);assertEquals(running.when,timerNotice(TimerNotifications.RUNNING_ID).when);
-        timer.pause(c);assertNull(timerNotice(TimerNotifications.RUNNING_ID));
-        advance(12000);timer.start(c,0);
-        assertEquals(timer.wallDeadline,timerNotice(TimerNotifications.RUNNING_ID).when);
-        assertEquals(40000,timer.left());
-        timer.reset(c);assertNull(timerNotice(TimerNotifications.RUNNING_ID));
-    }
-
     @Test public void unlockedTimerPopsUpWithDirectStopAndLeavesCurrentScreenInPlace(){
         var screen=Robolectric.buildActivity(MainActivity.class).setup();screen.windowFocusChanged(true);
         Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
         Shadows.shadowOf(c.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
         Countdown timer=Countdown.read(c);timer.start(c,2000);advance(2000);
         s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(timer.alarmIntent(c),0,1);
-        assertNull(timerNotice(TimerNotifications.RUNNING_ID));
+        assertNull(timerNotice(TimerNotifications.OVERLAY_ID));
         Notification done=timerNotice(TimerNotifications.FINISHED_ID);
         assertEquals(TimerNotifications.FINISHED_CHANNEL,done.getChannelId());
         NotificationChannel channel=c.getSystemService(NotificationManager.class).getNotificationChannel(done.getChannelId());
@@ -1150,7 +1121,7 @@ public class AlarmIntegrationTest {
         timer=Countdown.read(c);timer.wallDeadline=System.currentTimeMillis()+42000;
         timer.reconcile(c,Intent.ACTION_LOCKED_BOOT_COMPLETED);
         assertEquals(42000,Countdown.read(c).left());
-        assertEquals(timer.wallDeadline,timerNotice(TimerNotifications.RUNNING_ID).when);
+        assertEquals(timer.wallDeadline,Countdown.read(c).wallDeadline);
         Countdown.read(c).reconcile(c,Intent.ACTION_BOOT_COMPLETED);assertEquals(42000,Countdown.read(c).left());
         assertEquals(1,Shadows.shadowOf(c.getSystemService(AlarmManager.class)).getScheduledAlarms().size());
     }

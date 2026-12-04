@@ -4,6 +4,8 @@ set -euo pipefail
 out=${1:-build}
 src=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$out"/{classes,gen,dex}
+# Remove obsolete bytecode when rebuilding in the same output directory.
+find "$out/classes" -type f -name '*.class' -delete
 "$AAPT2" compile --dir "$src/res" -o "$out/resources.zip"
 "$AAPT2" link --manifest "$src/AndroidManifest.xml" -I "$ANDROID_JAR" -o "$out/resources.apk" --java "$out/gen" "$out/resources.zip"
 java -m jdk.compiler/com.sun.tools.javac.Main -source 11 -target 11 -encoding UTF-8 -cp "$ANDROID_JAR" -d "$out/classes" $(find "$src/java" "$out/gen" -type f -name '*.java')

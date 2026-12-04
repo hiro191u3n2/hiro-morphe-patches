@@ -20,6 +20,7 @@ final class CountdownPanel {
     Countdown timer;
     NumberPicker hours, minutes, seconds;
     private TextView remaining;
+    private android.widget.Switch overlayToggle;
     private long draft;
     private boolean visible, requestedFire;
     private final Runnable tick = this::tick;
@@ -39,6 +40,7 @@ final class CountdownPanel {
         page.body.addView(card, -1, -2);
         visible = true;
         refresh(false);
+        overlayToggle.setChecked(CountdownOverlay.enabled(page));
     }
 
     void hide() {
@@ -68,21 +70,22 @@ final class CountdownPanel {
         TextView heading = page.label("カウントダウン", 19, Page.WHITE);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         card.addView(heading);
-        String settings = android.os.Build.VERSION.SDK_INT >= 36 ? "残り時間のライブ通知を許可" : "残り時間の通知設定";
-        card.addView(page.actionButton(settings, false, page::openTimerNotifications), -1, -2);
-        if (TimerNotifications.galaxyLiveSettings()) {
-            card.addView(page.actionButton("Galaxyのライブ通知を確認", false, page::showGalaxyLiveSettings), -1, -2);
-            android.widget.Switch icon = new android.widget.Switch(page);
-            icon.setText("通知アイコンに残り分数を表示");
-            icon.setTextColor(Page.WHITE);
-            icon.setMinHeight(page.dp(48));
-            icon.setChecked(TimerStatusIcon.enabled(page));
-            icon.setOnCheckedChangeListener((v, checked) -> {
-                Timetable.prefs(page).edit().putBoolean(TimerStatusIcon.PREFERENCE, checked).apply();
-                TimerNotifications.updateRunning(page, Countdown.read(page));
-            });
-            card.addView(icon, -1, -2);
-        }
+        overlayToggle = new android.widget.Switch(page);
+        overlayToggle.setText("残り時間を右上に表示");
+        overlayToggle.setTextColor(Page.WHITE);
+        overlayToggle.setMinHeight(page.dp(48));
+        overlayToggle.setChecked(CountdownOverlay.enabled(page));
+        overlayToggle.setOnClickListener(v -> {
+            boolean show = overlayToggle.isChecked();
+            Timetable.prefs(page).edit().putBoolean(CountdownOverlay.PREFERENCE, show).apply();
+            if (show && !android.provider.Settings.canDrawOverlays(page)) {
+                page.launchSettings(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:" + page.getPackageName())));
+            }
+            overlayToggle.setChecked(CountdownOverlay.enabled(page));
+            CountdownOverlay.sync(page, Countdown.read(page));
+        });
+        card.addView(overlayToggle, -1, -2);
         if (timer.phase == Countdown.IDLE) {
             showPicker(draft >= 0 ? draft : timer.duration);
         } else {
