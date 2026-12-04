@@ -9,9 +9,14 @@ public final class RingService extends Service {
     static final String CHANNEL="wake_v1";
     static final String RETRY_MUSIC="app.hiro.clock.RETRY_MUSIC";
     static final int NOTICE=730;
+    static final String WAKE_PANEL="screenOffAlarmControls";
     static final String OVER_APPS="musicAlarmScreenOverApps";
     static boolean showOverApps(Context c){
         return Timetable.prefs(c).getBoolean(OVER_APPS,false) && android.provider.Settings.canDrawOverlays(c);
+    }
+    static boolean useWakePanel(Context c){
+        boolean enabled=Timetable.prefs(c).getBoolean(WAKE_PANEL,true);
+        return enabled && android.provider.Settings.canDrawOverlays(c);
     }
     static RingService instance;
     Alarm current;
@@ -120,6 +125,10 @@ public final class RingService extends Service {
         return Timetable.identity(c,RingActivity.class,"ring",alarm.id,alarm.ringing)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
     }
+    // MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS is public from API 36. Compile SDK 35.
+    static int fullScreenStartMode(int sdk){
+        return sdk>=36?3:ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;
+    }
     Notification notification(boolean show){
         if(Countdown.ID.equals(current.id))return TimerNotifications.finished(this,current);
         PendingIntent open=PendingIntent.getActivity(this,0,ringIntent(this,current),Timetable.FLAGS);
@@ -139,7 +148,7 @@ public final class RingService extends Service {
         }
         // Scope the Android 15+ creator opt-in to the system's immutable alarm-screen intent.
         Bundle options=Build.VERSION.SDK_INT>=35?ActivityOptions.makeBasic()
-                .setPendingIntentCreatorBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                .setPendingIntentCreatorBackgroundActivityStartMode(fullScreenStartMode(Build.VERSION.SDK_INT))
                 .toBundle():null;
         PendingIntent fullScreen=PendingIntent.getActivity(this,1,ringIntent(this,current),Timetable.FLAGS,options);
         n.setFullScreenIntent(fullScreen,true);

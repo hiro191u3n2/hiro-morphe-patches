@@ -1483,4 +1483,95 @@ public class AlarmIntegrationTest {
         assertNull(timerNotice(RingService.RETRIED_NOTICE));
         assertNull(Shadows.shadowOf(s).getNextStartedActivity());
     }
+
+    private android.view.View wakePanel(){
+        for(android.view.View view:android.view.inspector.WindowInspector.getGlobalWindowViews()){
+            android.view.ViewGroup.LayoutParams layout=view.getLayoutParams();
+            if(layout instanceof android.view.WindowManager.LayoutParams &&
+                ((android.view.WindowManager.LayoutParams)layout).type==android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+                return view;
+        }
+        return null;
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void sleepingAlarmAttachesActionableWakeWindowWithoutTakingOverUnlockedApps(){
+        grantAlarmPresentation();Timetable.prefs(c).edit().putBoolean(RingService.OVER_APPS,false)
+                .putBoolean(RingService.WAKE_PANEL,true).commit();
+        Alarm a=pinned();start(a);WakeAudio playing=s.sound;advance(1900);
+        android.view.View controls=wakePanel();assertNotNull(controls);assertSame(playing,s.sound);
+        var params=(android.view.WindowManager.LayoutParams)controls.getLayoutParams();
+        assertTrue((params.flags & android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)!=0);
+        assertTrue((params.flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)!=0);
+        assertTrue((params.flags & android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)!=0);
+        java.util.ArrayList<android.view.View> matches=new java.util.ArrayList<>();
+        controls.findViewsWithText(matches,"5分スヌーズ",android.view.View.FIND_VIEWS_WITH_TEXT);
+        assertTrue(matches.stream().anyMatch(v->v instanceof android.widget.Button && v.performClick()));
+        assertNull(wakePanel());assertNull(s.current);assertTrue(Timetable.load(c,a.id).snoozed);
+        assertTrue(wakeResult().contains("補助画面でスヌーズの操作を確認"));
+        advance(8100);assertNull(Shadows.shadowOf(s).getNextStartedActivity());assertNull(wakePanel());
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void focusedAlarmReplacesTemporaryPanelAndManualScreenOffEndsIt(){
+        grantAlarmPresentation();start(alarm(""));advance(1900);assertNotNull(wakePanel());
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        var controls=openRing();assertNull(wakePanel());
+        assertTrue(wakeResult().contains("補助画面から点灯を要求"));
+        assertTrue(wakeResult().contains("停止ボタンの表示を確認"));
+        controls.pause().stop().destroy();s.finishAlarm(false);
+        screenOff();start(alarm(""));advance(1900);assertNotNull(wakePanel());
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        c.sendBroadcast(new Intent(Intent.ACTION_SCREEN_ON));advance(100);
+        screenOff();c.sendBroadcast(new Intent(Intent.ACTION_SCREEN_OFF));advance(100);
+        assertNull(wakePanel());advance(8100);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void wakePanelHonorsPermissionsAndDismissesWhenNeitherRouteLightsTheDisplay(){
+        grantAlarmPresentation();AlarmNotificationManager.fullscreen=false;
+        start(alarm(""));advance(2400);assertNull(wakePanel());s.finishAlarm(false);
+        AlarmNotificationManager.fullscreen=true;
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false);
+        start(alarm(""));advance(2400);assertNull(wakePanel());s.finishAlarm(false);
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true);
+        start(alarm(""));advance(2400);assertNotNull(wakePanel());
+        advance(6500);assertNull(wakePanel());assertNotNull(s.current);
+    }
+
+    @Test public void wakePanelPermissionCanBeEnabledSeparateFromForegroundMusic(){
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false);
+        var list=Robolectric.buildActivity(MainActivity.class).setup();
+        java.util.ArrayList<android.view.View> widgets=new java.util.ArrayList<>();
+        list.get().body.findViewsWithText(widgets,"画面オフ時の点灯を補助",android.view.View.FIND_VIEWS_WITH_TEXT);
+        android.widget.Switch toggle=(android.widget.Switch)widgets.stream()
+                .filter(v->v instanceof android.widget.Switch).findFirst().get();
+        toggle.setChecked(true);
+        assertEquals(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Shadows.shadowOf(list.get()).getNextStartedActivity().getAction());
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true);
+        assertTrue(RingService.useWakePanel(c));assertFalse(RingService.showOverApps(c));
+        toggle.setChecked(false);assertFalse(RingService.useWakePanel(c));
+        list.pause().stop().destroy();
+    }
+
+    @Test public void fullscreenIntentSelectsVersionAppropriateCreatorMode(){
+        assertEquals(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,RingService.fullScreenStartMode(35));
+        assertEquals(3,RingService.fullScreenStartMode(36));assertEquals(3,RingService.fullScreenStartMode(37));
+    }
+
+    @Test @Config(shadows=AlarmNotificationManager.class)
+    public void screenOffHelperDefaultsToExistingGrantAndNeverOpensOnAnUnlockedHome(){
+        grantAlarmPresentation();Timetable.prefs(c).edit().putBoolean(RingService.OVER_APPS,false).commit();
+        assertTrue(RingService.useWakePanel(c));start(alarm(""));advance(1900);assertNotNull(wakePanel());
+        android.view.View previous=wakePanel();
+        java.util.ArrayList<android.view.View> buttons=new java.util.ArrayList<>();
+        previous.findViewsWithText(buttons,"停止",android.view.View.FIND_VIEWS_WITH_TEXT);
+        assertTrue(buttons.stream().anyMatch(v->v instanceof android.widget.Button && v.performClick()));
+        assertNull(wakePanel());assertNull(s.current);assertTrue(wakeResult().contains("補助画面で停止の操作を確認"));
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
+        Shadows.shadowOf(c.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
+        start(alarm(""));advance(8100);
+        assertNull(wakePanel());assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+    }
 }

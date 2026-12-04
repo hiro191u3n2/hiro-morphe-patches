@@ -26,6 +26,7 @@ final class AlarmScreenWake {
     private String requests = "全画面通知を送信";
     private boolean watching;
     private boolean sawScreenOn;
+    private AlarmWakePanel panel;
 
     AlarmScreenWake(RingService service, Alarm alarm) {
         this.service = service;
@@ -58,7 +59,7 @@ final class AlarmScreenWake {
     private final BroadcastReceiver displayChanges = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent intent) {
             if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
-                sawScreenOn = true;
+                if (!asleep(service)) sawScreenOn = true;
                 confirmVisible();
             } else if (sawScreenOn) {
                 finish("点灯後に画面がオフになったため、再表示を終了");
@@ -132,12 +133,28 @@ final class AlarmScreenWake {
         } catch (RuntimeException failure) {
             requests += " → 通知再送に失敗（" + failure.getClass().getSimpleName() + "）";
         }
+        if (asleep(service) && RingService.useWakePanel(service) && visualAlertAllowed()) {
+            try {
+                panel = AlarmWakePanel.show(service, alarm, this::onPanelAction);
+                requests += panel != null ? " → 補助画面から点灯を要求" : " → 点灯先の画面なし";
+            } catch (RuntimeException failure) {
+                requests += " → 補助画面を開けず（" + failure.getClass().getSimpleName() + "）";
+            }
+        }
+    }
+
+    private void onPanelAction(boolean snooze) {
+        if (!watching || !RingService.active(alarm.id, alarm.ringing)) return;
+        finish(snooze ? "補助画面でスヌーズの操作を確認" : "補助画面で停止の操作を確認");
+        service.finishAlarm(snooze);
     }
 
     private final Runnable retryActivity = this::requestActivity;
     private void requestActivity() {
-        if (!needsRetry() || !RingService.showOverApps(service) ||
-                manager.getCurrentInterruptionFilter() != NotificationManager.INTERRUPTION_FILTER_ALL) return;
+        if (!needsRetry() || !visualAlertAllowed()) return;
+        boolean locked = service.getSystemService(KeyguardManager.class).isKeyguardLocked();
+        boolean canUsePanel = panel != null && RingService.useWakePanel(service) && (asleep(service) || locked);
+        if (!RingService.showOverApps(service) && !canUsePanel) return;
         try {
             service.startActivity(RingService.ringIntent(service, alarm));
             requests += " → 停止画面の起動を要求";
@@ -146,9 +163,24 @@ final class AlarmScreenWake {
         }
     }
 
-    private final Runnable deadline = () -> {
-        if (needsRetry()) finish("7.5秒以内に停止画面の表示を確認できず");
-    };
+    private boolean visualAlertAllowed() {
+        if (manager.getCurrentInterruptionFilter() == NotificationManager.INTERRUPTION_FILTER_ALL) return true;
+        android.service.notification.StatusBarNotification notice = postedAlarm();
+        return notice != null && PlaybackAccess.allowsAlarmScreen(notice.getKey());
+    }
+
+    private final Runnable deadline = this::checkDeadline;
+    private void checkDeadline() {
+        if (!needsRetry()) return;
+        if (panel == null || asleep(service)) {
+            finish("7.5秒以内に停止画面の表示を確認できず");
+        } else {
+            save("点灯を確認。補助画面の停止操作を待機");
+            service.flushMusicNotice();
+            service.handler.postDelayed(closePanel, 22_500);
+        }
+    }
+    private final Runnable closePanel = () -> finish("停止画面のフォーカスを確認できず、補助画面を終了");
 
     void finish(String result) {
         if (!watching) return;
@@ -157,20 +189,28 @@ final class AlarmScreenWake {
         service.handler.removeCallbacks(retryNotification);
         service.handler.removeCallbacks(retryActivity);
         service.handler.removeCallbacks(deadline);
+        service.handler.removeCallbacks(closePanel);
+        if (panel != null) {
+            panel.close();
+            panel = null;
+        }
         save(result);
         service.flushMusicNotice();
     }
 
-    private String postedNotification() {
+    private android.service.notification.StatusBarNotification postedAlarm() {
         try {
             for (android.service.notification.StatusBarNotification entry : manager.getActiveNotifications()) {
-                if (entry.getId() == RingService.NOTICE || entry.getId() == RingService.RETRIED_NOTICE)
-                    return entry.getNotification().fullScreenIntent == null ? "全画面指定なし" : "全画面指定あり";
+                if (entry.getId() == RingService.NOTICE || entry.getId() == RingService.RETRIED_NOTICE) return entry;
             }
-            return "通知を確認できず";
-        } catch (RuntimeException unavailable) {
-            return "取得できず";
-        }
+        } catch (RuntimeException unavailable) {}
+        return null;
+    }
+
+    private String postedNotification() {
+        android.service.notification.StatusBarNotification entry = postedAlarm();
+        if (entry == null) return "通知を確認できず";
+        return entry.getNotification().fullScreenIntent == null ? "全画面指定なし" : "全画面指定あり";
     }
 
     private String interruptionMode() {
@@ -187,6 +227,7 @@ final class AlarmScreenWake {
         String text = timestamp + "\n" + result + "\n\n鳴り始め　" + initialDisplay +
                 "\n確認時　" + displayDescription() + "\n" + requests +
                 "\nシステムの通知　" + postedNotification() + "\n通知モード　" + interruptionMode() +
+                "\n画面オフ時の点灯補助　" + (RingService.useWakePanel(service) ? "オン" : "オフ") +
                 "\nアプリの上に表示　" + (RingService.showOverApps(service) ? "オン" : "オフ");
         Timetable.prefs(service).edit().putString(RESULT, text).apply();
     }

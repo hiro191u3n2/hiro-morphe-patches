@@ -70,6 +70,17 @@ public final class MainActivity extends Page {
             sw.setMinHeight(dp(48));sw.setOnCheckedChangeListener((v,on)->{a.enabled=on;Timetable.save(this,a);});row.addView(sw);space(8);
         }
         button("＋  アラームを追加",true,()->startActivity(new Intent(this,Editor.class)));
+        Switch wakePanel=new Switch(this);
+        wakePanel.setText("画面オフ時の点灯を補助");
+        wakePanel.setTextColor(WHITE);wakePanel.setMinHeight(dp(48));
+        wakePanel.setChecked(RingService.useWakePanel(this));
+        wakePanel.setOnCheckedChangeListener((v,on)->{
+            Timetable.prefs(this).edit().putBoolean(RingService.WAKE_PANEL,on).apply();
+            if(on && !Settings.canDrawOverlays(this))
+                launchSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));
+        });
+        body.addView(wakePanel,-1,-2);
+        note("全画面通知で画面が点かないときに「他のアプリの上に表示」の許可で停止ボタンを出します。");
         if(alarms.stream().anyMatch(a->!a.playlist.isEmpty())){
             Switch foreground=new Switch(this);
             foreground.setText("他のアプリ使用中もアラーム画面を開く");

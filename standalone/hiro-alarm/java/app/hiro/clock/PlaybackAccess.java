@@ -42,6 +42,19 @@ public final class PlaybackAccess extends NotificationListenerService {
     @Override public void onDestroy(){clear();super.onDestroy();}
     private void clear(){if(listener==this)listener=null;players.clear();}
 
+    // Check only this app's alarm notification when a focus mode may suppress its visual alert.
+    static boolean allowsAlarmScreen(String key){
+        if(listener==null)return false;
+        try{
+            Ranking ranking=new Ranking();
+            return listener.getCurrentRanking().getRanking(key,ranking) && ranking.matchesInterruptionFilter() &&
+                    ranking.getImportance()>=android.app.NotificationManager.IMPORTANCE_HIGH &&
+                    (ranking.getSuppressedVisualEffects() &
+                    (android.app.NotificationManager.Policy.SUPPRESSED_EFFECT_FULL_SCREEN_INTENT |
+                     android.app.NotificationManager.Policy.SUPPRESSED_EFFECT_SCREEN_OFF))==0;
+        }catch(RuntimeException unavailable){return false;}
+    }
+
     static MediaController player(){
         if(listener==null)return null;
         MediaController selected=null;
