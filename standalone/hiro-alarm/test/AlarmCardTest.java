@@ -64,13 +64,10 @@ public class AlarmCardTest {
             assertEquals("07:30",time.getText().toString());
             assertEquals(enabled?"オン":"オフ",state.getText().toString());
             assertEquals(enabled?0xffffffff:0xffd1d3d5,time.getCurrentTextColor());
-            assertTrue(remaining.isCountDown());
+
             assertEquals(enabled?View.VISIBLE:View.GONE,remaining.getVisibility());
-            assertEquals(enabled?delay:0,remaining.getBase()-android.os.SystemClock.elapsedRealtime(),10);
-            if(enabled){
-                assertEquals("あと %1$s",remaining.getFormat());
-                remaining.setText("あと 167:59:59"); // Largest weekly value in the smallest host.
-            }
+            assertEquals(enabled?"あと 168時間":"",remaining.getText().toString());
+            if(enabled)remaining.setText("あと 167時間59分"); // Longest weekly label in the smallest host.
             View toggleArea=v.findViewById(res.getIdentifier("hiro_alarm_toggle","id",pkg));
             assertTrue(toggleArea.hasOnClickListeners());
             View thumb=v.findViewById(res.getIdentifier("hiro_alarm_thumb","id",pkg));
@@ -94,7 +91,7 @@ public class AlarmCardTest {
                 float inkCenter=digits.top+time.getBaseline()+ink.exactCenterY();
                 assertEquals("switch and visible digits",inkCenter,track.exactCenterY(),Math.max(2*d,time.getTextSize()*0.09f));
                 if(enabled){
-                    assertTrue("remaining time fits "+size[0],remaining.getPaint().measureText(remaining.getText().toString())<=clock.width()+1);
+                    assertTrue("remaining time fits "+size[0]+" width="+clock.width()+" ink="+remaining.getPaint().measureText(remaining.getText().toString()),remaining.getPaint().measureText(remaining.getText().toString())<=clock.width()+1);
                     assertTrue("separate primary and secondary rows",digits.bottom<=clock.top+1);
                 }
                 assertTrue("label within card",label.bottom<=h && label.height()>0);

@@ -16,7 +16,7 @@ public final class WidgetSetup extends Page {
     void select(String id){
         if(Timetable.load(this,id)==null)return;
         Timetable.prefs(this).edit().putString(AlarmWidget.key(widget),id).commit();
-        AlarmWidget.update(this,getSystemService(AppWidgetManager.class),widget);
+        AlarmWidget.updateWidgets(this,getSystemService(AppWidgetManager.class),new int[]{widget});
         setResult(RESULT_OK,new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,widget));finish();
     }
     @Override protected void onActivityResult(int req,int result,Intent data){

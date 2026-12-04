@@ -4,7 +4,6 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.res.Resources;
 import android.widget.RemoteViews;
-import android.os.SystemClock;
 import android.view.View;
 import java.util.Locale;
 
@@ -18,6 +17,11 @@ public final class AlarmCard {
 
     public static RemoteViews display(Context context, int hour, int minute, boolean enabled, long due,
                                      PendingIntent edit, PendingIntent toggle) {
+        return withMinutes(context, hour, minute, enabled, minutesLeft(enabled, due, System.currentTimeMillis()), edit, toggle);
+    }
+
+    static RemoteViews withMinutes(Context context, int hour, int minute, boolean enabled, long minutes,
+                                   PendingIntent edit, PendingIntent toggle) {
         if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
             throw new IllegalArgumentException("アラーム時刻が範囲外です");
         }
@@ -31,14 +35,7 @@ public final class AlarmCard {
         String label = res.getString(id(res, pkg, "string", enabled ? "hiro_clock_on" : "hiro_clock_off"));
         views.setTextViewText(time, String.format(Locale.ROOT, "%02d:%02d", hour, minute));
         views.setTextColor(time, enabled ? 0xffffffff : 0xffd1d3d5);
-        int counter = id(res, pkg, "id", "hiro_alarm_remaining");
-        long until = due - System.currentTimeMillis();
-        boolean scheduled = enabled && until > 0;
-        long base = SystemClock.elapsedRealtime() + (scheduled ? until : 0);
-        String format = res.getString(id(res, pkg, "string", "hiro_clock_remaining_format"));
-        views.setChronometerCountDown(counter, true);
-        views.setChronometer(counter, base, format, scheduled);
-        views.setViewVisibility(counter, scheduled ? View.VISIBLE : View.GONE);
+        setRemaining(context, views, minutes);
         views.setTextViewText(state, label);
         views.setTextColor(state, enabled ? 0xff00d9b2 : 0xffc3c8d0);
         views.setImageViewResource(id(res, pkg, "id", "hiro_alarm_thumb"),
@@ -47,6 +44,27 @@ public final class AlarmCard {
         views.setOnClickPendingIntent(card, edit);
         views.setOnClickPendingIntent(button, toggle);
         return views;
+    }
+
+    static long minutesLeft(boolean enabled, long due, long now) {
+        return enabled && due > now ? 1 + (due - now - 1) / 60000 : 0;
+    }
+
+    static void setRemaining(Context context, RemoteViews views, long minutes) {
+        Resources res = context.getResources();
+        String pkg = context.getPackageName();
+        int counter = id(res, pkg, "id", "hiro_alarm_remaining");
+        // Stop the previous version's ticking Chronometer even when a launcher reuses its views.
+        views.setBoolean(counter, "setStarted", false);
+        String text = "";
+        if (minutes > 0) {
+            long hours = minutes / 60, rest = minutes % 60;
+            String duration = hours == 0 ? minutes + "分" :
+                hours + "時間" + (rest == 0 ? "" : rest + "分");
+            text = res.getString(id(res, pkg, "string", "hiro_clock_remaining_format"), duration);
+        }
+        views.setTextViewText(counter, text);
+        views.setViewVisibility(counter, minutes > 0 ? View.VISIBLE : View.GONE);
     }
 
     private static int id(Resources res, String pkg, String type, String name) {

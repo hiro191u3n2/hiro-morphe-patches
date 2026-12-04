@@ -689,6 +689,44 @@ public class AlarmIntegrationTest {
         editorButton(screen.get(),"保存").performClick();
         assertEquals("11:01",Timetable.load(c,a.id).time());
     }
+    void screenOff(){
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(false);
+        Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsDeviceIdleMode(true);
+        Shadows.shadowOf(c.getSystemService(KeyguardManager.class)).setKeyguardLocked(true);
+    }
+
+    @Test public void screenOffPlayingMetadataWithoutMediaOutputActuallyRingsLocally(){
+        screenOff();
+        AudioManager audio=c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_ALARM,2,0);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC,4,0);
+        MediaController player=apple(PlaybackState.STATE_PAUSED);start(pinned());
+        meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);
+        Shadows.shadowOf(audio).setIsMusicActive(false);
+        advance(10500);
+        assertEquals(WakeAudio.Result.TONE,s.sound.state);
+        assertNotNull(s.sound.tone);assertTrue(s.sound.tone.isPlaying());
+        assertEquals(AudioAttributes.USAGE_ALARM,Shadows.shadowOf(s.sound.tone).getAudioAttributes().getUsage());
+        assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_ALARM),audio.getStreamVolume(AudioManager.STREAM_ALARM));
+        s.finishAlarm(false);assertEquals(2,audio.getStreamVolume(AudioManager.STREAM_ALARM));
+        assertEquals(4,audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+    }
+
+    @Test public void screenOffSilentSessionRecoversTheSelectedSongWithoutOpeningApple(){
+        screenOff();MediaController player=apple(PlaybackState.STATE_PAUSED);
+        var audio=Shadows.shadowOf(c.getSystemService(AudioManager.class));
+        start(pinned());meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);
+        MockTransport.onMediaId=()->{
+            if("track1".equals(MockTransport.lastId)){
+                assertEquals(0,MockTransport.volumeAtDispatch);audio.setIsMusicActive(true);
+            }
+        };
+        advance(11000);
+        assertTrue(c.getSystemService(AudioManager.class).isMusicActive());
+        assertEquals(WakeAudio.Result.MUSIC,s.sound.state);assertNull(s.sound.tone);
+        assertNull(Shadows.shadowOf(s).getNextStartedActivity());
+    }
+
     @Test public void widgetUsesItsOwnNextOccurrenceIncludingSnoozeAndHidesOffOrMissing(){
         AppWidgetManager manager=AppWidgetManager.getInstance(c);
         var host=Shadows.shadowOf(manager);
@@ -699,7 +737,7 @@ public class AlarmIntegrationTest {
         AlarmWidget.update(c,manager,w);
         android.widget.Chronometer counter=host.getViewFor(w).findViewById(R.id.hiro_alarm_remaining);
         assertNotNull(counter);assertEquals(android.view.View.VISIBLE,counter.getVisibility());
-        assertEquals(a.due-System.currentTimeMillis(),counter.getBase()-SystemClock.elapsedRealtime(),500);
+        assertEquals("あと 24時間2分",counter.getText().toString());
         a.enabled=false;Timetable.save(c,a);
         counter=host.getViewFor(w).findViewById(R.id.hiro_alarm_remaining);
         assertEquals(android.view.View.GONE,counter.getVisibility());
@@ -710,25 +748,68 @@ public class AlarmIntegrationTest {
         assertTrue(Timetable.finish(c,a.id,a.due,true,System.currentTimeMillis()));
         counter=host.getViewFor(w).findViewById(R.id.hiro_alarm_remaining);
         assertEquals(android.view.View.VISIBLE,counter.getVisibility());
-        assertEquals(300000,counter.getBase()-SystemClock.elapsedRealtime(),500);
+        assertEquals("あと 5分",counter.getText().toString());
         Timetable.delete(c,Timetable.load(c,a.id));assertNull(host.getViewFor(w).findViewById(R.id.hiro_alarm_remaining));
     }
-    @Test public void widgetCountdownTicksInTheHostAndStopsWhenAlarmHasNoDueTime(){
+    @Test public void widgetCountsInWholeMinutesAndStopsOldHostSecondTicks(){
         Activity host=Robolectric.buildActivity(Activity.class).setup().windowFocusChanged(true).get();
-        android.widget.FrameLayout parent=new android.widget.FrameLayout(host);
-        host.setContentView(parent);
-        long due=System.currentTimeMillis()+125000;
-        android.widget.RemoteViews rv=AlarmCard.display(c,7,30,true,due,null,null);
-        android.view.View view=rv.apply(c,parent);parent.addView(view);
-        var label=(android.widget.Chronometer)view.findViewById(R.id.hiro_alarm_remaining);
+        android.widget.FrameLayout parent=new android.widget.FrameLayout(host);host.setContentView(parent);
+        android.widget.RemoteViews old=new android.widget.RemoteViews(c.getPackageName(),R.layout.hiro_alarm_widget);
+        old.setChronometerCountDown(R.id.hiro_alarm_remaining,true);
+        old.setChronometer(R.id.hiro_alarm_remaining,SystemClock.elapsedRealtime()+125000,"あと %s",true);
+        old.setViewVisibility(R.id.hiro_alarm_remaining,android.view.View.VISIBLE);
+        android.view.View view=old.apply(c,parent);parent.addView(view);
         parent.dispatchWindowVisibilityChanged(android.view.View.VISIBLE);
-        assertTrue(label.isShown());assertTrue(label.isAttachedToWindow());
-        advance(1100);String first=label.getText().toString();assertTrue(first,first.startsWith("あと "));
-        advance(2000);assertNotEquals(first,label.getText().toString());
-        for(long expired:new long[]{0,System.currentTimeMillis()-1000}){
+        android.widget.Chronometer label=view.findViewById(R.id.hiro_alarm_remaining);
+        long now=System.currentTimeMillis();
+        AlarmCard.display(c,7,30,true,now+125000,null,null).reapply(c,view);
+        assertEquals("あと 3分",label.getText().toString());advance(2200);
+        assertEquals("あと 3分",label.getText().toString());
+        android.widget.RemoteViews partial=new android.widget.RemoteViews(c.getPackageName(),R.layout.hiro_alarm_widget);
+        AlarmCard.setRemaining(c,partial,2);partial.reapply(c,view);
+        assertEquals("あと 2分",label.getText().toString());
+        assertEquals(1,AlarmCard.minutesLeft(true,now+1,now));
+        assertEquals(1,AlarmCard.minutesLeft(true,now+60000,now));
+        assertEquals(2,AlarmCard.minutesLeft(true,now+60001,now));
+        for(long expired:new long[]{0,now-1000}){
             AlarmCard.display(c,7,30,true,expired,null,null).reapply(c,view);
             assertEquals(android.view.View.GONE,label.getVisibility());
         }
+    }
+
+    @Test public void widgetsShareOneNonWakeupMinuteAlarmSeparateFromTheRingingAlarms(){
+        Alarm a=Alarm.fresh(),b=Alarm.fresh();a.due=now+155000;b.due=now+195000;
+        Timetable.install(c,a);Timetable.install(c,b);
+        AppWidgetManager manager=AppWidgetManager.getInstance(c);
+        int[] ids=Shadows.shadowOf(manager).createWidgets(AlarmWidget.class,R.layout.widget_empty,2);
+        Timetable.prefs(c).edit().putString(AlarmWidget.key(ids[0]),a.id).putString(AlarmWidget.key(ids[1]),b.id).commit();
+        AlarmWidget.refresh(c);
+        var alarms=Shadows.shadowOf(c.getSystemService(AlarmManager.class));
+        var ticks=alarms.getScheduledAlarms().stream().filter(op->op.getType()==AlarmManager.RTC).collect(java.util.stream.Collectors.toList());
+        assertEquals(1,ticks.size());assertEquals(now+15000,ticks.get(0).getTriggerAtMs());
+        assertFalse(ticks.get(0).isAllowWhileIdle());assertEquals(3,alarms.getScheduledAlarms().size());
+        b.enabled=false;Timetable.save(c,b);
+        var tick=alarms.getScheduledAlarms().stream().filter(op->op.getType()==AlarmManager.RTC).findFirst().get();
+        assertEquals(now+35000,tick.getTriggerAtMs());
+        new AlarmWidget().onDeleted(c,new int[]{ids[0]});
+        assertFalse(alarms.getScheduledAlarms().stream().anyMatch(op->op.getType()==AlarmManager.RTC));
+        assertEquals(a.due,c.getSystemService(AlarmManager.class).getNextAlarmClock().getTriggerTime());
+    }
+
+    @Test public void screenOffHealthySongIsKeptAndLaterLossOfAudioFallsBack(){
+        screenOff();var audio=Shadows.shadowOf(c.getSystemService(AudioManager.class));
+        MediaController player=apple(PlaybackState.STATE_PAUSED);start(pinned());
+        meta(player,"track1","朝の曲","A");setState(player,PlaybackState.STATE_PLAYING);audio.setIsMusicActive(true);
+        advance(10000);assertEquals(WakeAudio.Result.MUSIC,s.sound.state);
+        assertEquals("list-exact",MockTransport.lastId);assertNull(s.sound.tone);
+        audio.setIsMusicActive(false);advance(5000);
+        assertEquals(WakeAudio.Result.TONE,s.sound.state);assertTrue(s.sound.tone.isPlaying());
+    }
+
+    @Test public void screenOffSnoozeWhileWaitingCancelsTheLocalBackup(){
+        screenOff();apple(PlaybackState.STATE_PAUSED);start(pinned());advance(4000);
+        WakeAudio old=s.sound;s.finishAlarm(true);advance(10000);
+        assertEquals(WakeAudio.Result.ENDED,old.state);assertNull(old.tone);assertNull(s.current);
     }
 
     @Test public void launcherHasAlarmNameAndAnAdaptiveBlackBackground(){
@@ -765,6 +846,7 @@ public class AlarmIntegrationTest {
         var screen=Robolectric.buildActivity(MainActivity.class).setup();
         MainActivity list=screen.get();list.countdown.seconds.setValue(3);editorButton(list,"開始").performClick();
         screen.pause().stop().destroy();
+        screenOff();
         var op=Shadows.shadowOf(c.getSystemService(AlarmManager.class)).getNextScheduledAlarm();
         assertEquals(AlarmManager.ELAPSED_REALTIME_WAKEUP,op.getType());assertTrue(op.isAllowWhileIdle());
         assertEquals(0,op.getWindowLengthMs());assertEquals(Countdown.read(c).deadline,op.getTriggerAtMs());
@@ -772,6 +854,7 @@ public class AlarmIntegrationTest {
         advance(3000);
         s=Robolectric.buildService(RingService.class).create().get();s.onStartCommand(fire,0,1);
         assertEquals(Countdown.ID,s.current.id);assertEquals(WakeAudio.Result.TONE,s.sound.state);assertNotNull(s.sound.tone);
+        advance(50);assertTrue(s.sound.tone.isPlaying());
         Notification n=s.notification(true);assertEquals("カウントダウン終了",n.extras.getString(Notification.EXTRA_TITLE));
         assertEquals(1,n.actions.length);assertEquals("停止",n.actions[0].title);
         var ring=openRing();assertEquals("停止",editorButton(ring.get(),"停止").getText().toString());

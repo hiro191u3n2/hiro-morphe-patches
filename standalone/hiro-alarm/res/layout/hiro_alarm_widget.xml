@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/hiro_alarm_card" android:layout_width="match_parent"
-    android:layout_height="match_parent" android:paddingStart="12dp" android:paddingEnd="8dp"
+    android:layout_height="match_parent" android:paddingStart="8dp" android:paddingEnd="8dp"
     android:paddingTop="3dp" android:paddingBottom="3dp" android:background="@drawable/hiro_alarm_background">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_gravity="center_vertical" android:orientation="vertical">
@@ -23,11 +23,11 @@
             android:orientation="horizontal" android:gravity="center_vertical|end" android:baselineAligned="false">
             <Chronometer android:id="@+id/hiro_alarm_remaining" android:layout_width="0dp"
                 android:layout_weight="1" android:layout_height="18sp" android:gravity="center_vertical|start"
-                android:countDown="true" android:format="@string/hiro_clock_remaining_format" android:visibility="gone"
+                android:visibility="gone"
                 android:maxLines="1" android:includeFontPadding="false" android:fontFamily="sans-serif-medium"
                 android:textColor="#c3c8d0" android:textSize="13sp" android:autoSizeTextType="uniform"
                 android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="13sp" android:autoSizeStepGranularity="1sp"/>
-            <TextView android:id="@+id/hiro_alarm_state" android:layout_width="32dp" android:layout_marginEnd="8dp" android:gravity="center"
+            <TextView android:id="@+id/hiro_alarm_state" android:layout_width="28dp" android:layout_marginEnd="10dp" android:gravity="center"
                 android:layout_height="wrap_content" android:maxLines="1" android:textSize="11sp"
                 android:includeFontPadding="false" android:fontFamily="sans-serif-medium" android:textColor="#00d9b2"
                 android:importantForAccessibility="no" android:text="@string/hiro_clock_on"/>
