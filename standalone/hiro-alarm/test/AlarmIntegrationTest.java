@@ -846,6 +846,95 @@ public class AlarmIntegrationTest {
         editorButton(screen.get(),"保存").performClick();
         assertEquals("11:01",Timetable.load(c,a.id).time());
     }
+    @Test public void vibrationDraftIsPerAlarmAndLegacyAlarmsDefaultOn() throws Exception {
+        Alarm a=alarm("");Alarm other=alarm("");
+        org.json.JSONObject old=new org.json.JSONObject(a.encode());
+        old.remove("vibrate");
+        Timetable.prefs(c).edit().putString("alarm."+a.id,old.toString()).commit();
+        var intent=Shadows.shadowOf(Timetable.editor(c,a.id)).getSavedIntent();
+        var editor=Robolectric.buildActivity(Editor.class,intent).setup();
+        assertTrue(editor.get().vibration.isChecked());
+        editor.get().vibration.performClick();
+        editor.recreate();
+        assertFalse(editor.get().vibration.isChecked());
+        assertTrue(Timetable.load(c,a.id).vibrate);
+        editorButton(editor.get(),"保存").performClick();
+        assertFalse(Timetable.load(c,a.id).vibrate);
+        Editor reopened=openFromWidget(a);
+        assertFalse(reopened.vibration.isChecked());
+        reopened.vibration.performClick();editorButton(reopened,"キャンセル").performClick();
+        assertFalse(Timetable.load(c,a.id).vibrate);
+        assertTrue(Timetable.load(c,other.id).vibrate);
+        assertTrue(Countdown.read(c).vibrate);
+    }
+
+    @Test public void silentAlarmStillSoundsAndHandsVibrationToNextAlarm() {
+        Alarm silent=alarm("");silent.vibrate=false;Timetable.store(c,silent);
+        Alarm normal=alarm("");
+        var motor=Shadows.shadowOf(c.getSystemService(VibratorManager.class).getDefaultVibrator());
+        screenOff();start(silent);
+        assertFalse(motor.isVibrating());assertTrue(s.sound.tone.isPlaying());
+        assertNotNull(s.notification(true).fullScreenIntent);
+        start(normal);assertFalse(motor.isVibrating());
+        s.finishAlarm(true);
+        assertFalse(Timetable.load(c,silent.id).vibrate);assertTrue(Timetable.load(c,silent.id).snoozed);
+        assertEquals(normal.id,s.current.id);assertTrue(motor.isVibrating());
+        s.finishAlarm(false);assertFalse(motor.isVibrating());
+    }
+
+    @Test public void timerSwitchSharesSettingsAndRetainsTheTypedDuration() {
+        var list=Robolectric.buildActivity(MainActivity.class).setup();
+        list.get().countdown.seconds.setValue(52);
+        android.widget.Switch toggle=(android.widget.Switch)editorButton(list.get(),"バイブレーション");
+        assertTrue(toggle.isChecked());toggle.performClick();advance(50);
+        assertEquals(52,list.get().countdown.seconds.getValue());assertFalse(Countdown.read(c).vibrate);
+        editorButton(list.get(),"開始").performClick();
+        long deadline=Countdown.read(c).deadline;
+        list.pause().stop();
+        var settings=Robolectric.buildActivity(TimerSettingsActivity.class,TimerSettingsActivity.open(c)).setup();
+        toggle=(android.widget.Switch)editorButton(settings.get(),"バイブレーション");
+        assertFalse(toggle.isChecked());toggle.performClick();advance(100);
+        settings.recreate();
+        assertTrue(((android.widget.Switch)editorButton(settings.get(),"バイブレーション")).isChecked());
+        assertEquals(deadline,Countdown.read(c).deadline);
+        settings.pause().stop().destroy();
+        list.restart().start().resume();
+        assertTrue(((android.widget.Switch)editorButton(list.get(),"バイブレーション")).isChecked());
+        list.pause().stop().destroy();
+    }
+
+    @Test public void quietTimerKeepsPopupStopAndToneWithAnExistingVibratingChannel() {
+        screenOff();Alarm normal=alarm("");
+        Alarm previous=new Alarm(Countdown.ID);previous.ringing=now;
+        TimerNotifications.finished(c,previous);
+        Countdown t=Countdown.read(c);t.start(c,1000);
+        Countdown.setVibration(c,false);
+        t.pause(c);assertFalse(Countdown.read(c).vibrate);
+        t.start(c,0);advance(1000);
+        s=Robolectric.buildService(RingService.class).create().get();
+        s.onStartCommand(t.alarmIntent(c),0,1);advance(80);
+        var motor=Shadows.shadowOf(c.getSystemService(VibratorManager.class).getDefaultVibrator());
+        assertFalse(motor.isVibrating());assertTrue(s.sound.tone.isPlaying());
+        Notification n=timerNotice(TimerNotifications.FINISHED_ID);
+        var manager=c.getSystemService(NotificationManager.class);
+        NotificationChannel quiet=manager.getNotificationChannel(n.getChannelId());
+        assertFalse(quiet.shouldVibrate());assertEquals(NotificationManager.IMPORTANCE_HIGH,quiet.getImportance());
+        assertTrue(manager.getNotificationChannel(TimerNotifications.FINISHED_CHANNEL).shouldVibrate());
+        assertNotNull(n.fullScreenIntent);assertEquals("停止",n.actions[0].title);
+        Countdown.setVibration(c,true);advance(20);assertTrue(motor.isVibrating());
+        Countdown.setVibration(c,false);advance(20);assertFalse(motor.isVibrating());
+        s.onStartCommand(Shadows.shadowOf(n.contentIntent).getSavedIntent(),0,2);
+        assertEquals(Countdown.IDLE,Countdown.read(c).phase);assertFalse(Countdown.read(c).vibrate);
+        assertTrue(Timetable.load(c,normal.id).vibrate);
+    }
+
+    @Test public void upgradeDropsOldWakeReportAndKeepsWakeAssistancePreference() {
+        Timetable.prefs(c).edit().putString("lastScreenWake","old").putBoolean(RingService.WAKE_PANEL,true).commit();
+        new Reconcile().onReceive(c,new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
+        assertFalse(Timetable.prefs(c).contains("lastScreenWake"));
+        assertTrue(Timetable.prefs(c).getBoolean(RingService.WAKE_PANEL,false));
+    }
+
     void screenOff(){
         Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(false);
         Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsDeviceIdleMode(true);
@@ -1286,11 +1375,9 @@ public class AlarmIntegrationTest {
         grantAlarmPresentation();AlarmNotificationManager.fullscreen=false;
         start(pinned());advance(8000);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
         assertNull(timerNotice(RingService.RETRIED_NOTICE));
-        assertTrue(wakeResult().contains("全画面通知が未許可"));
         s.finishAlarm(false);AlarmNotificationManager.fullscreen=true;
         Shadows.shadowOf(c.getSystemService(NotificationManager.class)).setNotificationsEnabled(false);
         start(pinned());advance(8000);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
-        assertTrue(wakeResult().contains("アプリの通知がオフ"));
     }
     @Test public void fullscreenTokenIsImmutableAndScopedToOneRingingOccurrence(){
         screenOff();start(pinned());PendingIntent token=s.notification(true).fullScreenIntent;
@@ -1335,10 +1422,6 @@ public class AlarmIntegrationTest {
         page.pause().stop().destroy();
     }
 
-    private String wakeResult(){
-        return Timetable.prefs(c).getString(AlarmScreenWake.RESULT,"");
-    }
-
     @Test @Config(shadows=AlarmNotificationManager.class)
     public void wakingToHomeDoesNotAcknowledgeAlarmScreen(){
         grantAlarmPresentation();start(pinned());
@@ -1350,8 +1433,6 @@ public class AlarmIntegrationTest {
         Intent direct=Shadows.shadowOf(s).getNextStartedActivity();
         assertNotNull(direct);assertEquals(s.current.id,direct.getStringExtra("id"));
         advance(4000);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
-        assertTrue(wakeResult().contains("停止画面の表示を確認できず"));
-        assertTrue(wakeResult().contains("画面オン・ロック解除"));
     }
 
     @Test @Config(shadows=AlarmNotificationManager.class)
@@ -1371,12 +1452,13 @@ public class AlarmIntegrationTest {
         assertNotNull(timerNotice(RingService.RETRIED_NOTICE));
         advance(6000);assertNull(Shadows.shadowOf(s).getNextStartedActivity());
         assertTrue((timerNotice(RingService.RETRIED_NOTICE).flags & Notification.FLAG_ONLY_ALERT_ONCE)!=0);
-        assertTrue(wakeResult().contains("全画面通知を再送"));
         s.onStartCommand(Shadows.shadowOf(next.actions[1].actionIntent).getSavedIntent(),0,2);
         assertNull(s.current);assertNull(timerNotice(RingService.RETRIED_NOTICE));
         var list=Robolectric.buildActivity(MainActivity.class).setup();
-        assertTrue(editorButton(list.get(),"前回の画面点灯結果").performClick());
-        assertTrue(org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().isShowing());
+        java.util.ArrayList<android.view.View> matches=new java.util.ArrayList<>();
+        list.get().body.findViewsWithText(matches,"前回の画面点灯結果",android.view.View.FIND_VIEWS_WITH_TEXT);
+        assertTrue(matches.isEmpty());
+        assertFalse(Timetable.prefs(c).contains("lastScreenWake"));
         list.pause().stop().destroy();
     }
 
@@ -1385,7 +1467,6 @@ public class AlarmIntegrationTest {
         grantAlarmPresentation();Alarm first=pinned();start(first);
         Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
         var controls=openRing();advance(8000);
-        assertTrue(wakeResult().contains("停止ボタンの表示を確認"));
         assertNull(timerNotice(RingService.RETRIED_NOTICE));
         assertNull(Shadows.shadowOf(s).getNextStartedActivity());
         controls.pause().stop().destroy();s.finishAlarm(false);
@@ -1402,15 +1483,14 @@ public class AlarmIntegrationTest {
         Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
         c.getSystemService(NotificationManager.class).setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALARMS);
         start(alarm(""));advance(8100);
-        assertNotNull(timerNotice(RingService.RETRIED_NOTICE));assertTrue(wakeResult().contains("アラームのみ"));
+        assertNotNull(timerNotice(RingService.RETRIED_NOTICE));
         assertNull(Shadows.shadowOf(s).getNextStartedActivity());
     }
 
     @Test @Config(shadows=AlarmNotificationManager.class)
-    public void alreadyUnlockedPhoneRecordsInitialStateWithoutWakeRetries(){
+    public void alreadyUnlockedPhoneSkipsWakeRetries(){
         allowAlarmScreen();
         start(alarm(""));advance(8100);
-        assertTrue(wakeResult().contains("点灯の再試行は対象外"));
         assertNull(timerNotice(RingService.RETRIED_NOTICE));
         assertNull(Shadows.shadowOf(s).getNextStartedActivity());
     }
@@ -1439,7 +1519,6 @@ public class AlarmIntegrationTest {
         controls.findViewsWithText(matches,"5分スヌーズ",android.view.View.FIND_VIEWS_WITH_TEXT);
         assertTrue(matches.stream().anyMatch(v->v instanceof android.widget.Button && v.performClick()));
         assertNull(wakePanel());assertNull(s.current);assertTrue(Timetable.load(c,a.id).snoozed);
-        assertTrue(wakeResult().contains("補助画面でスヌーズの操作を確認"));
         advance(8100);assertNull(Shadows.shadowOf(s).getNextStartedActivity());assertNull(wakePanel());
     }
 
@@ -1448,8 +1527,6 @@ public class AlarmIntegrationTest {
         grantAlarmPresentation();start(alarm(""));advance(1900);assertNotNull(wakePanel());
         Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
         var controls=openRing();assertNull(wakePanel());
-        assertTrue(wakeResult().contains("補助画面から点灯を要求"));
-        assertTrue(wakeResult().contains("停止ボタンの表示を確認"));
         controls.pause().stop().destroy();s.finishAlarm(false);
         screenOff();start(alarm(""));advance(1900);assertNotNull(wakePanel());
         Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
@@ -1499,7 +1576,7 @@ public class AlarmIntegrationTest {
         java.util.ArrayList<android.view.View> buttons=new java.util.ArrayList<>();
         previous.findViewsWithText(buttons,"停止",android.view.View.FIND_VIEWS_WITH_TEXT);
         assertTrue(buttons.stream().anyMatch(v->v instanceof android.widget.Button && v.performClick()));
-        assertNull(wakePanel());assertNull(s.current);assertTrue(wakeResult().contains("補助画面で停止の操作を確認"));
+        assertNull(wakePanel());assertNull(s.current);
         Shadows.shadowOf(c.getSystemService(PowerManager.class)).setIsInteractive(true);
         Shadows.shadowOf(c.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
         start(alarm(""));advance(8100);

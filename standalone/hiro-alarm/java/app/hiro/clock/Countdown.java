@@ -14,6 +14,7 @@ final class Countdown {
     static final String ID = "countdown";
     static final long MAX_DURATION = (100L * 3600 - 1) * 1000;
     static final int IDLE = 0, RUNNING = 1, PAUSED = 2, RINGING = 3;
+    boolean vibrate;
     int phase, boot;
     long duration, remaining, deadline, wallDeadline, generation, ringing;
 
@@ -24,6 +25,7 @@ final class Countdown {
     static Countdown read(Context c) {
         SharedPreferences p = prefs(c);
         Countdown t = new Countdown();
+        t.vibrate = p.getBoolean("vibrate", true);
         t.phase = p.getInt("phase", IDLE);
         t.duration = p.getLong("duration", 0);
         t.remaining = p.getLong("remaining", 0);
@@ -33,6 +35,11 @@ final class Countdown {
         t.ringing = p.getLong("ringing", 0);
         t.boot = p.getInt("boot", -1);
         return t;
+    }
+
+    static void setVibration(Context c, boolean enabled) {
+        prefs(c).edit().putBoolean("vibrate", enabled).apply();
+        Timetable.notifyScreens(c, true);
     }
 
     private void save(Context c) {
@@ -142,6 +149,7 @@ final class Countdown {
         if (phase != RINGING) return null;
         Alarm a = new Alarm(ID);
         a.ringing = ringing;
+        a.vibrate = vibrate;
         return a;
     }
 

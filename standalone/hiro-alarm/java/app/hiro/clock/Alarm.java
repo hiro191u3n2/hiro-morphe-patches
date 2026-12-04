@@ -7,7 +7,7 @@ import org.json.*;
 final class Alarm {
     final String id;
     int hour, minute, days;
-    boolean enabled = true, snoozed;
+    boolean enabled = true, vibrate = true, snoozed;
     long due, ringing;
     String playlist = "";
     MusicChoice choice;
@@ -42,13 +42,14 @@ final class Alarm {
     }
     String encode() {
         try { return new JSONObject().put("h",hour).put("m",minute).put("days",days)
-            .put("enabled",enabled).put("due",due).put("ringing",ringing).put("snoozed",snoozed)
+            .put("vibrate",vibrate).put("enabled",enabled).put("due",due).put("ringing",ringing).put("snoozed",snoozed)
             .put("playlist",playlist).put("choice",choice==null?null:choice.json()).toString(); }
         catch(JSONException e){ throw new IllegalStateException(e); }
     }
     static Alarm decode(String id,String value) throws JSONException {
         JSONObject j=new JSONObject(value);
         Alarm a=new Alarm(id); a.hour=j.getInt("h"); a.minute=j.getInt("m"); a.days=j.optInt("days");
+        a.vibrate=j.optBoolean("vibrate",true);
         a.enabled=j.getBoolean("enabled");a.due=j.optLong("due");a.ringing=j.optLong("ringing");
         a.snoozed=j.optBoolean("snoozed");a.playlist=j.optString("playlist","");a.choice=MusicChoice.parse(j.optJSONObject("choice"));
         return a;

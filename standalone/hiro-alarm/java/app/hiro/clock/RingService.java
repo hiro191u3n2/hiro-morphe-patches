@@ -26,6 +26,7 @@ public final class RingService extends Service {
     static final int RETRIED_NOTICE=733;
     private int timedNotice=NOTICE;
     private boolean musicNoticePending;
+    private boolean vibrating;
     private AlarmScreenWake screenWake;
     final Runnable expire=()->{if(current!=null)finishAlarm(false);};
     static boolean active(String id,long stamp){return instance!=null && instance.current!=null && id.equals(instance.current.id)&&stamp==instance.current.ringing;}
@@ -58,6 +59,8 @@ public final class RingService extends Service {
         Alarm timer=Countdown.read(this).ringingAlarm();
         Alarm live=current==null?null:Timetable.occurrence(this,current.id);
         if(live!=null && live.ringing==current.ringing){
+            current.vibrate=live.vibrate;
+            setVibrating(current.vibrate);
             showWaitingTimer(timer);
             return;
         }
@@ -93,11 +96,18 @@ public final class RingService extends Service {
             // The user enabled the visible ringing screen for music alarms while another app is open.
             try{startActivity(ringIntent(this,current));}catch(RuntimeException unavailable){/* The alarm notification remains actionable. */}
         }
-        getSystemService(VibratorManager.class).getDefaultVibrator().vibrate(
-            VibrationEffect.createWaveform(new long[]{0,350,300,350,2600},0),
-            new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_ALARM).build());
+        setVibrating(current.vibrate);
         sound.start();
         handler.postDelayed(expire,Math.max(1000,Timetable.MAX_RING-(now-current.ringing)));
+    }
+    private void setVibrating(boolean enabled){
+        if(vibrating==enabled)return;
+        Vibrator vibrator=getSystemService(VibratorManager.class).getDefaultVibrator();
+        if(enabled){
+            vibrator.vibrate(VibrationEffect.createWaveform(new long[]{0,350,300,350,2600},0),
+                new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_ALARM).build());
+        }else vibrator.cancel();
+        vibrating=enabled;
     }
     void alarmWindowFocused(){
         if(screenWake!=null)screenWake.confirmVisible();
@@ -129,12 +139,15 @@ public final class RingService extends Service {
     static int fullScreenStartMode(int sdk){
         return sdk>=36?3:ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;
     }
+    String alarmChannel(){
+        return TimerNotifications.channelForVibration(this,CHANNEL,current.vibrate);
+    }
     Notification notification(boolean show){
         if(Countdown.ID.equals(current.id))return TimerNotifications.finished(this,current);
         PendingIntent open=PendingIntent.getActivity(this,0,ringIntent(this,current),Timetable.FLAGS);
         String message=current.playlist.isEmpty()?"アラーム":sound!=null && sound.state==WakeAudio.Result.TONE?
             "通常音 · "+sound.fallbackReason:"Apple Music  ·  "+current.playlist;
-        Notification.Builder n=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.mark)
+        Notification.Builder n=new Notification.Builder(this,alarmChannel()).setSmallIcon(R.drawable.mark)
             .setContentTitle(current.time()+"  アラーム").setContentText(message).setContentIntent(open)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true)
@@ -181,14 +194,14 @@ public final class RingService extends Service {
     void clean(){
         musicNoticePending=false;
         if(screenWake!=null){
-            screenWake.finish("停止画面の表示確認中にアラームが終了");
+            screenWake.finish();
             screenWake=null;
         }
         if(current!=null && !Countdown.ID.equals(current.id))
             stopForeground(STOP_FOREGROUND_REMOVE);
         handler.removeCallbacks(expire);
         if(sound!=null){sound.end();sound=null;}
-        if(current!=null)getSystemService(VibratorManager.class).getDefaultVibrator().cancel();
+        setVibrating(false);
         if(lock!=null && lock.isHeld())lock.release();
         lock=null;current=null;
     }

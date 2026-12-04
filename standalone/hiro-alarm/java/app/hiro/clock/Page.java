@@ -57,6 +57,14 @@ abstract class Page extends Activity {
         float size=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,36,getResources().getDisplayMetrics());
         wheel.setTextSize(size);wheel.setTextColor(WHITE);return wheel;
     }
+    Switch vibrationSwitch(boolean checked){
+        Switch toggle=new Switch(this);
+        toggle.setText("バイブレーション");
+        toggle.setTextColor(WHITE);
+        toggle.setMinHeight(dp(48));
+        toggle.setChecked(checked);
+        return toggle;
+    }
     void note(String text){TextView n=label(text,14,GRAY);n.setPadding(0,dp(4),0,dp(6));body.addView(n);}
     void launchSettings(Intent i){try{startActivity(i);}catch(ActivityNotFoundException | SecurityException e){message("端末の設定から許可してください");}}
     void message(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}

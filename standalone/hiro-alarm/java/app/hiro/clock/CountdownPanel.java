@@ -21,7 +21,7 @@ final class CountdownPanel {
     Countdown timer;
     NumberPicker hours, minutes, seconds;
     private TextView remaining;
-    private android.widget.Switch overlayToggle;
+    private android.widget.Switch overlayToggle, vibrationToggle;
     private long draft;
     private boolean visible, requestedFire;
     private final Runnable tick = this::tick;
@@ -60,6 +60,8 @@ final class CountdownPanel {
         Countdown next = Countdown.read(page);
         if (!force && timer != null && next.phase == timer.phase && next.generation == timer.generation &&
                 next.deadline == timer.deadline && next.duration == timer.duration) {
+            vibrationToggle.setChecked(next.vibrate);
+            timer = next;
             if (next.phase == Countdown.RUNNING) tick();
             return;
         }
@@ -90,6 +92,9 @@ final class CountdownPanel {
             CountdownOverlay.sync(page, Countdown.read(page));
         });
         card.addView(overlayToggle, -1, -2);
+        vibrationToggle = page.vibrationSwitch(timer.vibrate);
+        vibrationToggle.setOnClickListener(v -> Countdown.setVibration(page, vibrationToggle.isChecked()));
+        card.addView(vibrationToggle, -1, -2);
         if (timer.phase == Countdown.IDLE) {
             showPicker(draft >= 0 ? draft : timer.duration);
         } else {

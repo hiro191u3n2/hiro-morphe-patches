@@ -7,7 +7,7 @@ import android.widget.*;
 
 public final class Editor extends Page {
     Alarm a; EditText playlist; CheckBox[] checks=new CheckBox[7];
-    NumberPicker hours,minutes; Switch enabled;
+    NumberPicker hours,minutes; Switch enabled, vibration;
     MusicChoice choice; MusicPicker picker; String draft; TextView selectedLabel;
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
@@ -50,6 +50,8 @@ public final class Editor extends Page {
             col.setOnClickListener(v->ck.toggle());
         }
         note("曜日を選ばない場合は1回だけ鳴ります。");space(6);
+        vibration=vibrationSwitch(b==null?a.vibrate:b.getBoolean("vibrate",a.vibrate));
+        body.addView(vibration,-1,-2);
         body.addView(label("Apple Musicのプレイリスト名",17,WHITE));
         playlist=new EditText(this);playlist.setSingleLine(true);playlist.setTextColor(WHITE);playlist.setHint("通常のアラーム音");
         playlist.setText(b==null?a.playlist:b.getString("playlist",""));body.addView(playlist,-1,-2);
@@ -90,7 +92,7 @@ public final class Editor extends Page {
         if(id!=null && Timetable.load(this,id)==null){message("このアラームは削除されました");finish();return;}
         hours.clearFocus();minutes.clearFocus();
         a.hour=hours.getValue();a.minute=minutes.getValue();a.days=mask();
-        a.playlist=playlist.getText().toString().trim();a.enabled=enabled.isChecked();a.choice=choice;
+        a.playlist=playlist.getText().toString().trim();a.enabled=enabled.isChecked();a.vibrate=vibration.isChecked();a.choice=choice;
         Timetable.save(this,a);setResult(RESULT_OK,new Intent().putExtra("id",a.id));finish();
     }
     void selected(MusicChoice value){choice=value;playlist.setText(value.label);updateLabel();}
@@ -104,5 +106,5 @@ public final class Editor extends Page {
                 b.putBoolean("pendingChoice",choice!=null);
             }catch(Exception ignored){}
         }
-        hours.clearFocus();minutes.clearFocus();b.putInt("h",hours.getValue());b.putInt("m",minutes.getValue());b.putInt("days",mask());b.putBoolean("on",enabled.isChecked());b.putString("playlist",playlist.getText().toString());}
+        hours.clearFocus();minutes.clearFocus();b.putInt("h",hours.getValue());b.putInt("m",minutes.getValue());b.putInt("days",mask());b.putBoolean("vibrate",vibration.isChecked());b.putBoolean("on",enabled.isChecked());b.putString("playlist",playlist.getText().toString());}
 }

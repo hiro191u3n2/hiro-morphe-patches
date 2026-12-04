@@ -32,6 +32,25 @@ final class TimerNotifications {
                 || c.getSystemService(KeyguardManager.class).isKeyguardLocked();
     }
 
+    // Existing channels keep their vibration settings on upgrade. Use a quiet variant
+    // when an occurrence asks for no vibration and its normal channel would buzz.
+    static String channelForVibration(Context c, String id, boolean vibrate) {
+        if (vibrate) return id;
+        NotificationManager manager = c.getSystemService(NotificationManager.class);
+        NotificationChannel original = manager.getNotificationChannel(id);
+        if (original == null || !original.shouldVibrate() || original.getImportance() == NotificationManager.IMPORTANCE_NONE)
+            return id;
+        String quietId = id + "_no_vibration";
+        NotificationChannel quiet = new NotificationChannel(quietId, original.getName() + "（振動なし）", original.getImportance());
+        quiet.enableVibration(false);
+        quiet.setSound(null, null);
+        quiet.setLockscreenVisibility(original.getLockscreenVisibility());
+        quiet.setShowBadge(original.canShowBadge());
+        quiet.setGroup(original.getGroup());
+        manager.createNotificationChannel(quiet);
+        return quietId;
+    }
+
     static Notification finished(Context c, Alarm timer) {
         NotificationChannel channel = new NotificationChannel(FINISHED_CHANNEL, "カウントダウン終了",
                 NotificationManager.IMPORTANCE_HIGH);
@@ -42,7 +61,7 @@ final class TimerNotifications {
         PendingIntent stop = PendingIntent.getService(c, 0,
                 Timetable.identity(c, RingService.class, Timetable.STOP, timer.id, timer.ringing), Timetable.FLAGS);
         String message = "設定した時間になりました。タップして停止";
-        Notification.Builder n = new Notification.Builder(c, FINISHED_CHANNEL)
+        Notification.Builder n = new Notification.Builder(c, channelForVibration(c, FINISHED_CHANNEL, timer.vibrate))
                 .setSmallIcon(R.drawable.hourglass).setContentTitle("カウントダウン終了")
                 .setContentText(message).setStyle(new Notification.BigTextStyle().bigText(message))
                 .setContentIntent(stop).addAction(new Notification.Action.Builder(null, "停止", stop).build())

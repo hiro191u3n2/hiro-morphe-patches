@@ -18,7 +18,7 @@ public final class Reconcile extends BroadcastReceiver {
                 c.getSystemService(AlarmManager.class).cancel(tick);
                 tick.cancel();
             }
-            Timetable.prefs(c).edit().remove("timer_status_icon").apply();
+            Timetable.prefs(c).edit().remove("timer_status_icon").remove("lastScreenWake").apply();
         }
         if(RingService.instance==null)new AlarmVolume(c).restore();
         Countdown.read(c).reconcile(c,action);
