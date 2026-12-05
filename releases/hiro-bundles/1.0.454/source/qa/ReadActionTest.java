@@ -1,0 +1,53 @@
+package app.hiro.copysms;
+import android.app.*;
+import android.content.*;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowApplication;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=37,manifest=Config.NONE)
+public class ReadActionTest {
+    private final Application app=RuntimeEnvironment.getApplication();
+    private Notification.Action action(String title, int semantic, boolean needsUnlock, int id) {
+        PendingIntent intent=PendingIntent.getBroadcast(app,id,new Intent("fixture.read."+id).setPackage(app.getPackageName()),
+                PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Action.Builder(0,title,intent).setSemanticAction(semantic)
+                .setAuthenticationRequired(needsUnlock).build();
+    }
+    private boolean send(Notification.Action... actions){
+        Notification n=new Notification();
+        n.actions=actions;
+        return ReadAction.sendRead(app,n);
+    }
+    private long count(int id){
+        return Shadows.shadowOf(app).getBroadcastIntents().stream()
+                .filter(i->("fixture.read."+id).equals(i.getAction())).count();
+    }
+    @Test public void sendsOneSemanticActionEvenWhenEarlierLabelAlsoMatches(){
+        assertTrue(send(action("既読にする",0,false,1),action("read",2,false,2),action("read",2,false,3)));
+        assertEquals(0,count(1));assertEquals(1,count(2));assertEquals(0,count(3));
+    }
+    @Test public void cancelledSemanticActionCanFallBackToLiveLabel(){
+        Notification.Action gone=action("read",2,false,1);gone.actionIntent.cancel();
+        assertTrue(send(gone,action("既読にする",0,false,2)));assertEquals(0,count(1));assertEquals(1,count(2));
+    }
+    @Test public void actionableLabelDoesNotOverrideExplicitOtherSemantics(){
+        assertFalse(send(action("既読にする",Notification.Action.SEMANTIC_ACTION_REPLY,false,1)));assertEquals(0,count(1));
+    }
+    @Test public void misleadingReadSemanticsMustNeverMarkAllOrUnread(){
+        assertFalse(send(action("Mark all as read",2,false,1),action("すべて既読",2,false,2),
+                action("未読にする",2,false,3),action("Mark as unread",2,false,4)));
+        for(int i=1;i<=4;i++)assertEquals(0,count(i));
+        assertTrue(send(action("Marquer comme lu",2,false,5)));assertEquals(1,count(5));
+    }
+    @Test public void lockedAuthenticationActionCannotBeInvoked(){
+        Shadows.shadowOf(app.getSystemService(KeyguardManager.class)).setIsDeviceLocked(true);
+        assertFalse(send(action("read",2,true,1)));assertEquals(0,count(1));
+        Shadows.shadowOf(app.getSystemService(KeyguardManager.class)).setIsDeviceLocked(false);
+        assertTrue(send(action("read",2,true,1)));assertEquals(1,count(1));
+    }
+}
