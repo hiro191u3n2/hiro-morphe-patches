@@ -1,0 +1,1 @@
+package android.content; public class Context {public static final String ACTIVITY_SERVICE="activity";public Object getSystemService(String s){return null;} public String getPackageName(){return "com.twitter.android";}}

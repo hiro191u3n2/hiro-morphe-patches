@@ -56,7 +56,14 @@ def badge_lines(rows, changes):
             lines.update(f"* **{name}:** 「{patch}」を追加しました。" for name in labels)
         else:
             action = "更新" if kind == "updated" else "削除"
-            lines.add(f"* `{patch}` を{action}しました。")
+            other_packages = {package for package, _, name in rows if name == patch and package != pkg}
+            if kind == "removed" and other_packages:
+                labels = ALIASES.get(pkg) or sorted({label for package, label, _ in rows if package == pkg and label})
+                if not labels:
+                    raise ValueError(f"Missing app label for package-specific removal: {pkg}")
+                lines.add(f"* **{labels[0]}:** 「{patch}」を{action}しました。")
+            else:
+                lines.add(f"* `{patch}` を{action}しました。")
     return sorted(lines)
 
 

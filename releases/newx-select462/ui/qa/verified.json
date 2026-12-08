@@ -1,0 +1,25 @@
+{
+  "target": "12.48.1-prod.01",
+  "versionCode": 312481001,
+  "original_apk_sha256": "86f803d5ce3eb0f686cc476fd17c32472b9df68d6ef324ae3d2d0976e7a257e1",
+  "provider_files": [
+    "UiOptionsPatch.java",
+    "Ui1248.java",
+    "View1248.java"
+  ],
+  "runtime_asset": "extensions/newx_ui_options.mpe",
+  "runtime_modified": false,
+  "focused_test": "Ui1248Test.java",
+  "result": "PASS",
+  "checks": [
+    "native hashes for chat/top/bottom/views",
+    "chat enabled skips recommendation items and disabled preserves native guard",
+    "top pin resets native height offset and returns original modifier",
+    "bottom pin uses existing show/hide visibility function",
+    "view-only bridge preserves null/native fallback and live wide pair",
+    "120Hz binds through native MainActivity onResume",
+    "changed target code rejected"
+  ],
+  "device_tested": false,
+  "piko_extension_settings_checked": "BuiltInSettings.register() includes newx.advanced and original SettingsRegistry API"
+}

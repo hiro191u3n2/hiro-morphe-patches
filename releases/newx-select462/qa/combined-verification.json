@@ -1,0 +1,78 @@
+{
+  "bundle_version": "1.0.464",
+  "bundle_sha256": "c8946e57a95370b67ed51b0b473f900a06dfa88b2c8df5b3725b2b0e57552208",
+  "input_apk_sha256": "86f803d5ce3eb0f686cc476fd17c32472b9df68d6ef324ae3d2d0976e7a257e1",
+  "piko_sha256": "54834f06f6084f0dd6f3f97dae61ccd5b25900fe34063d2b0346cf3a319501a8",
+  "profiles": [
+    {
+      "name": "combined",
+      "success": true,
+      "applied": 55,
+      "failed_patches": [],
+      "steps": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        }
+      ],
+      "output_bytes": 90290650,
+      "output_sha256": "43698b143929552641f8d4bbf0e5c5df9e8c5e72353da47c69f563f2833a7f8a",
+      "metadata_diagnostics": [
+        "ERROR: AppTarget '12.48.1-prod.01' of NewX declares minSdk = 29, but the APK declares minSdkVersion 32, so it needs minSdk = 32. Devices below API level 32 are offered a version they cannot install. Declared by 'CustomSharingDomainPatch.newXSharedUrlRewritePatch', 'Disable Play Store updates', 'InAppNotificationPatch.newXInAppNotificationPatch' and 50 more."
+      ]
+    },
+    {
+      "name": "reverse-clone",
+      "success": true,
+      "applied": 56,
+      "failed_patches": [],
+      "steps": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        }
+      ],
+      "output_bytes": 90295434,
+      "output_sha256": "ecd8b6ec4f650c77ba54a59fc8fc85b8bc0b2e9c36f617ccd2bf16fd03321e28",
+      "metadata_diagnostics": [
+        "ERROR: AppTarget '12.48.1-prod.01' of NewX declares minSdk = 29, but the APK declares minSdkVersion 32, so it needs minSdk = 32. Devices below API level 32 are offered a version they cannot install. Declared by 'CustomSharingDomainPatch.newXSharedUrlRewritePatch', 'Disable Play Store updates', 'InAppNotificationPatch.newXInAppNotificationPatch' and 51 more."
+      ]
+    },
+    {
+      "name": "piko-only",
+      "success": true,
+      "applied": 49,
+      "failed_patches": [],
+      "steps": [
+        {
+          "step": "PATCHING",
+          "success": true
+        },
+        {
+          "step": "REBUILDING",
+          "success": true
+        }
+      ],
+      "output_bytes": 90189229,
+      "output_sha256": "e56cc2257e81c1b99ca1b35a7af091da88c219b5546bc44c542d7c5ac0af3dac",
+      "metadata_diagnostics": [
+        "ERROR: AppTarget '12.48.1-prod.01' of NewX declares minSdk = 29, but the APK declares minSdkVersion 32, so it needs minSdk = 32. Devices below API level 32 are offered a version they cannot install. Declared by 'CustomSharingDomainPatch.newXSharedUrlRewritePatch', 'Disable Play Store updates', 'InAppNotificationPatch.newXInAppNotificationPatch' and 50 more."
+      ]
+    }
+  ],
+  "metadata": {
+    "actual_min_sdk": 32,
+    "hiro_min_sdk": 32,
+    "piko_declared_min_sdk": 29,
+    "combined_cli_diagnostic": "Combined profiles log an AppTarget minSdk29 vs APK minSdk32 diagnostic. All six Hiro targets declare32; Piko targets declare29. Both mixed profiles and Piko baseline finish with no failed patches."
+  },
+  "device_runtime_verified": false
+}
