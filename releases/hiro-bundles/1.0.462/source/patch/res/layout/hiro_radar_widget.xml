@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/hiro_radar_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/hiro_radar_background" android:clipToOutline="true">
+    <ImageView android:id="@+id/hiro_radar_map" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="fitXY" android:contentDescription="@string/hiro_radar_label" />
+    <TextView android:id="@+id/hiro_radar_time" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="top|right" android:layout_marginRight="6dp" android:layout_marginTop="2dp"
+        android:singleLine="true" android:textColor="#FFFFFFFF" android:textSize="15sp" android:textStyle="bold"
+        android:shadowColor="#FF15212A" android:shadowRadius="2" />
+    <TextView android:id="@+id/hiro_radar_status" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="center" android:gravity="center" android:paddingLeft="6dp" android:paddingRight="6dp"
+        android:maxLines="2" android:text="@string/hiro_radar_loading" android:textColor="#FFFFFFFF" android:textSize="12sp"
+        android:shadowColor="#FF15212A" android:shadowRadius="2" />
+</FrameLayout>
