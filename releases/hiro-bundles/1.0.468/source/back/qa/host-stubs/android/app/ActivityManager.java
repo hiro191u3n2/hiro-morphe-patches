@@ -1,0 +1,1 @@
+package android.app; public class ActivityManager {public java.util.List<AppTask> getAppTasks(){return java.util.Collections.emptyList();}public static class AppTask {public RecentTaskInfo getTaskInfo(){return null;}public void finishAndRemoveTask(){}}public static class RecentTaskInfo {public int id,taskId;public android.content.ComponentName baseActivity;}}

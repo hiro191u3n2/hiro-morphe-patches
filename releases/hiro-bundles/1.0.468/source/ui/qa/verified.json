@@ -1,0 +1,21 @@
+{
+  "target": "12.50.0-prod.01",
+  "versionCode": 312500001,
+  "original_apk_sha256": "2e983450a9336e64b93cd26c61e19daa2abe7dc25c65ec9a790cb6c61751fd70",
+  "provider_files": ["UiOptionsPatch.java", "Ui1250.java", "View1250.java"],
+  "runtime_asset": "extensions/newx_ui_options.mpe",
+  "runtime_modified": false,
+  "focused_test": "Ui1250Test.java",
+  "result": "PASS",
+  "checks": [
+    "original APK and Piko 3.13.0-dev.1 default 51 output: method fingerprints and modified target rejection",
+    "chat toggle preserves v5 and v6, skips only the cold-inbox recommendation block",
+    "top bar uses native material3 height reset and preserves nested scroll when disabled",
+    "bottom bar preserves native show branch",
+    "view count retains null handling, native fallback and live wide register pair",
+    "120Hz binds once after both existing MainActivity.onResume calls",
+    "Piko registration, four toggles, SettingsRegistry API and presence of ten resource names",
+    "serialized DEX in Piko plus Hiro (57) and reverse order with clone (58) checked with --applied"
+  ],
+  "device_tested": false
+}
