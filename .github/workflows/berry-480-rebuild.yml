@@ -1,0 +1,65 @@
+name: Reproduce Berry 3.84.37 Back patch
+on:
+  push:
+    branches: [work/berry-start-page-480]
+    paths:
+      - 'releases/hiro-bundles/1.0.480/source/**'
+      - '.github/workflows/berry-480-rebuild.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            releases/hiro-bundles/1.0.480/source
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Rebuild with the same Morphe and D8 versions
+        run: |
+          set -euo pipefail
+          mkdir -p tools jre
+          curl -fsSL --retry 3 https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.479/Hiro_Morphe_Patches_v1.0.479.mpp -o base.mpp
+          curl -fsSL --retry 3 https://github.com/MorpheApp/morphe-desktop/releases/download/v2.3.0-dev.3/morphe-desktop-2.3.0-dev.3-all.jar -o tools/provider.jar
+          curl -fsSL --retry 3 https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.13.17/r8-8.13.17.jar -o tools/r8.jar
+          echo "2f95d8784a21139abd574b9ca3f17c255e465fce74e0c1e30632671efeb749ce  tools/provider.jar" | sha256sum -c -
+          echo "d31fd0dc751d48740009cdd9a485126acb1d0d14c59b9f05579479940f4adf74  tools/r8.jar" | sha256sum -c -
+          echo "c698f38517e1ade72b6291179ea15d6ce272c45e40967203949244d3bfa223ed  base.mpp" | sha256sum -c -
+          jmod extract --dir jre "$JAVA_HOME/jmods/java.base.jmod"
+          jar cf tools/java-base.jar -C jre/classes .
+          cp "$ANDROID_HOME/platforms/android-36/android.jar" tools/android.jar
+          bash releases/hiro-bundles/1.0.480/source/build.sh base.mpp tools verified.mpp 2026-12-12T20:20:45
+          echo "c0a9ed075f69b06db0545e1ee32dfdabb52fc7bba4345adc95135b8bc37190d5  verified.mpp" | sha256sum -c -
+          zstd -q -f --long=26 -9 --patch-from=base.mpp verified.mpp -o delta.zst
+          zstd -q -dc --long=26 --patch-from=base.mpp delta.zst | cmp - verified.mpp
+          sha256sum delta.zst
+          git hash-object delta.zst
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-berry-delta
+          path: delta.zst
+          retention-days: 2
+  record:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-berry-delta
+      - name: Store the verified binary delta for the existing release workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          jq -n --arg encoding base64 --rawfile content <(base64 -w0 delta.zst) '{encoding:$encoding,content:$content}' > blob.json
+          sha=$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/blobs" --input blob.json --jq .sha)
+          echo "Verified release delta object $sha"
