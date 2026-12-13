@@ -1,0 +1,200 @@
+package app.hiro.mxplay;
+
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.DialogInterface;
+import android.graphics.Rect;
+import android.net.Uri;
+import android.os.Looper;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.WindowManager;
+import android.widget.TextView;
+import com.mxtech.media.FFPlayer;
+import com.mxtech.media.b;
+import com.mxtech.videoplayer.ActivityScreen;
+import com.mxtech.videoplayer.l;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadows.ShadowBuild;
+import org.robolectric.shadows.ShadowSurfaceView;
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+/** Android dialogs and buttons, simulated MX registration and player. No video or GPU emulation. */
+@RunWith(RobolectricTestRunner.class)
+@Config(manifest=Config.NONE,sdk={36,37})
+@LooperMode(LooperMode.Mode.PAUSED)
+public class QualityDialogTest {
+    private static final int YES=DialogInterface.BUTTON_POSITIVE;
+    private static final int NO=DialogInterface.BUTTON_NEGATIVE;
+    private ActivityController<Host> controller;
+    private Host s;
+    private Video f;
+    private Surface surface;
+
+    public static class Host extends ActivityScreen {
+        final ArrayList<Dialog> dialogs=new ArrayList<>();
+        int resumes;
+        @Override public Dialog C0(Dialog d) {
+            dialogs.add(d);
+            d.setOnDismissListener(removed->{
+                dialogs.remove(removed);
+                if (dialogs.isEmpty()) resumes++;
+            });
+            return super.C0(d);
+        }
+    }
+    public static class Video extends FFPlayer {
+        public boolean hw=true, prepared=true, video=true;
+        int format=0;
+        public boolean hasVideoTrack() { return video; }
+        public boolean isPrepared() { return prepared; }
+        public boolean isOMXVideoDecoderUsed() { return hw; }
+        public boolean isMXD() { return false; }
+        public boolean isMXV() { return false; }
+        public int pixelFormat() { return format; }
+        public int getVideoStreamIndex() { return 0; }
+        public String getStreamCodec(int i,int j) { return "h264"; }
+        public int frameTime() { return 41_708_333; }
+        public int c() { return 1280; }
+        public int a() { return 720; }
+    }
+    private void drain() { shadowOf(Looper.getMainLooper()).idle(); }
+    @Before public void setup() {
+        ShadowBuild.setModel("SM-S948Q");
+        controller=Robolectric.buildActivity(Host.class).setup();
+        s=controller.get();
+        s.i0=new l(); s.i0.R=4; s.i0.X=4; s.i0.U=new b();
+        f=new Video(); f.P=1; f.r=false; f.N=Uri.parse("https://example.invalid/sample.mp4");
+        s.i0.U.e=f;
+    }
+    @After public void teardown() {
+        for(Dialog d:new ArrayList<>(s.dialogs)) d.dismiss();
+        drain();
+        if (!s.isDestroyed()) controller.pause().stop().destroy();
+        if (surface!=null) surface.release();
+    }
+    private AlertDialog open() {
+        int old=s.dialogs.size();
+        Quality.show(s);
+        assertEquals(old+1,s.dialogs.size());
+        AlertDialog d=(AlertDialog)s.dialogs.get(old);
+        assertTrue(d.isShowing());
+        assertFalse(d.getButton(YES).isEnabled());
+        return d;
+    }
+    private String message(AlertDialog d) {
+        return ((TextView)d.findViewById(android.R.id.message)).getText().toString();
+    }
+    @Test public void entryChecksHostPlayerModelAndState() {
+        assertFalse(Quality.supported(null));
+        assertFalse(Quality.supported(new Object()));
+        assertTrue(Quality.supported(s));
+        for (byte decoder:new byte[]{0,1,2}) {
+            s.i0.R=decoder; assertFalse(Quality.supported(s)); Quality.show(s);
+        }
+        s.i0.R=4; s.i0.X=2; assertFalse(Quality.supported(s)); Quality.show(s);
+        s.i0.X=3; assertTrue(Quality.supported(s));
+        s.i0.U.e=null; assertFalse(Quality.supported(s)); Quality.show(s);
+        s.i0.U.e=f;
+        ShadowBuild.setModel("SM-S938Q"); assertFalse(Quality.supported(s)); Quality.show(s);
+        ShadowBuild.setModel("SM-S948Q"); s.finish(); assertFalse(Quality.supported(s)); Quality.show(s);
+        assertTrue(s.dialogs.isEmpty());
+    }
+    @Test public void noDialogAfterDestroy() {
+        controller.pause().stop().destroy();
+        assertTrue(s.isDestroyed()); assertFalse(Quality.supported(s)); Quality.show(s);
+        assertTrue(s.dialogs.isEmpty());
+    }
+    @Test public void unsupportedAndRemoteSourcesKeepDirectOutput() {
+        for (Uri uri:new Uri[]{null,f.N,Uri.parse("content://example.invalid/external/video/media/1")}) {
+            f.N=uri;
+            AlertDialog d=open();
+            assertTrue(message(d),message(d).contains("直接出力"));
+            assertTrue(d.getButton(NO).performClick());
+            drain();
+            assertFalse(d.isShowing()); assertTrue(s.dialogs.isEmpty());
+        }
+    }
+    @Test public void chooserToSettingsDoesNotResumeBetweenDialogs() {
+        AlertDialog decoder=new AlertDialog.Builder(s).setTitle("HW+")
+            .setNeutralButton("画質設定",(d,w)->Quality.show(s)).create();
+        s.C0(decoder);
+        assertTrue(decoder.getButton(DialogInterface.BUTTON_NEUTRAL).performClick());
+        drain();
+        assertFalse(decoder.isShowing());
+        assertEquals(0,s.resumes); assertEquals(1,s.dialogs.size());
+        AlertDialog settings=(AlertDialog)s.dialogs.get(0);
+        assertTrue(settings.isShowing()); assertFalse(settings.getButton(YES).isEnabled());
+        settings.cancel(); drain();
+        assertEquals(1,s.resumes); assertTrue(s.dialogs.isEmpty());
+    }
+    private void complete(AlertDialog d,Uri uri,QualityMeta meta) throws Exception {
+        Method m=Quality.class.getDeclaredMethod("complete",AlertDialog.class,ActivityScreen.class,FFPlayer.class,Uri.class,QualityMeta.class);
+        m.setAccessible(true); m.invoke(null,d,s,f,uri,meta);
+    }
+    @Test public void staleCallbacksCannotEnableCorrection() throws Exception {
+        AlertDialog d=open();
+        Uri first=f.N; f.N=Uri.parse("file:///different.mp4");
+        complete(d,first,null); drain();
+        assertFalse(d.isShowing()); assertTrue(s.dialogs.isEmpty());
+        f.N=first; d=open();
+        s.i0.U.e=new Video();
+        complete(d,first,null); drain();
+        assertFalse(d.isShowing()); assertTrue(s.dialogs.isEmpty());
+        s.i0.U.e=f; d=open();
+        complete(d,first,null);
+        assertFalse(d.getButton(YES).isEnabled());
+    }
+    private void output() {
+        surface=new Surface(){ @Override public boolean isValid(){return true;} };
+        s.W0=new ShadowSurfaceView.FakeSurfaceHolder() {
+            @Override public Surface getSurface() { return surface; }
+            @Override public Rect getSurfaceFrame() { return new Rect(0,0,1600,900); }
+        };
+        s.U0=new SurfaceView(s) { @Override public SurfaceHolder getHolder(){return s.W0;} };
+        f.p=s.W0;
+        s.setContentView(s.U0); drain();
+        s.U0.layout(0,0,1600,900);
+    }
+    @Test public void onlyEligibleMetadataEnablesTryAndClickRechecksPlayer() throws Exception {
+        output();
+        QualityMeta q=QualityMetaTest.inspect(QualityMetaTest.bt709(QualityMetaTest.HIGH));
+        assertTrue(q.eligible());
+        AlertDialog d=open();
+        f.N=Uri.parse("file:///test-source.mp4");
+        assertNull(Quality.reject(s,f,q));
+        complete(d,f.N,q);
+        assertTrue(message(d),message(d).contains("BT.709"));
+        assertTrue(d.getButton(YES).isEnabled());
+        s.i0.R=1;
+        assertTrue(d.getButton(YES).performClick());
+        drain(); assertTrue(s.dialogs.isEmpty());
+        assertSame(surface,Quality.select(f,surface));
+    }
+    @Test public void disabledForUnsafeRendererConditions() {
+        output();
+        QualityMeta q=QualityMetaTest.inspect(QualityMetaTest.bt709(QualityMetaTest.HIGH));
+        assertNull(Quality.reject(s,f,q));
+        f.hw=false; assertNotNull(Quality.reject(s,f,q)); f.hw=true;
+        f.video=false; assertNotNull(Quality.reject(s,f,q)); f.video=true;
+        f.format=100; assertNotNull(Quality.reject(s,f,q)); f.format=0;
+        f.y=true; assertNotNull(Quality.reject(s,f,q)); f.y=false;
+        f.P=3; assertNotNull(Quality.reject(s,f,q)); f.P=1;
+        s.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        assertNotNull(Quality.reject(s,f,q));
+        s.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        s.U0.layout(0,0,640,360); assertNotNull(Quality.reject(s,f,q));
+    }
+}
