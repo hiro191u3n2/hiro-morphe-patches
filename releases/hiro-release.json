@@ -1,8 +1,8 @@
 {
-  "version": "1.0.500",
-  "base": "1.0.499",
-  "sha256": "f01522c16ff12cdf51108796743aa86fca69a0d5e2910cf9b2475552451ad0a2",
-  "base_sha256": "af4843a6df6a5f33df54f1fc9a4b7e83760bad822e67fe68ede2f84d922b32a0",
-  "notes": "TikTok 48.1.3で、TikTok 0.11.0と機能が重なるシークバー、プレビュー画像、上書き用の内部番号の3項目をHiroから削除しました。Hiroは10項目（推奨8項目）です。\nTikTok側の「Show the progress bar」「Show the progress bar thumbnail」は初期オンです。動画情報の欠落時や高負荷時の表示はTikTok側の動作に従います。以前Hiroのバージョンコード維持をオンにしていた場合は、上書き前にTikTok側の「Hide Play Store update offer」をオンにし、同じ署名鍵を使ってください。使っていなかった場合はオフのままで構いません。",
+  "version": "1.0.501",
+  "base": "1.0.500",
+  "sha256": "58ae5b7a864982e9dd2f49c81cd12e471ff2d0e9367d518de31969ba4bb531e6",
+  "base_sha256": "f01522c16ff12cdf51108796743aa86fca69a0d5e2910cf9b2475552451ad0a2",
+  "notes": "Galaxy S26 UltraのMX Player Pro 1.93.4で、温度制限が軽度でも60fps動画の補間が止まる問題を修正しました。軽度では動き検出を軽量化して120fpsの目標を維持し、中程度では最軽量で24〜30fps動画を60fpsへ、59.94・60fps動画を120fpsへ補間します。120fps設定時の目標で、横・縦4Kの補正解像度は維持します。再生中の左上に温度制限の段階を表示し、状態が変わると再判定します。高温・省電力時の保護と処理遅延による負荷調整は維持します。元の1.93.4に画質補正パッチを再適用してください。実機での持続性能は未確認です。",
   "updated_catalog": true
 }

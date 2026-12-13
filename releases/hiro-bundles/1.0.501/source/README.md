@@ -1,0 +1,134 @@
+# Hiro 1.0.501 · MX Player Pro 1.93.4 (2001002584)
+
+Reapply the existing HW+の画質設定とGPU輪郭補正（S26 Ultra） patch to the original split package. Keep the signing key used for the previous installation. Other playback and toolbar selections remain independent.
+
+## Controls
+
+On SM-S948 devices running API 36 or later, open HW+ → 画質設定 during playback. Automatic correction is enabled by default for eligible video. フレーム補間 is an experimental feature. It starts off. Select 60 fps for the first trial or 120 fps to request a higher output rate. The app stores the choice and the independent automatic and anime switches. It stores no clip name or playback history for interpolation. Switch to オフ to keep the existing correction with no interpolation. Use 直接出力に戻す to compare against direct playback.
+
+### Live playback readout
+
+再生中に補正状態を表示 starts enabled. Turn it off in HW+ → 画質設定 for an unobstructed picture. The switch is saved separately from interpolation, anime and automatic correction. The translucent upper-left text belongs to the playback activity. It has no focus, intercepts no touches, uses no system overlay permission and refreshes once per second during foreground HW+ playback. Pausing or turning off the overlay stops its polling and measurement. Opening the MX dialog can pause playback.
+
+- シャープネス shows the running correction tier after recent successful output. The strength varies with image content. A flat region may stay unchanged.
+- 補間 reports 動作中 only after an actual successful intermediate output in the last second. 生成 counts those outputs. Waiting for valid input, disabled interpolation, a rate already close to the target, load and direct output are separate conditions. Even a generated frame may reuse original pixels when the motion estimate is unreliable.
+- 入力 measures distinct source frames with a successful output. GPU measures successful EGL swaps, including synthetic frames. Both use the last second and require a sufficient time span. A stalled worker invalidates the reading. These are independent of physical refresh and decoder queue depth.
+- The size line compares oriented video dimensions with the correction surface. Android fits the result to the actual display. In direct mode only the available input size and status are shown.
+
+The motion target is a request. The app checks modes at the current resolution and can limit the target to 60 or disable it. The decoder speed, audio clock and system display settings stay unchanged. The on-demand GPU出力 reading measures successful EGL swaps over a rolling window of up to two seconds. 生成 counts submitted intermediate frames, including any regions that use an original pixel. 見送り counts canceled synthetic positions. These measurements cannot tell how many distinct frames the display showed.
+
+## Picture and format coverage
+
+- Correction keeps at least the original pixel dimensions after orientation. The previous enlargement limits still apply when expanding smaller images. Examples include 3840 × 2160 → 3840 × 2160, 2160 × 3840 → 2160 × 3840 and 1920 × 1080 → 2560 × 1440 when the view allows. The worker checks actual EGL dimensions, maximum texture size and viewport capabilities before switching MX surfaces. Failures leave or restore direct playback. No lower-resolution correction target is selected under load.
+- The metadata probe accepts 0, 90, 180 and 270 degrees and normalizes corresponding negative angles. MX's orientation and displayed width and height must match the probe. The decoder keeps the coded dimensions. The shader composes a missing turn with the producer's crop and vertical flip. A transform already interchanging axes is retained for a quarter turn. A producer sign check handles 180°. Nonstandard producer transforms can still need device-specific validation.
+- Spatial correction uses local luma enhancement and bounds the change near edges. The light tier reduces work. The separate anime option remains available.
+- Local progressive AVC and HEVC Main with supported parameter sets, VP8 and VP9 profile 0 are eligible. The probe checks 8-bit 4:2:0, dimensions up to 3840 by 2160 in either orientation, supported rotation, no conflicting declared aspect or crop, and a single unprotected video stream. VP playback requires a matching clear sync frame header up to 4 MiB. The actual MX decoder codec and layout are checked again. The opaque MediaCodec output ID is accepted only after these checks.
+- BT.601 and BT.709 are supported. Missing color tags alone no longer disqualify an otherwise compatible signal. Explicitly contradictory or unsupported color metadata stays excluded. Unspecified tags are imperfect evidence. The render worker checks the Android dataspace on each frame and falls back on incompatible output. Known HDR, 10-bit, BT.2020, secure content, network streams, PiP and power saving retain direct playback.
+- The URI probe recognizes ordinary local paths, local MediaStore video and file items, and selected individual Android media and external-storage documents. It uses existing read access and requires a bounded regular file. Cloud services, arbitrary providers and ambiguous streams remain outside the filter.
+- The view may be up to six times smaller on either axis. The corrected image is scaled only for final composition. Small windows and 4K sources can use more GPU time and memory than in previous versions. The two 3840 × 2160 RGBA8 motion surfaces alone occupy about 63.3 MiB, excluding the motion field, decoder and swap chain.
+
+## Thermal response
+
+The readout shows the system thermal restriction separately from missed deadlines, GPU errors and power saving. It is a status level, not a thermometer. A 120 fps target on a compatible screen follows this policy when timing allows.
+
+| 温度制限 | 24, 25 and 30 fps input | 59.94 and 60 fps input | Motion search |
+| --- | --- | --- | --- |
+| なし | 120 | 120 | Adaptive |
+| 軽度 | 120 | 120 | Light or minimum |
+| 中程度 | 60 | 120 | Minimum |
+| 高温 | Direct playback | Direct playback | Suspended |
+
+The moderate cap is 60 only when that adds frames (60 > 1.02 × input fps). The app never raises an explicit 60 fps choice to 120. A light or moderate transition no longer discards the input cadence estimate. The next source boundary applies the new policy. Existing overload and display limits remain independent.
+
+A main-thread PowerManager listener reads the latest status to avoid stale events. A five-second watchdog covers missed callbacks and power saving. Foreground automatic mode can retry from direct output after a thermal interruption. Pause, stop, manual direct output and changing videos cancel the corresponding observer. Reopening the output still depends on eligibility, the current surface and playback state.
+
+## Adaptive interpolation
+
+During the first three seconds of active interpolation, ordinary missed deadlines can lighten motion analysis while keeping the requested rate. Thermal limits and severe sustained submission delays remain effective immediately. The readout shows 開始調整中 and the current search setting (標準, 軽量 or 最軽量). 処理遅延 indicates missed timing, 描画負荷 indicates spatial workload and 高温 indicates a severe thermal limit. A confirmed out-of-memory condition on the optional motion path shows メモリ不足. Other motion rendering failures show GPUエラー.
+
+If misses persist at the lowest search cost, the renderer tries 60 Hz when that would add frames, then suspends synthesis. After about 2.5 seconds of stable processing per step it can resume at low cost and improve the rate before restoring search detail. A 59.94 or 60 fps source returns directly to the 120 Hz target. The timer restarts on further pressure. During a short timing interruption the two GPU images can be reused for up to four seconds of continued playback. The old frame pair is invalidated. Explicit disable, higher thermal pressure, spatial overload at the lowest tier, rendering failure and teardown free the storage.
+
+## Timing and tradeoffs
+
+- Interpolation takes roughly 10 through 120 fps after speed adjustment and requires a target more than 2% above the input. A 60 fps clip needs the 120 fps target. At 90 to 120 the normal sequence is one, one, two output positions per pair. At 10 to 120 it can request up to 12 including the real endpoint. With a missing interval, wait for eight regular source intervals to estimate playback cadence. When MX reports exactly 25 fps, two stable windows substantially at odds with the nominal rate can override it. Inconsistent, non-increasing or missing frame times can prevent synthesis. Irregular presentation timestamps are checked against observed timing.
+- The renderer needs both source images. Video may lag audio by roughly one source interval plus device and presentation delays. Fast pans, complex patterns, overlays and occlusions can cause artifacts or little improvement. Select off if motion or sync looks worse. GPU workload, heat, memory and power use can rise significantly, especially with large output surfaces.
+- On unstable timing, seek, crop, color, speed or setting changes the worker drops pending interpolation and reseeds from actual frames. Repeated missed deadlines and thermal stress lower or disable interpolation. The worker can retry after sustained recovery. Setup or rendering failures in the optional passes disable them for that session. The ordinary correction path has its own load and direct-playback fallback.
+- Two reusable RGBA8 render targets hold the spatially corrected images. A third stores a sparse motion field and confidence. Output areas above 2560 × 1440 use 16, 24 or 32 pixel tiles. Other sizes use 8, 12 or 16. A clamped active region in one reusable grid varies the analysis cost. The two source surfaces and final synthesis stay at full correction resolution. Candidate search is bounded at 15 pixels per axis at output resolution. The final shader warps the two images and rejects unreliable correspondences in favor of the temporally closer source. An output from this step never becomes the next source. The previous single-frame temporal denoiser runs only outside interpolation. The existing spatial correction and anime option remain available.
+- No Galaxy S26 Ultra hardware playback, battery, sustained frame rate, temperature or end-to-end audio synchronization measurement was available. Host tests establish control behavior and pixel results on specific fixtures.
+
+## Rebuild
+
+Use JDK 21 with JAVA_HOME set, Python 3, Bash, unzip and the following three inputs in the tools directory.
+
+| File | SHA-256 |
+| --- | --- |
+| provider.jar (Morphe Desktop 2.3.0-dev.3) | 2f95d8784a21139abd574b9ca3f17c255e465fce74e0c1e30632671efeb749ce |
+| r8.jar (8.13.17) | d31fd0dc751d48740009cdd9a485126acb1d0d14c59b9f05579479940f4adf74 |
+| android.jar (API 37.0 r2) | bf1b4387cc7ca94fc6ef684f040d9d16fbf16248e181819f020736ea2053f177 |
+
+Run from this directory.
+
+    bash build.sh /path/to/Hiro_Morphe_Patches_v1.0.500.mpp /path/to/tools /path/to/new.mpp 2026-12-13T17:03:21
+
+The expected output is 50,140,177 bytes with SHA-256 58ae5b7a864982e9dd2f49c81cd12e471ff2d0e9367d518de31969ba4bb531e6. The two release builds and the delta reconstruction matched. The build verified 799 unchanged provider classes.
+
+## Verification
+
+Use the offline JUnit and Robolectric tools with libs, compile/android-all.jar and sdk for APIs 36 and 37. For DEX tests, supply an APK patched with all MX selections. Shader tests use Mesa EGL and GLES on Linux. The motion FBO test calls the driver through the JDK 21 preview foreign function API.
+
+    bash tests/loadextra/run.sh
+    bash tests/metaextra/run.sh /path/to/robolectric-tools
+    bash tests/entryextra/run.sh /path/to/robolectric-tools
+    bash tests/fitextra/run.sh /path/to/provider.jar /path/to/new.mpp /path/to/all.apk --patched
+    bash tests/rgbextra/android.sh /path/to/robolectric-tools runtime/QualityRgb.java
+    bash tests/rgbextra/dex.sh /path/to/provider.jar /path/to/all.apk
+    python3 tests/session/run.py quality/Quality.java
+    python3 tests/shader/test_lifecycle.py quality/QualityGl.java quality/QualityShader.java
+    python3 tests/shader/check_gl.py tests/shader/check_shader.py quality/QualityGl.java quality/QualityShader.java
+    bash tests/entryextra/dex.sh /path/to/provider.jar /path/to/all.apk
+
+    bash tests/clockextra/run.sh
+    python3 tests/shader/check_motion.py quality/QualityMotionShader.java
+    FULL_UHD=1 bash tests/motionextra/run.sh
+    bash tests/hudextra/run.sh /path/to/robolectric-tools
+    bash tests/meterextra/run.sh
+    python3 tests/shader/orientation.py
+
+All 13 application profiles in tests.json passed, including the previous and current default and full selections, plus every nonempty combination of GPU correction, RGB and fit. The other ten options without the modified patch produced identical APK bytes across releases. All 19 native libraries matched for equivalent selections.
+
+The timing model passed 8,348,042 assertions, including 402,019 baseline source intervals and 1,012,994 planned outputs. The host suite covers 775 session checks, 30 settings and entry tests, 38 format eligibility tests, 18 overlay tests, 60,855 meter checks and 27,000 load-controller checks. The GL lifecycle suite includes observed cadence, portrait geometry, thermal changes, recovery, pause, cancellation, color changes and resource failures. No playback benchmark was run on a Galaxy device.
+
+### Rotation and native dimensions
+
+Eight external-texture draws on Mesa exercised both UHD orientations and all four rotations using the actual transformation matrices from Java. The maximum difference on the asymmetric grayscale chart was one code value out of 255. Host tests check already turned buffers, crop, direct fallback on size or hardware limits, the 30 to 120 fps readout, timestamps, stale events and off/paused behavior. These checks cannot establish real phone performance, especially for 4K with interpolation.
+
+### Edge fixtures
+
+The correction shaders completed 810 test draws on Mesa. The following earlier shader comparison includes the reduction path for regression coverage. Current playback uses native or larger correction targets. Each value below averages the maximum adjacent luma step over 16 positions of a soft edge in an 8-bit grayscale test image. Higher values mean a steeper edge on this fixture. The increase cannot be taken as a percentage change in overall picture quality.
+
+| Output scale | 1.0.492 | 1.0.493 |
+| --- | ---: | ---: |
+| Native | 56.750 | 59.875 |
+| 4/3 enlargement | 45.250 | 47.938 |
+| 2x enlargement | 30.812 | 31.375 |
+| 2/3 reduction | 72.000 | 79.323 |
+| 1/2 reduction | 81.375 | 87.812 |
+| 1/3 reduction | 109.490 | 112.615 |
+
+The 2/3 test models the scale of UHD to 1440p. A separate 3840 × 2160 stripe fixture at 2560 × 1440 retained the same 13.627 alias RMS. One already sharp sinusoidal pattern at 2x had slightly higher error, 8.145 versus 8.126. Sharpening can still accentuate compression artifacts, fine patterns or grain.
+
+### Interpolation fixtures
+
+The motion test ran 62 vector-field draws and 199 output draws. The table gives RGB root mean square error in 8-bit code units against known midpoints. The two pan tests exclude a 16-pixel border. These fixtures include a displacement outside the motion search to show its limit.
+
+| Synthetic motion | Repeat nearest | Linear blend | Motion |
+| --- | ---: | ---: | ---: |
+| 1280 × 720 pan by 6 px | 30.444 | 15.450 | 0.000 |
+| 1920 × 1080 pan by 8 px | 39.036 | 24.746 | 0.000 |
+| Detailed texture shifted by (10, 4) | 59.691 | 51.703 | 40.584 |
+| Detailed texture shifted by (0, 16) | 59.693 | 51.649 | 59.658 |
+
+For the last case 99.90% of pixels match the nearest source. The separate Java GL integration test used real external textures on Mesa. It checked endpoint equality, midpoint error, texture reuse, reset, deliberate framebuffer failure, spatial fallback, state restoration and release.
+
+
+At 3840 × 2160 the vector grids measured 240 × 135, 160 × 90 and 120 × 68. The vertical tests transposed these dimensions. Across those six cases the original endpoints matched the full-resolution spatial result byte for byte. On a controlled 4-pixel translation, midpoint RMS error was 0.0276 to 0.0280 compared with about 20.757 for the nearest source. Fewer search sites alone do not predict device throughput. Fast motion and small objects can be less accurate at lower search density.

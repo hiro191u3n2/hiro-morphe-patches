@@ -1,0 +1,804 @@
+package app.hiro.mxplay;
+
+import android.graphics.SurfaceTexture;
+import android.hardware.DataSpace;
+import android.opengl.EGL14;
+import android.opengl.EGLConfig;
+import android.opengl.EGLContext;
+import android.opengl.EGLDisplay;
+import android.opengl.EGLExt;
+import android.opengl.EGLSurface;
+import android.opengl.GLES11Ext;
+import android.opengl.GLES30;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Surface;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * A single-use relay on a dedicated GL HandlerThread. The caller owns the output
+ * Surface and the handler. This class owns the decoder input, texture and EGL state.
+ * Open and close on that same thread. No busy waits, readbacks or glFinish.
+ */
+public final class QualityGl implements SurfaceTexture.OnFrameAvailableListener, Runnable {
+    private static final int EXT = GLES11Ext.GL_TEXTURE_EXTERNAL_OES;
+    private static final String VERTEX =
+        "#version 300 es\n" +
+        "precision highp float;\n" +
+        "out highp vec2 vUv;\n" +
+        "uniform mat4 uTransform;\n" +
+        "void main(){\n" +
+        "    vec2 uv = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n" +
+        "    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);\n" +
+        "    vUv = (uTransform * vec4(uv, 0.0, 1.0)).xy;\n" +
+        "}\n";
+
+    private EGLDisplay display;
+    private EGLContext context;
+    private EGLSurface window;
+    private Handler handler;
+    private Surface input;
+    private SurfaceTexture frames;
+    private Runnable failure, firstFrame;
+    private boolean initialized, current, timed, queued, failed, closed;
+    private int width, height, outputWidth, outputHeight, transform, texel, bounds, ratio, strength;
+    private int rotation, expectedWidth, expectedHeight;
+    private final QualityClock clock = new QualityClock();
+    private final QualityMotion motion = new QualityMotion();
+    private final Runnable delayed = this::phase;
+    private volatile Runnable rateChanged;
+    // The HUD reads completed swaps. Turning it off drops its history immediately.
+    private volatile QualityMeter monitor;
+    private volatile int drawnTier;
+    private boolean sourcePending;
+
+    void monitor(boolean enabled) {
+        if (!enabled) monitor=null;
+        else if (monitor==null) monitor=new QualityMeter();
+    }
+
+    private void clearMonitor() {
+        QualityMeter m=monitor;
+        if (m!=null) m.reset();
+    }
+
+    String hud(int requested) {
+        QualityMeter m=monitor;
+        long now=System.nanoTime();
+        int tier=drawnTier;
+        String label=tier==0 ? "高画質" : tier==1 ? "バランス" : "軽量";
+        String sharp=m!=null && m.recent(now) ? "有効（"+label+"）" : "待機";
+        int heat=thermalStatus;
+        int hz=heat>=3 ? 0 : effective;
+        String why=stopReason(requested,heat);
+        String state=m!=null ? m.summary(now,requested,hz,why) : "補間　待機\n入力 計測中　GPU 計測中";
+        String detail="";
+        if (requested>0 && m!=null && m.recent(now)) {
+            if (hz>0) {
+                int effort=drawnEffort;
+                String analysis=effort==2 ? "最軽量" : effort==1 ? "軽量" : "標準";
+                String reason=hz<requested && targetHz==hz ?
+                    "画面の上限" : clock.warming() ? "開始調整中" :
+                    clock.recovering() ? "復帰判定中" : load.tier()>0 ? "描画負荷" :
+                    clock.throttled() ? "処理遅延" : "";
+                detail="\n動き検出 "+analysis+(reason.isEmpty() ? "" : "・"+reason);
+            } else if (!motionFault && targetHz>0 && heat<3 &&
+                    fps>=10 && fps*1.02<targetHz && load.tier()<2 && clock.recovering()) {
+                detail="\n補間の復帰判定中";
+            }
+        }
+        return "シャープネス　"+sharp+"\n"+state+detail+"\n"+thermalLabel(heat);
+    }
+
+    // Android supplies a throttling level, not a temperature in degrees.
+    static String thermalLabel(int heat) {
+        return heat>=3 ? "温度制限　高温" : heat==2 ? "温度制限　中程度" :
+                heat==1 ? "温度制限　軽度" : "温度制限　なし";
+    }
+
+    // Report actual constraints. A reduced effective rate does not measure GPU use.
+    private String stopReason(int requested,int heat) {
+        if (heat>=3) return "高温";
+        if (motionFault) return memoryFault ? "メモリ不足" : "GPUエラー";
+        int cap=targetHz;
+        double input=fps;
+        if (cap==0) return "画面の上限";
+        if (requestedFps<0 && input==0) return "入力を計測中";
+        if (requestedFps==0) return "再生待ち";
+        if (input<10 || input>120.01) return "入力範囲外";
+        if (input*1.02>=cap) return requested>cap ? "画面の上限" : "入力が目標以上・同等";
+        if (load.tier()>=2) return "描画負荷";
+        if (clock.throttled()) return "処理遅延";
+        return "切替中";
+    }
+
+    private volatile int targetHz, effective, drawnEffort;
+    private volatile boolean motionFault, memoryFault;
+    private long keepUntil;
+    private int activeEffort, coalescedForFrame;
+    private int program, slot, count;
+    private final QualityLoad load = new QualityLoad();
+    private int coalesced, tierLocation, animeLocation, useHistoryLocation;
+    private int sentTier = -1, sentAnime = -1, sentHistory = -1;
+    private int historyTexture, historyEpoch, resetEpoch, previousColor;
+    private boolean historyUnavailable, hasHistory, transformed;
+    private long previousPts, previousDraw;
+    private volatile boolean animeEnabled;
+    private volatile int thermalStatus;
+    // Zero is paused. A missing nominal frame period is a separate state:
+    // only the render thread may estimate that rate from real input arrivals.
+    private volatile double requestedFps, fps;
+    private double candidate;
+    private long sampleTime, shortest, longest;
+    private int samples;
+    private final AtomicInteger discontinuity = new AtomicInteger();
+    private final AtomicInteger seeks = new AtomicInteger();
+    private final float[] previousTransform = new float[16];
+    private final int[] scratch = new int[2];
+    private final float[] matrix = new float[16];
+
+    /** UI setters never touch GL state. Only the render thread accesses EGL. */
+    public void onMotionRateChanged(Runnable callback) { rateChanged = callback; }
+    public void motion(int target) {
+        int hz = target==60 || target==120 ? target : 0;
+        if (targetHz!=hz) {
+            targetHz=hz;
+            discontinuity.incrementAndGet();
+        }
+    }
+    public int motionRate() { return effective; }
+    public void anime(boolean enable) {
+        if (animeEnabled!=enable) {
+            animeEnabled=enable;
+            discontinuity.incrementAndGet();
+        }
+    }
+    public void resetHistory() {
+        discontinuity.incrementAndGet();
+        seeks.incrementAndGet();
+    }
+    public void cadence(double rate) {
+        double next = rate == -1 || (rate > 0 && rate <= 120.01) ? rate : 0;
+        if ((next==0)!=(requestedFps==0) || Math.abs(next-requestedFps)>0.0001) {
+            requestedFps = next;
+            discontinuity.incrementAndGet();
+        }
+    }
+
+    // Estimate wall cadence, not media speed. A timestamp can be in media
+    // time even when playback is sped up. Exclude duplicates, seek boundaries,
+    // stalls and coalesced inputs. Synthetic swaps never enter this method.
+    private double observedRate(long now, long pts, int burst, double nominal) {
+        long gap = now - previousDraw;
+        if (historyEpoch!=discontinuity.get() || pts<=0 || previousPts<=0 ||
+                pts<=previousPts || gap<=0 || gap>150_000_000L) {
+            samples=0;
+            candidate=0;
+            return nominal;
+        }
+        if (burst!=0 || gap<4_000_000L) {
+            // Let the normal missed-frame controller account for transient
+            // pressure instead of restarting the motion pass after every miss.
+            samples=0;
+            candidate=0;
+            return fps;
+        }
+        if (samples==0) {
+            shortest=longest=gap;
+            sampleTime=0;
+        }
+        shortest=Math.min(shortest,gap);
+        longest=Math.max(longest,gap);
+        sampleTime+=gap;
+        if (++samples<8) return fps;
+        samples=0;
+        long mean=sampleTime/8;
+        double measured=8e9/sampleTime;
+        if (shortest<mean/2 || longest>mean+mean/2 || measured<9.9 || measured>121.2) {
+            candidate=0;
+            return nominal;
+        }
+        measured=Math.max(10,Math.min(120,measured));
+        // MX can report a default 40 ms frame period. Keep genuine 25p
+        // intact. Override only after two consecutive, matching windows
+        // disagree substantially with that nominal rate.
+        if (nominal>0) {
+            if (Math.abs(measured-nominal)<=nominal*0.12) {
+                candidate=0;
+                return nominal;
+            }
+            if (Math.abs(candidate-measured)>measured*0.035) {
+                candidate=measured;
+                return fps;
+            }
+            candidate=measured;
+        }
+        // Stabilize small variations to avoid repeatedly resetting the
+        // fractional output schedule. Never retain a lock across a mode change.
+        if (Math.abs(measured-fps)<fps*0.035 &&
+                (fps*1.02<60)==(measured*1.02<60) &&
+                (fps*1.02<120)==(measured*1.02<120)) return fps;
+        return measured;
+    }
+
+    private void inputRate(long now, long pts, int burst) {
+        double next=requestedFps;
+        if (next<0 || next==25) next=observedRate(now,pts,burst,Math.max(0,next));
+        else {
+            samples=0;
+            candidate=0;
+        }
+        if (next!=fps) {
+            fps=next;
+            hasHistory=false;
+            load.cadence(next);
+        }
+    }
+    public void thermal(int level) {
+        int next = Math.max(0, Math.min(3, level));
+        int before = thermalStatus;
+        if (next == before) return;
+        thermalStatus=next;
+        // LIGHT and MODERATE change the effort at the next source boundary.
+        // Repeated thermal changes must not invalidate the measured cadence
+        // or discard the queued endpoint of the current pair. SEVERE must.
+        if (next>=3 || before>=3) discontinuity.incrementAndGet();
+    }
+    public String stats() {
+        int heat=thermalStatus;
+        String label="\n"+thermalLabel(heat);
+        if (targetHz==0) return load.stats()+label;
+        if (heat>=3) return load.stats()+"\n補間なし（高温）"+label;
+        if (effective>0) return clock.stats()+label;
+        if (!motionFault && requestedFps<0 && fps==0) return load.stats()+"\n補間待機中（入力fpsを確認中）"+label;
+        return load.stats()+"\n"+(motionFault ? "補間を使用できません（"+stopReason(targetHz,heat)+"）" : clock.stats())+label;
+    }
+    public int tier() { return Math.max(load.tier(), Math.min(2,thermalStatus)); }
+
+    // Requested intermediate size, in display orientation. The decoder
+    // SurfaceTexture always uses the encoded dimensions passed to open().
+    void layout(int rotation, int outWidth, int outHeight) {
+        require(handler==null && !closed && outWidth>0 && outHeight>0 &&
+                (rotation==0 || rotation==90 || rotation==180 || rotation==270), "Video layout");
+        this.rotation=rotation;
+        expectedWidth=outWidth;
+        expectedHeight=outHeight;
+    }
+
+    private boolean quarterTurn() { return rotation==90 || rotation==270; }
+
+    public Surface open(Surface output, int width, int height, Handler handler,
+                        Runnable failure, Runnable firstFrame) {
+        require(!closed && this.handler == null && handler != null &&
+                handler.getLooper() == Looper.myLooper(), "GL thread");
+        this.handler = handler;
+        this.failure = failure;
+        this.firstFrame = firstFrame;
+        this.width = width;
+        this.height = height;
+        try {
+            require(output != null && output.isValid() && width > 0 && height > 0
+                    && failure != null && firstFrame != null, "GL target");
+            setup(output);
+            return input;
+        } catch (RuntimeException | LinkageError e) {
+            close();
+            throw new IllegalStateException("Quality setup", e);
+        }
+    }
+
+    private static void require(boolean ok, String reason) {
+        if (!ok) throw new IllegalStateException(reason);
+    }
+
+    private void setup(Surface output) {
+        display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        require(display != null && !EGL14.EGL_NO_DISPLAY.equals(display), "EGL display");
+        initialized = EGL14.eglInitialize(display, scratch, 0, scratch, 1);
+        require(initialized && EGL14.eglBindAPI(EGL14.EGL_OPENGL_ES_API), "EGL init");
+        int[] attributes = {
+            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
+            EGL14.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR,
+            EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
+            EGL14.EGL_DEPTH_SIZE, 0, EGL14.EGL_STENCIL_SIZE, 0, EGL14.EGL_NONE
+        };
+        EGLConfig[] configs = new EGLConfig[1];
+        require(EGL14.eglChooseConfig(display, attributes, 0, configs, 0, 1, scratch, 0)
+                && scratch[0] == 1 && configs[0] != null, "RGB8 ES3 config");
+        context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT,
+                new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE}, 0);
+        require(context != null && !EGL14.EGL_NO_CONTEXT.equals(context), "EGL context");
+        window = EGL14.eglCreateWindowSurface(display, configs[0], output,
+                new int[]{EGL14.EGL_NONE}, 0);
+        require(window != null && !EGL14.EGL_NO_SURFACE.equals(window), "EGL output");
+        current = EGL14.eglMakeCurrent(display, window, window, context);
+        require(current, "EGL bind");
+        String extensions = EGL14.eglQueryString(display, EGL14.EGL_EXTENSIONS);
+        timed = extensions != null && (" " + extensions + " ").contains(" EGL_ANDROID_presentation_time ");
+        require(EGL14.eglQuerySurface(display, window, EGL14.EGL_WIDTH, scratch, 0)
+                && EGL14.eglQuerySurface(display, window, EGL14.EGL_HEIGHT, scratch, 1)
+                && scratch[0] > 0 && scratch[1] > 0, "EGL buffer size");
+        outputWidth = scratch[0];
+        outputHeight = scratch[1];
+        if (expectedWidth!=0) {
+            // Check the actual EGL target before any decoder redirection.
+            // A failed check leaves MX on its original direct surface.
+            require(outputWidth==expectedWidth && outputHeight==expectedHeight &&
+                    outputWidth>=(quarterTurn()?height:width) &&
+                    outputHeight>=(quarterTurn()?width:height), "Unexpected video target");
+        }
+        GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE,scratch,0);
+        require(scratch[0]>=Math.max(Math.max(width,height),Math.max(outputWidth,outputHeight)),
+                "Texture dimensions");
+        GLES30.glGetIntegerv(GLES30.GL_MAX_VIEWPORT_DIMS,scratch,0);
+        require(scratch[0]>=outputWidth && scratch[1]>=outputHeight &&
+                GLES30.glGetError()==GLES30.GL_NO_ERROR,"Viewport dimensions");
+        GLES30.glViewport(0, 0, outputWidth, outputHeight);
+        // Use the shader's stable sub-code dither only, without stacking driver noise.
+        GLES30.glDisable(GLES30.GL_DITHER);
+
+        program = GLES30.glCreateProgram();
+        require(program != 0, "GL program");
+        attach(program, GLES30.GL_VERTEX_SHADER, VERTEX);
+        attach(program, GLES30.GL_FRAGMENT_SHADER, QualityShader.FRAGMENT);
+        GLES30.glLinkProgram(program);
+        GLES30.glGetProgramiv(program, GLES30.GL_LINK_STATUS, scratch, 0);
+        require(scratch[0] == GLES30.GL_TRUE, "GL link");
+        GLES30.glUseProgram(program);
+        transform = uniform(program, "uTransform");
+        bounds = uniform(program, "uBounds");
+        texel = uniform(program, "uTexel");
+        ratio = uniform(program, "uRatio");
+        strength = uniform(program, "uStrength");
+        tierLocation = uniform(program, "uTier");
+        animeLocation = uniform(program, "uAnime");
+        useHistoryLocation = uniform(program, "uUseHistory");
+        GLES30.glUniform1i(uniform(program, "uHistory"), 1);
+        GLES30.glUniform1i(uniform(program, "uVideo"), 0);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+        GLES30.glGenTextures(1, scratch, 0);
+        int id = scratch[0];
+        require(id != 0, "OES texture");
+        GLES30.glBindTexture(EXT, id);
+        GLES30.glTexParameteri(EXT, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR);
+        GLES30.glTexParameteri(EXT, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR);
+        GLES30.glTexParameteri(EXT, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
+        GLES30.glTexParameteri(EXT, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+        require(GLES30.glGetError() == GLES30.GL_NO_ERROR, "OES setup");
+        frames = new SurfaceTexture(id);
+        frames.setDefaultBufferSize(width, height);
+        frames.setOnFrameAvailableListener(this, handler);
+        input = new Surface(frames);
+        require(input.isValid(), "OES input");
+    }
+
+    private void attach(int program, int type, String source) {
+        int shader = GLES30.glCreateShader(type);
+        require(shader != 0, "GL shader");
+        GLES30.glShaderSource(shader, source);
+        GLES30.glCompileShader(shader);
+        GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, scratch, 0);
+        require(scratch[0] == GLES30.GL_TRUE, "GL compile");
+        GLES30.glAttachShader(program, shader);
+        GLES30.glDeleteShader(shader);
+    }
+
+    private static int uniform(int program, String name) {
+        int location = GLES30.glGetUniformLocation(program, name);
+        require(location >= 0, name);
+        return location;
+    }
+
+    @Override public void onFrameAvailable(SurfaceTexture source) {
+        if (closed || failed || source != frames) return;
+        if (queued) {
+            if (coalesced < 65535) coalesced++;
+            return;
+        }
+        if (slot<count && fresh()) clock.lateEndpoint();
+        cancelPhase();
+        queued = true;
+        if (!handler.post(this)) fail();
+    }
+
+    // Validate every decoded buffer even for SD and untagged local clips.
+    static boolean sdr(int dataSpace) {
+        int standard = DataSpace.getStandard(dataSpace);
+        int transfer = DataSpace.getTransfer(dataSpace);
+        int range = DataSpace.getRange(dataSpace);
+        return (standard == DataSpace.STANDARD_UNSPECIFIED || standard == DataSpace.STANDARD_BT709
+                || standard == DataSpace.STANDARD_BT601_525 || standard == DataSpace.STANDARD_BT601_625
+                || standard == DataSpace.STANDARD_BT601_525_UNADJUSTED
+                || standard == DataSpace.STANDARD_BT601_625_UNADJUSTED)
+            && (transfer == DataSpace.TRANSFER_UNSPECIFIED || transfer == DataSpace.TRANSFER_SMPTE_170M
+                || transfer == DataSpace.TRANSFER_SRGB || transfer == DataSpace.TRANSFER_GAMMA2_2)
+            && (range == DataSpace.RANGE_UNSPECIFIED || range == DataSpace.RANGE_LIMITED
+                || range == DataSpace.RANGE_FULL);
+    }
+
+    // Forward only plausible monotonic release times. Media-relative PTS, old frames
+    // and arbitrary timestamps after a seek must not block the compositor.
+    static long presentation(long timestamp, long now) {
+        return timestamp > now && timestamp <= now + 100_000_000L ? timestamp : now;
+    }
+
+    // The shader also varies its gain locally. Limit the maximum at native
+    // resolution, ramp up to 4/3 and 2x, and use a milder gain after minification.
+    static float gain(float sourcePerPixel) {
+        if (sourcePerPixel >= 1f)
+            return 0.35f + Math.min(0.05f, 0.10f * (sourcePerPixel - 1f));
+        float scale = 1f / sourcePerPixel;
+        return Math.min(1f, Math.min(0.35f + 1.35f * (scale - 1f),
+                                    0.80f + 0.30f * (scale - 4f / 3f)));
+    }
+
+    // Compose a missing turn on the right of the producer's crop and flip.
+    // GL uses bottom-left UV. For a clockwise picture turn of 90 degrees
+    // the output sample (s,t) comes from (1-t,s) in the source image.
+    private void orient() {
+        if (rotation==0) return;
+        float a=matrix[0], b=matrix[4], c=matrix[1], d=matrix[5];
+        if (quarterTurn() && a==0 && d==0 && b!=0 && c!=0) return;
+        require(b==0 && c==0 && a!=0 && d!=0, "Unsupported video transform");
+        if (rotation==180 && a<0 && d>0) return; // Already turned, including OES Y inversion.
+        if (rotation==90) {
+            matrix[0]=matrix[5]=0;
+            matrix[4]=-a; matrix[1]=d;
+            matrix[12]+=a;
+        } else if (rotation==270) {
+            matrix[0]=matrix[5]=0;
+            matrix[4]=a; matrix[1]=-d;
+            matrix[13]+=d;
+        } else {
+            matrix[0]=-a; matrix[5]=-d;
+            matrix[12]+=a; matrix[13]+=d;
+        }
+    }
+
+    private void transform() {
+        frames.getTransformMatrix(matrix);
+        boolean changed = !transformed;
+        for (int i = 0; i < 16; i++) {
+            if (matrix[i] != previousTransform[i]) {
+                changed = true;
+                previousTransform[i] = matrix[i];
+            }
+        }
+        if (!changed) return;
+        hasHistory = false;
+        transformed = true;
+        clock.reset();
+        orient();
+        float a = matrix[0], b = matrix[4], c = matrix[1], d = matrix[5];
+        float x = matrix[12], y = matrix[13];
+        int cols=quarterTurn()?height:width, rows=quarterTurn()?width:height;
+        float dx = Math.abs(a) / cols + Math.abs(b) / rows;
+        float dy = Math.abs(c) / cols + Math.abs(d) / rows;
+        float x0 = x + Math.min(0f, a) + Math.min(0f, b) + 0.5f * dx;
+        float y0 = y + Math.min(0f, c) + Math.min(0f, d) + 0.5f * dy;
+        float x1 = x + Math.max(0f, a) + Math.max(0f, b) - 0.5f * dx;
+        float y1 = y + Math.max(0f, c) + Math.max(0f, d) - 0.5f * dy;
+        require(x0 >= -0.0001f && x1 <= 1.0001f && y0 >= -0.0001f && y1 <= 1.0001f
+                && x1 > x0 && y1 > y0 && dx > 0 && dy > 0, "OES crop");
+        // One output step in UV, divided by one visible input texel in UV.
+        // Crop margins cancel and swapped or mirrored axes follow the sampler.
+        float rx = (Math.abs(a) / outputWidth + Math.abs(b) / outputHeight) / dx;
+        float ry = (Math.abs(c) / outputWidth + Math.abs(d) / outputHeight) / dy;
+        GLES30.glUniformMatrix4fv(transform, 1, false, matrix, 0);
+        GLES30.glUniform2f(texel, dx, dy);
+        GLES30.glUniform2f(ratio, rx, ry);
+        GLES30.glUniform1f(strength, gain(Math.max(rx, ry)));
+        GLES30.glUniform4f(bounds, x0, y0, x1, y1);
+    }
+
+    // The history image is the preceding output in window coordinates.
+    // One storage allocation per relay. No CPU readback, no frame-sized arrays.
+    private void releaseHistory() {
+        hasHistory = false;
+        if (historyTexture == 0) return;
+        scratch[0] = historyTexture;
+        historyTexture = 0;
+        GLES30.glDeleteTextures(1, scratch, 0);
+    }
+
+    private void disableHistory() {
+        releaseHistory();
+        historyUnavailable = true;
+        // Missing optional spatial history must not limit interpolation.
+    }
+
+    private void allocateHistory() {
+        int target = GLES30.GL_TEXTURE_2D;
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
+        try {
+            scratch[0] = 0;
+            GLES30.glGenTextures(1, scratch, 0);
+            historyTexture = scratch[0];
+            if (historyTexture != 0) {
+                GLES30.glBindTexture(target, historyTexture);
+                GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST);
+                GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST);
+                GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
+                GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+                GLES30.glTexStorage2D(target, 1, GLES30.GL_RGB8, outputWidth, outputHeight);
+            }
+            if (GLES30.glGetError() != GLES30.GL_NO_ERROR || historyTexture == 0) disableHistory();
+        } finally {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+        }
+    }
+
+    private void beginFrame(long pts, long start, int color, int burst, boolean interpolate) {
+        int reset = seeks.get();
+        if (resetEpoch != reset) {
+            resetEpoch = reset;
+            load.reset();
+        }
+        int epoch = discontinuity.get();
+        int cartoon = animeEnabled ? 1 : 0;
+        double rate = fps;
+        if (historyEpoch!=epoch || previousColor!=color || sentAnime!=cartoon) {
+            clock.reset();
+            clearMonitor();
+        }
+        // Keep thermal limits independent of the spatial overload detector.
+        // No third full-size buffer while a motion pair awaits a quick retry.
+        boolean eligible = !interpolate && !motion.allocated() && tier()==0 &&
+                !historyUnavailable && !memoryFault && rate>0 && pts>0;
+        if (eligible && historyTexture == 0) allocateHistory();
+        int tier = tier();
+        if (!interpolate && (historyUnavailable || memoryFault)) tier=Math.max(1,tier);
+        long limit = (long) Math.min(250_000_000, Math.max(65_000_000, 2_500_000_000d / Math.max(1, rate)));
+        int use = hasHistory && eligible && tier == 0 && historyTexture != 0 &&
+                historyEpoch == epoch && sentAnime == cartoon && previousColor == color &&
+                burst == 0 && pts > previousPts && pts - previousPts <= limit &&
+                start >= previousDraw && start - previousDraw <= limit ? 1 : 0;
+        hasHistory = false;
+        historyEpoch = epoch;
+        previousColor = color;
+        previousPts = pts;
+        previousDraw = start;
+        if (sentTier != tier) GLES30.glUniform1i(tierLocation, sentTier = tier);
+        if (sentAnime != cartoon) GLES30.glUniform1i(animeLocation, sentAnime = cartoon);
+        if (sentHistory != use) GLES30.glUniform1i(useHistoryLocation, sentHistory = use);
+    }
+
+    private void saveHistory() {
+        if (sentTier != 0 || historyTexture == 0 || previousPts <= 0 || fps <= 0 ||
+                historyEpoch != discontinuity.get()) return;
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
+        try {
+            GLES30.glCopyTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, 0, 0, outputWidth, outputHeight);
+            if (GLES30.glGetError() == GLES30.GL_NO_ERROR) hasHistory = true;
+            else disableHistory();
+        } finally {
+            // updateTexImage implicitly binds the external texture on the active unit.
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+        }
+    }
+
+    private void setRate(int target) {
+        if (effective==target) return;
+        effective=target;
+        clearMonitor();
+        Runnable callback=rateChanged;
+        if(callback!=null) {
+            try { callback.run(); } catch (RuntimeException ignored) {}
+        }
+    }
+
+    private void cancelPhase() {
+        if (slot>=count) return;
+        if (handler!=null) handler.removeCallbacks(delayed);
+        // The final slot is the current unmodified frame, never a generated frame.
+        if (count-slot>1) clock.missed(count-slot-1);
+        slot=count=0;
+    }
+
+    private void disableMotion(Throwable cause) {
+        cancelPhase();
+        memoryFault=cause instanceof OutOfMemoryError;
+        motionFault=true;
+        setRate(0);
+        motion.release();
+        clock.reset();
+    }
+
+    private int chooseRate(long now) {
+        int requested=motionFault ? 0 : targetHz;
+        int rate=clock.configure(requested,fps,thermalStatus,load.tier());
+        setRate(rate);
+        if (rate==0) {
+            if (motion.allocated()) {
+                // Avoid recompiling shaders or reallocating two full-size images on
+                // the normal 2.5 second retry. Invalidate stale images immediately.
+                motion.clearPair();
+                if (requested==0 || thermalStatus>=3 || load.tier()>=2 ||
+                        fps*1.02>=requested || now-keepUntil>=0) motion.release();
+            }
+            return 0;
+        }
+        keepUntil=now+4_000_000_000L;
+        // The motion pair contains spatially filtered source frames, never a
+        // previously interpolated output. Only one of the two histories exists.
+        if (historyTexture!=0) releaseHistory();
+        return rate;
+    }
+
+    private void present(long start,long due,int burst,boolean blended,boolean usingMotion) {
+        long submitted=System.nanoTime();
+        if (timed) {
+            require(EGLExt.eglPresentationTimeANDROID(display,window,presentation(due,submitted)), "EGL timestamp");
+        }
+        require(EGL14.eglSwapBuffers(display,window),"EGL swap");
+        long end=System.nanoTime();
+        QualityMeter m=monitor;
+        if (m!=null) {
+            drawnTier=sentTier;
+            drawnEffort=activeEffort;
+            m.record(end,sourcePending,blended);
+        }
+        boolean firstSwap=sourcePending;
+        sourcePending=false;
+        boolean requested=targetHz!=0 && !motionFault;
+        if (requested) {
+            if (!usingMotion && burst>0) clock.lateEndpoint();
+            clock.record(start,submitted,end,blended);
+        }
+        if (usingMotion && firstSwap) {
+            load.motionDraw(start,submitted,end,coalescedForFrame,clock.throttled());
+        } else if (!usingMotion && !load.record(start,submitted,end,burst,requested)) {
+            fail();
+            return;
+        }
+        if (firstFrame!=null) {
+            Runnable ready=firstFrame;
+            firstFrame=null;
+            ready.run();
+        }
+    }
+
+    private void spatial(long start,long timestamp,int burst) {
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES,0,3);
+        require(GLES30.glGetError()==GLES30.GL_NO_ERROR,"GL draw");
+        saveHistory();
+        present(start,timestamp,burst,false,false);
+    }
+
+    private boolean fresh() {
+        return !closed && !failed && !queued && effective!=0 && fps>0 &&
+                historyEpoch==discontinuity.get() && thermalStatus<3 && targetHz>0;
+    }
+
+    private void emit(long start) {
+        if (!fresh()) { cancelPhase(); return; }
+        long now=System.nanoTime();
+        // Catch up to the newest due position instead of queueing a burst.
+        int first=slot;
+        while (slot+1<count && clock.due(slot+1)<=now) slot++;
+        if (slot>first) clock.missed(slot-first);
+        long due=clock.due(slot);
+        float phase=clock.phase(slot++);
+        try {
+            motion.draw(phase);
+        } catch (RuntimeException | LinkageError | OutOfMemoryError ex) {
+            disableMotion(ex);
+            spatial(start,start,0);
+            return;
+        }
+        if (!fresh()) { cancelPhase(); return; }
+        present(start,due,0,phase<1f,true);
+        if (slot<count && fresh()) {
+            long remaining=clock.due(slot)-System.nanoTime();
+            // Handler rounds to milliseconds. Post a little early and let EGL
+            // honor the exact monotonic nanosecond deadline when available.
+            long ms=remaining/1_000_000L;
+            if(!handler.postDelayed(delayed,Math.max(0,ms))) {
+                disableMotion(null);
+            }
+        }
+    }
+
+    private void phase() {
+        if (slot>=count) return;
+        try { emit(System.nanoTime()); }
+        catch (RuntimeException | LinkageError e) { fail(); }
+    }
+
+    @Override public void run() {
+        queued=false;
+        if (closed || failed) return;
+        int burst=coalesced;
+        coalesced=0;
+        sourcePending=true;
+        long start=System.nanoTime();
+        try {
+            cancelPhase();
+            frames.updateTexImage();
+            int color=frames.getDataSpace();
+            require(sdr(color),"Incompatible color space");
+            long timestamp=frames.getTimestamp();
+            transform();
+            inputRate(start,timestamp,burst);
+            int rate=chooseRate(start);
+            coalescedForFrame=burst;
+            beginFrame(timestamp,start,color,burst,rate>0);
+            if (rate==0) {
+                spatial(start,timestamp,burst);
+                return;
+            }
+            slot=0;
+            count=clock.plan(start,timestamp,burst);
+            try {
+                activeEffort=clock.effort();
+                motion.prepare(program,outputWidth,outputHeight,activeEffort);
+                motion.capture(count>1);
+            } catch (RuntimeException | LinkageError | OutOfMemoryError ex) {
+                disableMotion(ex);
+                spatial(start,timestamp,burst);
+                return;
+            }
+            if (count==0) {
+                // Prime the first image, or re-anchor a discontinuity.
+                if (!fresh()) return;
+                try { motion.draw(1f); }
+                catch (RuntimeException | LinkageError | OutOfMemoryError ex) {
+                    disableMotion(ex);
+                    spatial(start,timestamp,burst);
+                    return;
+                }
+                if (fresh()) present(start,start,burst,false,true);
+            } else emit(start);
+        } catch (RuntimeException | LinkageError e) {
+            fail();
+        }
+    }
+
+    private void fail() {
+        if (closed || failed) return;
+        failed = true;
+        cancelPhase();
+        Runnable callback = failure;
+        firstFrame = failure = null;
+        if (callback != null) callback.run();
+    }
+
+    /** This non-shared context owns all texture, program and shader objects. */
+    public void close() {
+        if (closed) return;
+        closed = true;
+        cancelPhase();
+        rateChanged = null;
+        effective = 0;
+        failure = firstFrame = null;
+        if (handler != null) handler.removeCallbacks(this);
+        handler = null;
+        if (frames != null) {
+            try { frames.setOnFrameAvailableListener(null); } catch (RuntimeException ignored) { }
+        }
+        if (input != null) {
+            try { input.release(); } catch (RuntimeException ignored) { }
+            input = null;
+        }
+        if (frames != null) {
+            try { frames.release(); } catch (RuntimeException ignored) { }
+            frames = null;
+        }
+        if (current) {
+            try { motion.release(); } catch (RuntimeException ignored) {}
+            try { releaseHistory(); } catch (RuntimeException ignored) { }
+            try { EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT); }
+            catch (RuntimeException ignored) { }
+        }
+        if (window != null && !EGL14.EGL_NO_SURFACE.equals(window)) {
+            try { EGL14.eglDestroySurface(display, window); } catch (RuntimeException ignored) { }
+        }
+        if (context != null && !EGL14.EGL_NO_CONTEXT.equals(context)) {
+            try { EGL14.eglDestroyContext(display, context); } catch (RuntimeException ignored) { }
+        }
+        if (initialized) {
+            try { EGL14.eglReleaseThread(); } catch (RuntimeException ignored) { }
+            try { EGL14.eglTerminate(display); } catch (RuntimeException ignored) { }
+        }
+    }
+}
