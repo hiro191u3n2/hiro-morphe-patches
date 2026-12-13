@@ -1,0 +1,526 @@
+package app.hiro.mxplay;
+
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.view.Surface;
+import android.view.SurfaceControl;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.WindowManager;
+import android.widget.Toast;
+import android.widget.CheckBox;
+import com.mxtech.media.FFPlayer;
+import com.mxtech.videoplayer.ActivityScreen;
+import com.mxtech.videoplayer.l;
+import java.lang.ref.WeakReference;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Eligible local clips can use automatic or one-time correction. MX retains its holder and the original video layer.
+ * EGL owns a separate hidden child. The child is shown only after a real swap.
+ */
+public final class Quality {
+    private Quality() {}
+    private static final AtomicBoolean probing = new AtomicBoolean();
+    private static volatile Session live;
+    private static Session switching;
+    private static final String TITLE = "画質設定  ·  HW+";
+    private static final String UNAVAILABLE = "この動画は直接出力を維持します。";
+    private static final String RULE = "端末内のH.264・HEVCのうち、8bit・BT.709 SDRを確認できた4K UHD以下の動画が対象です。";
+
+    private static final String PREF="hiro_mx_sdr";
+    private static final String AUTO="automatic";
+    private static final String ANIME="anime";
+    // UI state is main-thread only. Neither history nor file identifiers are persisted.
+    private static WeakReference<ActivityScreen> foreground=new WeakReference<>(null);
+    private static WeakReference<FFPlayer> bypass=new WeakReference<>(null);
+    private static WeakReference<Uri> bypassUri=new WeakReference<>(null);
+    private static Auto pending;
+    private static final AtomicBoolean readingAuto=new AtomicBoolean();
+
+    static boolean automatic(ActivityScreen s) {
+        try { return s.getSharedPreferences(PREF,0).getBoolean(AUTO,true); }
+        catch (RuntimeException e) { return false; }
+    }
+    private static void hold(FFPlayer f) {
+        bypass=new WeakReference<>(f);
+        bypassUri=new WeakReference<>(f==null?null:f.N);
+    }
+    static boolean held(FFPlayer f) {
+        return f!=null && bypass.get()==f && f.N!=null && f.N.equals(bypassUri.get());
+    }
+
+    private static void toggle(ActivityScreen s,FFPlayer f,boolean enable) {
+        if (s.isDestroyed() || s.isFinishing()) return;
+        try { s.getSharedPreferences(PREF,0).edit().putBoolean(AUTO,enable).apply(); }
+        catch (RuntimeException e) {toast(s,"自動補正の設定を保存できませんでした。");return;}
+        cancel(s,null);
+        if (enable) {
+            if (held(f)) hold(null);
+            request(s);
+        } else {
+            hold(f);
+            Session a=live;
+            if (a!=null && a.s==s && a.f==f) a.restore(null);
+        }
+        toast(s,enable?"対応動画の自動補正をオンにしました":"自動補正をオフにしました");
+    }
+    static boolean anime(ActivityScreen s) {
+        try { return s.getSharedPreferences(PREF,0).getBoolean(ANIME,false); }
+        catch (RuntimeException e) { return false; }
+    }
+
+    private static AlertDialog.Builder settings(ActivityScreen s,FFPlayer f) {
+        boolean active=automatic(s);
+        CheckBox box=new CheckBox(s);
+        box.setText("アニメ向け補正（等倍・拡大時）");
+        box.setChecked(anime(s));
+        box.setOnCheckedChangeListener((button,enabled)->{
+            if (s.isFinishing() || s.isDestroyed() || current(s)!=f) return;
+            try {
+                s.getSharedPreferences(PREF,0).edit().putBoolean(ANIME,enabled).apply();
+                Session a=live;
+                if (a!=null && a.f==f && a.s==s && !a.closed) a.gl.anime(enabled);
+            } catch (RuntimeException e) {toast(s,"アニメ向け補正の設定を保存できませんでした。");}
+        });
+        return new AlertDialog.Builder(s).setTitle(TITLE).setView(box)
+                .setNeutralButton(active?"自動補正をオフ":"自動補正をオン",(d,w)->toggle(s,f,!active));
+    }
+
+    public static void resume(ActivityScreen s) {
+        if (Build.VERSION.SDK_INT<36 || Build.MODEL==null || !Build.MODEL.startsWith("SM-S948")) return;
+        foreground=new WeakReference<>(s);
+        request(s);
+    }
+    public static void pause(ActivityScreen s) {
+        if (foreground.get()==s) foreground.clear();
+        interruptStart(s);
+    }
+    private static void interruptStart(ActivityScreen s) {
+        cancel(s,null);
+        Session a=live;
+        if (a!=null && a.s==s && a.automatic && !a.shown && a!=switching) a.restore(null);
+    }
+    public static void playback(ActivityScreen s,int state) {
+        if (state==5) request(s);
+        else interruptStart(s);
+    }
+    public static void focus(ActivityScreen s,boolean focused) {
+        if (focused) request(s);
+        else cancel(s,null);
+    }
+
+    private static void cancel(ActivityScreen s,FFPlayer f) {
+        Auto a=pending;
+        if (a==null || (s!=null && a.screen.get()!=s) || (f!=null && a.owner.get()!=f)) return;
+        pending=null;
+        a.main.removeCallbacks(a);
+    }
+
+    public static void request(ActivityScreen s) {
+        if (foreground.get()!=s || live!=null || Looper.myLooper()!=Looper.getMainLooper()) return;
+        try {
+            FFPlayer f=current(s);
+            if (f==null || s.i0.X!=5 || f.N==null || held(f)) return;
+            if (pending!=null && pending.screen.get()==s && pending.owner.get()==f && pending.uri.equals(f.N)) return;
+            cancel(null,null);
+            pending=new Auto(s,f);
+            // Defer until the view has had time to settle. All checks run again at attach.
+            pending.main.postDelayed(pending,96);
+        } catch (RuntimeException | LinkageError ignore) { cancel(s,null); }
+    }
+
+    private static final class Auto implements Runnable {
+        final Handler main=new Handler(Looper.getMainLooper());
+        final WeakReference<ActivityScreen> screen;
+        final WeakReference<FFPlayer> owner;
+        final Uri uri;
+        int retries;
+        Auto(ActivityScreen s,FFPlayer f) {
+            screen=new WeakReference<>(s); owner=new WeakReference<>(f); uri=f.N;
+        }
+        boolean ready(ActivityScreen s,FFPlayer f) {
+            return s!=null && foreground.get()==s && f!=null && live==null &&
+                   current(s)==f && uri.equals(f.N) && s.i0.X==5 && !held(f) && f.r &&
+                   s.hasWindowFocus() && s.U0!=null && s.U0.isShown() && s.W0!=null &&
+                   f.p==s.W0 && s.W0.getSurface().isValid() && !s.isInPictureInPictureMode();
+        }
+        private void retry() {
+            if (++retries<=4) main.postDelayed(this,Math.min(800,80L<<retries));
+            else pending=null;
+        }
+        public void run() {
+            if (pending!=this) return;
+            ActivityScreen s=screen.get(); FFPlayer f=owner.get();
+            try {
+                if (s==null || f==null || foreground.get()!=s || current(s)!=f || !uri.equals(f.N)
+                        || held(f) || !automatic(s) || hot(s)
+                        || (s.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)!=0
+                        || (QualityMeta.path(uri)==null && !QualityMeta.media(uri))) {
+                    pending=null;return;
+                }
+                // The first state notification can precede the first decoded size.
+                // Wait for usable dimensions before starting the single background scan.
+                if (!ready(s,f) || !f.isPrepared() || !f.hasVideoTrack() ||
+                    !f.isOMXVideoDecoderUsed() || f.c()<=0 || f.a()<=0 ||
+                    s.U0.getWidth()<=0 || s.U0.getHeight()<=0 ||
+                    s.W0.getSurfaceFrame().width()<=0 || s.W0.getSurfaceFrame().height()<=0) {
+                    retry(); return;
+                }
+                android.content.Context context=s.getApplicationContext();
+                if (!readingAuto.compareAndSet(false,true)) {retry();return;}
+                try {
+                    new Thread(()->{
+                        QualityMeta m;
+                        try { m=QualityMeta.read(uri,context); }
+                        finally {readingAuto.set(false);}
+                        main.post(()->finish(m));
+                    },"MX auto SDR").start();
+                } catch(RuntimeException | LinkageError e) {readingAuto.set(false);pending=null;}
+            } catch(RuntimeException | LinkageError ignored) {pending=null;}
+        }
+        void finish(QualityMeta m) {
+            if (pending!=this) return;
+            pending=null;
+            ActivityScreen s=screen.get(); FFPlayer f=owner.get();
+            try {
+                if (!ready(s,f) || !automatic(s)) return;
+                if (m!=null && !m.eligible()) { hold(f); return; }
+                if (reject(s,f,m)!=null) return;
+                Session session=new Session(s,f,uri,m);
+                session.automatic=true;
+                session.begin();
+            } catch(RuntimeException | LinkageError ignored) { /* Keep direct playback. */ }
+        }
+    }
+
+    private static FFPlayer current(ActivityScreen s) {
+        l c = s.i0;
+        if (s.isFinishing() || s.isDestroyed() || c==null || c.R!=4 || c.X<3 || c.U==null
+                || !(c.U.e instanceof FFPlayer)) return null;
+        return (FFPlayer)c.U.e;
+    }
+
+    public static boolean supported(Object host) {
+        return Build.VERSION.SDK_INT>=36 && Build.MODEL!=null && Build.MODEL.startsWith("SM-S948")
+            && host instanceof ActivityScreen && current((ActivityScreen)host)!=null;
+    }
+
+    private static void toast(ActivityScreen s,String text) {
+        if (s!=null && !s.isFinishing() && !s.isDestroyed())
+            Toast.makeText(s,text,Toast.LENGTH_SHORT).show();
+    }
+
+    private static boolean hot(ActivityScreen s) {
+        PowerManager pm=s.getSystemService(PowerManager.class);
+        return pm!=null && (pm.isPowerSaveMode() || pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE);
+    }
+
+    private static int heat(ActivityScreen s) {
+        PowerManager pm=s.getSystemService(PowerManager.class);
+        return pm==null ? 0 : pm.getCurrentThermalStatus();
+    }
+
+    static String reject(ActivityScreen s,FFPlayer f,QualityMeta meta) {
+        if (meta==null || !meta.eligible() || current(s)!=f) return UNAVAILABLE;
+        try {
+            if ((s.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)!=0
+                    || !f.isPrepared() || !f.hasVideoTrack() || !f.isOMXVideoDecoderUsed()
+                    || f.y || f.isMXD() || f.isMXV() || f.c()!=meta.width || f.a()!=meta.height)
+                return UNAVAILABLE;
+            int format=f.pixelFormat(), index=f.getVideoStreamIndex();
+            if ((format!=-1 && format!=0 && format!=12 && format!=23) || index<0 ||
+                    !(meta.hevc()?"hevc":"h264").equalsIgnoreCase(f.getStreamCodec(index,0))) return UNAVAILABLE;
+            if (hot(s)) return "省電力モードまたは端末の温度により、直接出力を維持します。";
+            if (!validSpeed(f.frameTime(),f.P)) return "負荷を抑えるため、再生速度換算で60fpsまで対応します。";
+            if (s.U0==null || !s.U0.isAttachedToWindow() || !s.U0.isShown() || s.W0==null
+                    || s.W0!=f.p || s.U0.getHolder()!=s.W0 || !s.W0.getSurface().isValid()
+                    || s.U0.getDisplay()==null || s.isInPictureInPictureMode()) return UNAVAILABLE;
+            Rect r=s.W0.getSurfaceFrame();
+            if (r.width()<=0 || r.height()<=0 || s.U0.getWidth()<=0 || s.U0.getHeight()<=0) return UNAVAILABLE;
+            if (s.U0.getWidth()*3L<meta.width || s.U0.getHeight()*3L<meta.height)
+                return "小さい表示では直接出力を使います。横画面や全画面でお試しください。";
+            return null;
+        } catch(RuntimeException | LinkageError ignored) {return UNAVAILABLE;}
+    }
+
+    static boolean validSpeed(int ns,double speed) {
+        return ns>0 && speed>0 && speed*1e9/ns<=60.001;
+    }
+
+    public static void show(Object host) {
+        if (!supported(host)) return;
+        ActivityScreen s=(ActivityScreen)host;
+        FFPlayer f=current(s);
+        cancel(s,null);
+        try {
+            Session old=live;
+            if (old!=null && old.f==f) {
+                s.C0(settings(s,f)
+                    .setMessage(old.meta.width+" × "+old.meta.height+" → "+old.outW+" × "+old.outH+"\n"+old.meta.summary()+"\n\n"+(old.shown?(old.automatic?"自動補正中":"画質補正中"):"画質補正の準備中")
+                        +(old.shown?"\n"+old.gl.stats():""))
+                    .setNegativeButton("閉じる",null)
+                    .setPositiveButton("直接出力に戻す",(d,w)->{ if (live==old) {hold(f);old.restore(null);} }).create());
+                return;
+            }
+            if (old!=null) { toast(s,"別の画面で画質補正を使用中です。");return; }
+            Uri uri=f.N;
+            AlertDialog dialog=settings(s,f)
+                .setMessage("映像の色と形式を確認中…")
+                .setNegativeButton("閉じる",null)
+                .setPositiveButton("今回だけ補正",null).create();
+            s.C0(dialog);
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+            if ((QualityMeta.path(uri)==null && !QualityMeta.media(uri)) || !probing.compareAndSet(false,true)) {
+                dialog.setMessage(UNAVAILABLE+"\n\n"+RULE);
+                return;
+            }
+            WeakReference<AlertDialog> weak=new WeakReference<>(dialog);
+            WeakReference<ActivityScreen> activity=new WeakReference<>(s);
+            WeakReference<FFPlayer> owner=new WeakReference<>(f);
+            android.content.Context context=s.getApplicationContext();
+            Handler main=new Handler(Looper.getMainLooper());
+            try {
+                new Thread(()->{
+                    QualityMeta info;
+                    try { info=QualityMeta.read(uri,context); }
+                    finally { probing.set(false); }
+                    main.post(()->complete(weak.get(),activity.get(),owner.get(),uri,info));
+                },"MX color check").start();
+            } catch (RuntimeException e) { probing.set(false);dialog.setMessage(UNAVAILABLE); }
+        } catch(RuntimeException | LinkageError e) { toast(s,UNAVAILABLE); }
+    }
+
+    private static void complete(AlertDialog dialog, ActivityScreen s, FFPlayer f,Uri uri,QualityMeta info) {
+        if (dialog==null || !dialog.isShowing() || s==null || f==null) return;
+        if (current(s)!=f || !uri.equals(f.N)) { dialog.dismiss(); return; }
+        String status=reject(s,f,info);
+        String summary=info==null?"映像情報を確認できませんでした。":info.width+" × "+info.height+"\n"+info.summary();
+        if (status!=null) { dialog.setMessage(summary+"\n\n"+status+"\n"+RULE);return; }
+        dialog.setMessage(summary+"\n\n現在は直接出力です。\n輪郭と色にじみ、暗部のノイズを補正します。負荷が続くと補正を軽くします。\n\n「今回だけ補正」は自動補正の設定を変更しません。");
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            dialog.dismiss();
+            if (live!=null || current(s)!=f || !uri.equals(f.N) || reject(s,f,info)!=null) {toast(s,UNAVAILABLE);return;}
+            try { cancel(s,null); hold(f); new Session(s,f,uri,info).begin(); }
+            catch (RuntimeException | LinkageError e) { toast(s,UNAVAILABLE); }
+        });
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setEnabled(true);
+    }
+
+    // Only a deliberate l0 call initiated below may redirect its Surface argument.
+    public static Surface select(FFPlayer f,Surface original) {
+        if (Looper.myLooper()!=Looper.getMainLooper()) return original;
+        Session a=switching;
+        if (a==null || a!=live || a.f!=f || a.original!=original || a.invalid || a.closed
+                || a.input==null || !a.input.isValid()) return original;
+        a.routed=true;
+        return a.input;
+    }
+
+    public static void binding(FFPlayer f) {
+        Session a=live;
+        if (a!=null && a.f==f && !(Looper.myLooper()==Looper.getMainLooper() && a==switching)) closed(f);
+    }
+
+    public static void closed(FFPlayer f) {
+        if (Looper.myLooper()==Looper.getMainLooper()) cancel(null,f);
+        Session a=live;
+        if (a==null || a.f!=f) return;
+        a.invalid=true;
+        if (Looper.myLooper()==Looper.getMainLooper()) a.dispose();
+        else a.main.post(a::dispose);
+    }
+
+    public static void stop(ActivityScreen s) {
+        pause(s);
+        Session a=live;
+        if (a!=null && a.s==s) a.restore(null);
+    }
+
+    public static void seeking(FFPlayer f) {
+        Session a=live;
+        if (a!=null && a.f==f && !a.closed && !a.invalid) a.gl.resetHistory();
+    }
+
+    public static void state(FFPlayer f) {
+        Session a=live;
+        if (a!=null && a.f==f && !a.closed) {
+            a.main.removeCallbacks(a.changed);
+            a.main.post(a.changed);
+        }
+    }
+
+    static int scaled(int src, int limit, double factor) {
+        return Math.max(1,Math.min(limit,(int)Math.round(src*factor)));
+    }
+
+    private static final class Session {
+        final ActivityScreen s;
+        final FFPlayer f;
+        final Uri uri;
+        final QualityMeta meta;
+        final SurfaceView view;
+        final SurfaceHolder holder;
+        final Surface original;
+        final SurfaceControl parentControl;
+        final Handler main=new Handler(Looper.getMainLooper());
+        final HandlerThread thread=new HandlerThread("MX SDR GPU");
+        final QualityGl gl=new QualityGl();
+        final Runnable timeout=()->restore("画質補正を開始できなかったため、直接出力に戻しました。");
+        final Runnable health=this::refresh;
+        final Runnable changed=this::refresh;
+        Surface input, output;
+        Handler worker;
+        SurfaceControl child;
+        volatile boolean invalid,closed;
+        boolean routed,shown,automatic;
+        int outW,outH;
+        float lastHint;
+        int sw,sh;
+        Session(ActivityScreen s,FFPlayer f,Uri uri,QualityMeta m) {
+            this.s=s;this.f=f;this.uri=uri;meta=m;
+            view=s.U0;holder=s.W0;original=holder.getSurface();parentControl=view.getSurfaceControl();
+        }
+
+        boolean owns() {
+            return !invalid && !closed && live==this && current(s)==f && uri.equals(f.N)
+                && s.U0==view && s.W0==holder && f.p==holder && original.isValid()
+                && holder.getSurface()==original && view.getSurfaceControl()==parentControl && parentControl!=null && parentControl.isValid();
+        }
+
+        void begin() {
+            live=this;
+            try {
+                gl.thermal(heat(s));
+                gl.anime(anime(s));
+                gl.cadence(f.r ? f.P*1e9/f.frameTime() : 0);
+                sw=holder.getSurfaceFrame().width();
+                sh=holder.getSurfaceFrame().height();
+                int w=meta.width,h=meta.height;
+                double bound=Math.min(2.0,Math.min(3120.0/Math.max(w,h),1440.0/Math.min(w,h)));
+                double factor=Math.min(bound,Math.min(view.getWidth()/(double)w,view.getHeight()/(double)h));
+                int x=scaled(w,3120,factor),y=scaled(h,3120,factor);
+                outW=x; outH=y;
+                SurfaceControl parent=view.getSurfaceControl();
+                if (parent==null || !parent.isValid() || !owns()) { dispose();return; }
+                child=new SurfaceControl.Builder().setParent(parent).setName("MX SDR detail")
+                    .setHidden(true).setFormat(PixelFormat.RGBA_8888).setOpaque(true).setBufferSize(x,y).build();
+                try (SurfaceControl.Transaction t=new SurfaceControl.Transaction()) {
+                    t.setLayer(child,1).setScale(child,sw/(float)x,sh/(float)y).apply();
+                }
+                output=new Surface(child);
+                thread.start();
+                worker=new Handler(thread.getLooper());
+                main.postDelayed(timeout,4500);
+                if (!worker.post(this::open)) throw new IllegalStateException();
+            } catch (RuntimeException | LinkageError e) {if (automatic) hold(f);dispose();if (!automatic) toast(s,UNAVAILABLE);}
+        }
+
+        void open() {
+            if (closed || invalid) return;
+            try {
+                Surface prepared=gl.open(output,meta.width,meta.height,worker,
+                        ()->main.post(()->restore(UNAVAILABLE)),()->main.post(this::first));
+                main.post(()->attach(prepared));
+            } catch (RuntimeException | LinkageError e) {main.post(timeout);}
+        }
+
+        boolean interrupted() {
+            return automatic && (foreground.get()!=s || s.i0==null || s.i0.X!=5 ||
+                !f.r || !s.hasWindowFocus() || !Quality.automatic(s) || held(f));
+        }
+        void attach(Surface target) {
+            if (closed) return;
+            if (interrupted()) {dispose();return;}
+            if (!owns() || reject(s,f,meta)!=null) { dispose();if (!automatic) toast(s,UNAVAILABLE);return; }
+            input=target;
+            boolean accepted=false;
+            try {
+                switching=this;
+                accepted=f.l0(holder,view.getDisplay(),0x20);
+            } catch(RuntimeException | LinkageError ignored) {
+            } finally {switching=null;}
+            if (!accepted || !routed) {restore("この動画は直接出力で再生します。");return;}
+            main.removeCallbacks(timeout);
+            main.postDelayed(timeout,3500);
+        }
+
+        void first() {
+            if (closed || !routed || shown) return;
+            if (interrupted() || !owns() || reject(s,f,meta)!=null) {restore(null);return;}
+            try {
+                if (!child.isValid()) {restore(null);return;}
+                try(SurfaceControl.Transaction t=new SurfaceControl.Transaction()) {
+                    t.setVisibility(child,true).apply();
+                }
+                shown=true;
+                main.removeCallbacks(timeout);
+                refresh();
+                if (!closed && !automatic) toast(s,"画質補正をオンにしました");
+            } catch (RuntimeException | LinkageError e) {restore(UNAVAILABLE);}
+        }
+
+        void refresh() {
+            if (!shown || closed || invalid) return;
+            main.removeCallbacks(health);
+            try {
+                if (!owns() || reject(s,f,meta)!=null || !child.isValid() ||
+                    holder.getSurfaceFrame().width()!=sw || holder.getSurfaceFrame().height()!=sh) {
+                    restore("直接出力に戻しました。");return;
+                }
+                float hz=f.r?(float)(f.P*1e9/f.frameTime()):0;
+                gl.thermal(heat(s));
+                gl.cadence(hz);
+                if (hz!=lastHint) {
+                    output.setFrameRate(hz,Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+                    lastHint=hz;
+                }
+                if (f.r) main.postDelayed(health,5000);
+            } catch (RuntimeException | LinkageError e) {restore(UNAVAILABLE);}
+        }
+
+        void restore(String message) {
+            if (closed || this!=live) return;
+            if (automatic && message!=null && uri.equals(f.N)) hold(f);
+            boolean reset=routed && !invalid && s.i0!=null && s.i0.U!=null && s.i0.U.e==f
+                && f.p==holder && s.W0==holder && original.isValid();
+            live=null;
+            // MX itself handles a failed B0 rebind through its existing recovery path.
+            try { if (reset) s.i0.B0(holder,view.getDisplay(),0); }
+            catch (RuntimeException | LinkageError ignored) {
+                try { if (s.i0!=null && s.i0.U!=null && s.i0.U.e==f && !f.l0(holder,view.getDisplay(),0x20)) throw new IllegalStateException(); }
+                catch (RuntimeException | LinkageError unavailable) { message="画面を閉じて動画を開き直してください。"; }
+            } finally { dispose(); }
+            if (message!=null && (!automatic || message.startsWith("画面を閉じて"))) toast(s,message);
+        }
+
+        void dispose() {
+            if (closed) return;
+            closed=true;
+            if (live==this) live=null;
+            main.removeCallbacks(timeout);
+            main.removeCallbacks(health);
+            main.removeCallbacks(changed);
+            if (child!=null) {
+                try (SurfaceControl.Transaction t=new SurfaceControl.Transaction()) {
+                    if (child.isValid()) t.setVisibility(child,false).reparent(child,null).apply();
+                } catch (RuntimeException | LinkageError ignored) {}
+                child.release();
+            }
+            if (worker==null || !worker.post(()->{
+                try {gl.close();} finally {if(output!=null) output.release();thread.quitSafely();}
+            })) {
+                if (output!=null) output.release();
+                thread.quitSafely();
+            }
+        }
+    }
+}

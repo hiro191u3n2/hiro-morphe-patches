@@ -1,0 +1,204 @@
+package app.hiro.mxplay;
+
+import android.os.*;
+import android.view.*;
+import com.mxtech.media.FFPlayer;
+import com.mxtech.videoplayer.ActivityScreen;
+import java.lang.reflect.*;
+
+/** The parent code is compiled unmodified. Reflection enters the opt-in path without a dialog. */
+public final class SessionTest {
+    private static int checks;
+    private static final Looper main=Looper.getMainLooper();
+    private static void check(boolean value, String reason) {
+        if(!value)throw new AssertionError(reason);
+        checks++;
+    }
+    private static Object field(Object obj,String name) throws Exception {
+        Field f=(obj==null?Quality.class:obj.getClass()).getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(obj);
+    }
+    private static final class Case {
+        final ActivityScreen screen=new ActivityScreen();
+        final FFPlayer f=new FFPlayer();
+        final SurfaceHolder holder=screen.W0;
+        final Surface original=holder.getSurface();
+        final Display display=screen.U0.getDisplay();
+        SurfaceControl child;
+        QualityGl gl;
+        Looper worker;
+        Surface output;
+        int initialResets;
+        Case() throws Exception {
+            check(field(null,"live")==null && main.waiting()==0,"clean main queue");
+            screen.i0.U.e=f;
+            f.l0(holder,display,32);
+            check(f.connected==original && main.waiting()==0,"stock direct binding");
+        }
+        void start() throws Exception {
+            Class<?> type=Class.forName("app.hiro.mxplay.Quality$Session");
+            Constructor<?> ctor=type.getDeclaredConstructor(ActivityScreen.class, FFPlayer.class,
+                    android.net.Uri.class, QualityMeta.class);
+            ctor.setAccessible(true);
+            Object session=ctor.newInstance(screen,f,f.N,new QualityMeta());
+            Method begin=type.getDeclaredMethod("begin");begin.setAccessible(true);begin.invoke(session);
+            gl=(QualityGl)field(session,"gl");
+            worker=((Handler)field(session,"worker")).getLooper();
+            child=(SurfaceControl)field(session,"child");
+            output=(Surface)field(session,"output");
+            check(!child.visible && child.parent==screen.U0.parent && child.width==2560 && child.height==1440,"hidden owned output");
+            check(f.connected==original && main.waiting()==1,"original remains active during preparation");
+        }
+        void attach() throws Exception {
+            start();
+            worker.drain();
+            check(!child.visible && f.connected==original,"GL open does not rebind");
+            main.drain();
+            check(f.connected==gl.input && !child.visible && f.p==holder,"input bound but child hidden");
+            check(Quality.select(f,original)==original,"substitution restricted to deliberate bind");
+            check(main.waiting()==1,"first frame watchdog");
+        }
+        void show() throws Exception {
+            attach();
+            gl.first.run(); main.drain();
+            check(child.visible && child.shows==1 && gl.output.hints==1,"show exactly once after swap");
+            check(Math.abs(gl.output.fps-30)<0.001,"hint mirrors fps");
+        }
+        void disposed(int restores) throws Exception {
+            main.drain();worker.drain();main.drain();
+            check(field(null,"live")==null && main.waiting()==0 && worker.waiting()==0,"no retained callbacks");
+            check(!child.visible && child.releases==1 && child.parent==null,"child released exactly once");
+            check(original.isValid() && screen.U0.parent.releases==0,"borrowed layers untouched");
+            check(gl.closes==1 && worker.quit && output.releases==1 && (gl.input==null || gl.input.releases==1),"GL and surfaces released once");
+            check(screen.i0.resets-initialResets==restores,"expected direct restore count");
+            if(restores>0)check(f.connected==original,"direct output restored");
+        }
+    }
+    private static void awaitScan(Case c,boolean ultra) throws Exception {
+        QualityMeta.next=new QualityMeta();
+        if (ultra) {
+            c.f.width=QualityMeta.next.width=3840;
+            c.f.height=QualityMeta.next.height=2160;
+            c.f.codec="hevc"; QualityMeta.next.hevc=true;
+        }
+        Handler.posted=new java.util.concurrent.CountDownLatch(1);
+        main.fire();
+        check(Handler.posted.await(3,java.util.concurrent.TimeUnit.SECONDS),"background probe returned");
+        Handler.posted=null;
+    }
+    private static void prepare(Case c,boolean ultra) throws Exception {
+        c.initialResets=c.screen.i0.resets;
+        c.screen.i0.X=5; Quality.resume(c.screen);
+        Quality.playback(c.screen,5);Quality.request(c.screen);Quality.focus(c.screen,true);
+        check(main.waiting()==1 && Handler.lastDelay==96,"coalesced short startup");
+        awaitScan(c,ultra);
+        main.drain();
+        Object a=field(null,"live");check(a!=null && (boolean)field(a,"automatic"),"automatic session");
+        c.gl=(QualityGl)field(a,"gl");
+        c.worker=((Handler)field(a,"worker")).getLooper();
+        c.child=(SurfaceControl)field(a,"child");
+        c.output=(Surface)field(a,"output");
+        check(c.child.width==2560 && c.child.height==1440 && !c.child.visible,"native UHD downsample or HD upscale");
+    }
+    private static void autoCases() throws Exception {
+        Case c=new Case();c.screen.i0.X=5;c.f.width=0;Quality.resume(c.screen);
+        main.fire();
+        check(Handler.lastDelay==160 && main.waiting()==1,"bounded delay while awaiting video dimensions");
+        c.f.width=1280;awaitScan(c,false);main.drain();
+        check(field(null,"live")!=null,"late dimensions can still start auto");
+        Object active=field(null,"live");
+        Looper q=((Handler)field(active,"worker")).getLooper();
+        Quality.stop(c.screen);q.drain();main.drain();
+        check(main.waiting()==0 && q.waiting()==0 && field(null,"live")==null,"late start cleanup");
+        c=new Case();prepare(c,true);
+        c.worker.drain();main.drain(); c.gl.first.run();main.drain();
+        check(c.child.visible && c.f.connected==c.gl.input,"automatic HEVC UHD");
+        c.gl.failed.run(); c.disposed(1);
+        Quality.focus(c.screen,true); Quality.playback(c.screen,5);
+        check(main.waiting()==0 && Quality.held(c.f),"no retry after GPU failure");
+        c.f.N=new android.net.Uri(); Quality.request(c.screen);
+        check(main.waiting()==1 && !Quality.held(c.f),"new URI permitted");
+        Quality.stop(c.screen);check(main.waiting()==0,"stop cancels scheduled scan");
+
+        c=new Case();prepare(c,false);
+        c.screen.i0.X=4;c.f.r=false;Quality.playback(c.screen,4); c.disposed(0);
+        check(!Quality.held(c.f),"paused while opening");
+        c.f.r=true;prepare(c,false); c.worker.drain();main.drain();
+        Quality.pause(c.screen);c.disposed(1);
+        check(!Quality.held(c.f),"lifecycle interruption allows auto again");
+        prepare(c,false); c.screen.focus=false; c.worker.drain();c.disposed(0);
+        check(!Quality.held(c.f),"focus rechecked before native attach");
+        c.screen.focus=true;Quality.focus(c.screen,true);check(main.waiting()==1,"focus reschedules");
+        Quality.pause(c.screen);check(main.waiting()==0,"onPause cancels");
+
+        c=new Case();c.screen.i0.X=5;Quality.resume(c.screen);
+        awaitScan(c,false);c.f.N=new android.net.Uri();main.drain();
+        check(field(null,"live")==null && c.f.bindings==1,"stale URI rejected");
+        Quality.request(c.screen);awaitScan(c,false);c.screen.enabled=false;main.drain();
+        check(field(null,"live")==null && main.waiting()==0,"auto off cancels result");
+        Quality.request(c.screen);main.fire();check(main.waiting()==0,"off suppresses scan");
+        c.screen.enabled=true;Quality.request(c.screen);awaitScan(c,false);Quality.pause(c.screen);main.drain();
+        check(field(null,"live")==null && main.waiting()==0,"paused probe stale");
+        Quality.resume(c.screen);awaitScan(c,true);c.f.codec="h264";main.drain();
+        check(field(null,"live")==null && main.waiting()==0,"codec mismatch rejected");
+        c.screen.pm.thermal=3;Quality.request(c.screen);main.fire();
+        check(main.waiting()==0 && field(null,"live")==null,"hot device stays direct");
+        c.screen.pm.thermal=0;c.screen.focus=false;Quality.request(c.screen);
+        for(int i=0;i<5;i++)main.fire();
+        check(main.waiting()==0 && field(null,"live")==null,"bounded focus wait");
+        Quality.stop(c.screen);
+    }
+    public static void main(String[] args)throws Exception {
+        Case d=new Case();
+        Quality.stop(d.screen); Quality.closed(d.f); Quality.state(d.f);
+        check(d.f.bindings==1 && d.f.connected==d.original && main.waiting()==0,"disabled opt-in has no work");
+
+        Case c=new Case(); c.show();
+        Quality.stop(new ActivityScreen()); Quality.closed(new FFPlayer()); Quality.binding(new FFPlayer());
+        c.gl.first.run(); Quality.state(c.f); main.drain();
+        check(c.child.visible && c.child.shows==1 && c.output.hints==1,"unrelated callbacks and duplicate start");
+        c.f.r=false; Quality.state(c.f); main.drain();
+        check(c.gl.fps==0 && c.output.fps==0 && main.waiting()==0,"no health polling while paused");
+        c.f.r=true;c.f.P=1.5;Quality.state(c.f);main.drain();
+        check(Math.abs(c.output.fps-45)<0.001 && main.waiting()==1,"resume and speed");
+        Quality.stop(c.screen);Quality.closed(c.f);Quality.stop(c.screen);c.disposed(1);
+
+        c=new Case(); c.start(); main.fire(); c.disposed(0);
+        c=new Case(); c.start(); c.gl.failOpen=true; c.worker.drain(); c.disposed(0);
+        c=new Case(); c.start(); c.worker.drain(); Quality.stop(c.screen); c.disposed(0);
+        c=new Case(); c.start(); c.worker.drain(); c.f.N=new android.net.Uri(); c.disposed(0);
+        c=new Case(); c.start(); c.f.accept=false; c.worker.drain(); c.disposed(1);
+        c=new Case(); c.attach(); main.fire(); c.gl.first.run(); c.disposed(1);
+        c=new Case(); c.attach(); c.gl.failed.run(); c.disposed(1);
+        c=new Case(); c.show(); c.gl.failed.run(); c.disposed(1);
+        c=new Case(); c.show(); c.screen.i0.fail=true; Quality.stop(c.screen); c.disposed(1);
+        c=new Case(); c.screen.anime=true;c.show();
+        check(c.gl.anime && Math.abs(c.gl.fps-30)<0.001,"initial mode and cadence");
+        Quality.seeking(new FFPlayer());check(c.gl.resets==0,"other seek ignored");
+        Quality.seeking(c.f);Quality.seeking(c.f);check(c.gl.resets==2,"invalidate on seek and ack");
+        c.screen.pm.thermal=1; main.fire();check(c.gl.heat==1 && c.child.visible,"light pressure");
+        c.screen.pm.thermal=2; main.fire();check(c.gl.heat==2 && c.child.visible,"moderate pressure");
+        c.screen.pm.thermal=3; main.fire(); c.disposed(1);
+        Quality.seeking(c.f);check(c.gl.resets==2,"no seek after stop");
+        c=new Case(); c.show();c.screen.pm.saving=true; main.fire();c.disposed(1);
+        c=new Case(); c.show(); c.holder.frame.w=1920; main.fire(); c.disposed(1);
+        c=new Case(); c.show(); c.f.P=3; Quality.state(c.f); c.disposed(1);
+        c=new Case(); c.show(); c.screen.i0.U.e=new FFPlayer(); Quality.stop(c.screen); c.disposed(0);
+        c=new Case(); c.show(); c.f.l0(c.holder,c.display,32); c.f.l0(c.holder,c.display,32);
+        check(c.f.connected==c.original,"ordinary rebind wins"); c.disposed(0);
+        c=new Case(); c.show(); SurfaceHolder next=new SurfaceHolder();c.f.l0(next,c.display,32);
+        check(c.f.connected==next.getSurface(),"new holder wins"); c.disposed(0);
+        c=new Case(); c.attach(); c.f.l0(null,null,2); c.gl.first.run();
+        check(c.f.connected==null && c.child.shows==0,"no stale show on detach"); c.disposed(0);
+        c=new Case(); c.show(); FFPlayer f=c.f;
+        new Handler(c.worker).post(()->Quality.closed(f)); c.worker.drain(); c.disposed(0);
+        c=new Case(); c.attach(); c.screen.window.attrs.flags=WindowManager.LayoutParams.FLAG_SECURE;
+        c.gl.first.run(); main.drain();
+        check(c.child.shows==0,"security changed while waiting for first frame"); c.disposed(1);
+        c=new Case(); c.attach(); c.gl.first.run(); c.gl.failed.run(); main.drain();
+        check(!c.child.visible,"first-frame watchdog removal must not mask a queued GL failure"); c.disposed(1);
+        autoCases();
+        System.out.println("PASS "+checks+" Quality session lifecycle checks");
+    }
+}
