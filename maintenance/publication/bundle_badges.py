@@ -51,6 +51,10 @@ def badge_lines(rows, changes):
             # No saved selection can contain a patch that did not exist yet.
             labels = {label for package, label, _ in rows if pkg == package and label}
             labels.update(ALIASES.get(pkg, ()))
+            # Both TikTok packages use the same display name. Manager also matches
+            # the package segment before " - ", which distinguishes this variant.
+            if pkg == "com.zhiliaoapp.musically":
+                labels = {"musically - TikTok"}
             if not labels:
                 raise ValueError(f"Missing app label for added patch: {pkg}")
             lines.update(f"* **{name}:** 「{patch}」を追加しました。" for name in labels)
