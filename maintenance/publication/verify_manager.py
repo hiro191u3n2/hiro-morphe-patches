@@ -24,7 +24,8 @@ def verify(mpp, previous, version, markdown):
         tmp = Path(work)
         jar = tmp / "desktop.jar"
         fetch(DESKTOP, "2f95d8784a21139abd574b9ca3f17c255e465fce74e0c1e30632671efeb749ce", jar)
-        subprocess.run(["javac", "-encoding", "UTF-8", "-cp", jar, "-d", tmp, HERE/"BundleCatalog.java"], check=True)
+        subprocess.run(["javac", "-encoding", "UTF-8", "-cp", jar, "-d", tmp, HERE/"BundleCatalog.java", HERE/"SingleTikTokVersion.java"], check=True)
+        subprocess.run(["java", "-cp", f"{tmp}:{jar}", "SingleTikTokVersion", mpp], check=True)
         catalog = tmp/"catalog.tsv"
         with catalog.open("wb") as out:
             subprocess.run(["java", "-cp", f"{tmp}:{jar}", "BundleCatalog", mpp], stdout=out, check=True)

@@ -61,7 +61,13 @@ def badge_lines(rows, changes):
         else:
             action = "更新" if kind == "updated" else "削除"
             other_packages = {package for package, _, name in rows if name == patch and package != pkg}
-            if kind == "removed" and other_packages:
+            # A backtick-quoted patch name can also mention an application. TikTok
+            # occurs as a whole word in global patch names and is shared with
+            # com.ss.android.ugc.trill. The Back selection is used by several apps.
+            # Scope these cases by the original package's distinctive segment.
+            if pkg == "com.zhiliaoapp.musically" and (other_packages or re.search(r"(?<![^\W_])TikTok(?![^\W_])", patch, re.I)):
+                lines.add(f"* **musically - TikTok:** 「{patch}」を{action}しました。")
+            elif kind == "removed" and other_packages:
                 labels = ALIASES.get(pkg) or sorted({label for package, label, _ in rows if package == pkg and label})
                 if not labels:
                     raise ValueError(f"Missing app label for package-specific removal: {pkg}")
