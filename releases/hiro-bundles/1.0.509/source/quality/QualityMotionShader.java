@@ -1,0 +1,179 @@
+package app.hiro.mxplay;
+
+/**
+ * Pairwise SDR and HLG motion interpolation on two full-size, linear-filtered
+ * clamp-to-edge textures. Render FLOW once in the active lower-left
+ * viewport of an RGBA8 target. Disable GL_DITHER while storing flow.
+ * R and G use code 128 for zero, plus eight codes per pixel of forward
+ * displacement weighted by confidence. B is confidence and A is residual.
+ * That encoding lets linear filtering ignore zero-confidence neighbors.
+ * MIX takes a unit phase and active grid extent and renders at full size.
+ */
+public final class QualityMotionShader {
+    private QualityMotionShader() {}
+    public static final String VERTEX =
+        "#version 300 es\n" +
+        "precision highp float;\n" +
+        "out highp vec2 vUv;\n" +
+        "void main() {\n" +
+        "    vec2 q=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));\n" +
+        "    gl_Position=vec4(q*2.0-1.0,0.0,1.0);\n" +
+        "    vUv=q;\n" +
+        "}\n";
+
+    public static final String FLOW =
+        "#version 300 es\n" +
+        "precision highp float;\n" +
+        "precision highp int;\n" +
+        "in highp vec2 vUv;\n" +
+        "uniform highp sampler2D uPrev;\n" +
+        "uniform highp sampler2D uNext;\n" +
+        "uniform int uBoundary;\n" +
+        "uniform int uEffort;\n" +
+        "out highp vec4 fragColor;\n" +
+        "#ifdef HIRO_HLG\n" +
+        "const vec3 RGB=vec3(0.2627,0.6780,0.0593);\n" +
+        "#else\n" +
+        "const vec3 RGB=vec3(0.28,0.53,0.19);\n" +
+        "#endif\n" +
+        "vec2 stepUV;\n" +
+        "vec2 xBounds;\n" +
+        "\n" +
+        "// Compare both images about the middle of the time interval. The error\n" +
+        "// uses all channels so an isoluminant scene change is not a good match.\n" +
+        "float errorAt(vec2 p,vec2 h) {\n" +
+        "    vec2 left=p-h,right=p+h;\n" +
+        "    if (uBoundary>0) {\n" +
+        "        left.x=clamp(left.x,xBounds.x,xBounds.y);\n" +
+        "        right.x=clamp(right.x,xBounds.x,xBounds.y);\n" +
+        "    }\n" +
+        "    vec3 a=textureLod(uPrev,left,0.0).rgb;\n" +
+        "    vec3 b=textureLod(uNext,right,0.0).rgb;\n" +
+        "    return dot(abs(a-b),RGB);\n" +
+        "}\n" +
+        "\n" +
+        "// Motion always uses endpoint pixels, independent of grid spacing.\n" +
+        "// Under sustained pressure use five probes with an intermediate span.\n" +
+        "float residual(vec2 v,float bound) {\n" +
+        "    vec2 h=v*stepUV*0.5;\n" +
+        "    vec2 d0=stepUV*vec2(1.0,3.0), d1=stepUV*vec2(3.0,-1.0);\n" +
+        "    if(uEffort==2) {\n" +
+        "        return 0.2*(errorAt(vUv,h)+errorAt(vUv+2.0*d0,h)+errorAt(vUv-2.0*d0,h)+\n" +
+        "                    errorAt(vUv+2.0*d1,h)+errorAt(vUv-2.0*d1,h));\n" +
+        "    }\n" +
+        "    vec2 d2=stepUV*vec2(9.0,2.0), d3=stepUV*vec2(2.0,-9.0);\n" +
+        "    float cost=errorAt(vUv,h)+errorAt(vUv+d2,h)+errorAt(vUv-d2,h)+\n" +
+        "               errorAt(vUv+d3,h)+errorAt(vUv-d3,h);\n" +
+        "    // Four more samples cannot recover a candidate over budget.\n" +
+        "    if(cost>=bound*9.0) return 1.0;\n" +
+        "    return (cost+errorAt(vUv+d0,h)+errorAt(vUv-d0,h)+\n" +
+        "                 errorAt(vUv+d1,h)+errorAt(vUv-d1,h))*(1.0/9.0);\n" +
+        "}\n" +
+        "void main() {\n" +
+        "    stepUV=1.0/vec2(textureSize(uPrev,0));\n" +
+        "    // Constrain all bilinear search footprints to their own comparison half.\n" +
+        "    float cut=float(uBoundary)*stepUV.x;\n" +
+        "    xBounds=(vUv.x+.005*stepUV.x<cut)?vec2(0.0,cut-.5*stepUV.x):vec2(cut+.5*stepUV.x,1.0);\n" +
+        "    float start=residual(vec2(0.0),1.0);\n" +
+        "    if(start<0.006) {\n" +
+        "        fragColor=vec4(128.0/255.0,128.0/255.0,0.0,0.0);\n" +
+        "        return;\n" +
+        "    }\n" +
+        "    vec2 best=vec2(0.0);\n" +
+        "    float score=start, err=start;\n" +
+        "    // 36 coarse candidates favor common horizontal and vertical pans.\n" +
+        "    // Refine the winner over two 8-neighbor rings at 2 and 1 pixels.\n" +
+        "    // The largest component is 12+2+1=15, within the RGBA8 range.\n" +
+        "    for(int k=1;k<=9;k++) {\n" +
+        "        if(uEffort>0 && (k==6 || k==7)) continue;\n" +
+        "        if(uEffort==2 && k==3) continue;\n" +
+        "        vec2 origin=k<=7?vec2(0.0):best;\n" +
+        "        vec2 radius=k<=4?vec2(float(2*k)):k==5?vec2(12.0):\n" +
+        "                    k==6?vec2(8.0,4.0):k==7?vec2(4.0,8.0):vec2(float(10-k));\n" +
+        "        for(int i=0;i<9;i++) {\n" +
+        "            if(i==4 || (k<=5 && k%2==1 && i%2==0) ||\n" +
+        "               ((k==6 || k==7) && i%2==1) ||\n" +
+        "               (uEffort==2 && k==8 && i%2==0)) continue;\n" +
+        "            vec2 v=origin+radius*vec2(float(i%3-1),float(i/3-1));\n" +
+        "            float mismatch=residual(v,score);\n" +
+        "            float cost=mismatch+0.000008*dot(v,v);\n" +
+        "            if(cost<score) {score=cost; best=v; err=mismatch;}\n" +
+        "        }\n" +
+        "        if(err<0.0002) break;\n" +
+        "    }\n" +
+        "    // Check additional sites outside the fitting set before accepting.\n" +
+        "    vec2 h=0.5*best*stepUV;\n" +
+        "    vec2 d=stepUV*vec2(7.0,-4.0), e=stepUV*vec2(4.0,7.0);\n" +
+        "    float witness=0.25*(errorAt(vUv+d,h)+errorAt(vUv-d,h)+\n" +
+        "                        errorAt(vUv+e,h)+errorAt(vUv-e,h));\n" +
+        "    float loss=mix(err,witness,0.37);\n" +
+        "    float confidence=(1.0-smoothstep(0.018,0.091,loss))*\n" +
+        "                     smoothstep(0.18,0.66,1.0-loss/start);\n" +
+        "    if(dot(best,best)<0.25) confidence=0.0;\n" +
+        "    fragColor=vec4((vec2(128.0)+best*(8.0*confidence))/255.0,confidence,loss);\n" +
+        "}\n";
+
+    // Keep differences in the input signal domain. Apply BT.2020 channel
+    // weights to absolute errors for HLG. Opposite signs cannot cancel.
+    static String flow(boolean hlg) {
+        return hlg ? FLOW.replace("#version 300 es\n", "#version 300 es\n#define HIRO_HLG\n") : FLOW;
+    }
+
+    public static final String MIX =
+        "#version 300 es\n" +
+        "precision highp float;\n" +
+        "precision highp int;\n" +
+        "in highp vec2 vUv;\n" +
+        "uniform highp sampler2D uPrev;\n" +
+        "uniform highp sampler2D uNext;\n" +
+        "uniform int uBoundary;\n" +
+        "uniform highp sampler2D uFlow;\n" +
+        "uniform highp vec2 uExtent;\n" +
+        "uniform highp float uPhase;\n" +
+        "out highp vec4 fragColor;\n" +
+        "void main() {\n" +
+        "    ivec2 index=ivec2(gl_FragCoord.xy);\n" +
+        "    if(uPhase<=0.0) {fragColor=texelFetch(uPrev,index,0);return;}\n" +
+        "    if(uPhase>=1.0) {fragColor=texelFetch(uNext,index,0);return;}\n" +
+        "    // Keep the filter footprint inside the current viewport. Outside it\n" +
+        "    // the reused backing texture can contain a previous pair's motion.\n" +
+        "    vec2 size=vec2(textureSize(uFlow,0));\n" +
+        "    vec2 extent=uExtent.x>0.0 ? uExtent : size;\n" +
+        "    vec2 gridUV=min(vUv*extent,extent-0.5)/size;\n" +
+        "    if (uBoundary>0) {\n" +
+        "        // Do not interpolate vectors belonging to the opposite half.\n" +
+        "        float column=ceil(float(uBoundary)*extent.x/float(textureSize(uPrev,0).x)-.5);\n" +
+        "        if (index.x<uBoundary) gridUV.x=min(gridUV.x,(column-.5)/size.x);\n" +
+        "        else gridUV.x=max(gridUV.x,(column+.5)/size.x);\n" +
+        "    }\n" +
+        "    vec4 grid=texture(uFlow,gridUV);\n" +
+        "    if(grid.b>0.07) {\n" +
+        "        vec2 motion=(grid.rg*255.0-128.0)/(8.0*grid.b);\n" +
+        "        vec2 shiftUV=motion/vec2(textureSize(uPrev,0));\n" +
+        "        vec2 pa=vUv-uPhase*shiftUV, pb=vUv+(1.0-uPhase)*shiftUV;\n" +
+        "        // Across the seam, choose the closer unwarped real endpoint.\n" +
+        "        if (uBoundary>0) {\n" +
+        "            float w=float(textureSize(uPrev,0).x);\n" +
+        "            bool crosses=index.x<uBoundary?max(pa.x,pb.x)*w>float(uBoundary)-.5:\n" +
+        "                                           min(pa.x,pb.x)*w<float(uBoundary)+.5;\n" +
+        "            if (crosses) {\n" +
+        "                fragColor=uPhase<.5?texelFetch(uPrev,index,0):texelFetch(uNext,index,0);\n" +
+        "                return;\n" +
+        "            }\n" +
+        "        }\n" +
+        "        vec4 a=textureLod(uPrev,pa,0.0);\n" +
+        "        vec4 b=textureLod(uNext,pb,0.0);\n" +
+        "        vec3 gap=abs(a.rgb-b.rgb);\n" +
+        "        float disagreement=max(gap.r,max(gap.g,gap.b));\n" +
+        "        // A weaker block match needs closer agreement at the warped pixel.\n" +
+        "        if(disagreement<0.008+0.072*grid.b &&\n" +
+        "           all(greaterThanEqual(min(pa,pb),vec2(0.0))) &&\n" +
+        "           all(lessThanEqual(max(pa,pb),vec2(1.0)))) {\n" +
+        "            fragColor=mix(a,b,uPhase);\n" +
+        "            return;\n" +
+        "        }\n" +
+        "    }\n" +
+        "    // A cut, disocclusion or a poor vector takes the closer real frame.\n" +
+        "    fragColor=(uPhase<0.5)?texelFetch(uPrev,index,0):texelFetch(uNext,index,0);\n" +
+        "}\n";
+}
