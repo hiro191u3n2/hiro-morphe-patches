@@ -44,6 +44,10 @@ def read_changes(path):
 def badge_lines(rows, changes):
     lines = set()
     pairs = {(pkg, patch) for pkg, _, patch in rows}
+    instagram = "com.instagram.android"
+    # An app-wide scope is accurate only if all of its selectable patches changed.
+    all_instagram_changed = {name for app, name in pairs if app == instagram} == {
+        name for kind, app, name in changes if app == instagram and kind == "updated"}
     for kind, pkg, patch in changes:
         if kind != "removed" and (pkg, patch) not in pairs:
             raise ValueError(f"Unknown package/patch: {pkg} / {patch}")
@@ -67,10 +71,10 @@ def badge_lines(rows, changes):
             # Scope these cases by the original package's distinctive segment.
             if pkg == "com.zhiliaoapp.musically" and (other_packages or re.search(r"(?<![^\W_])TikTok(?![^\W_])", patch, re.I)):
                 lines.add(f"* **musically - TikTok:** 「{patch}」を{action}しました。")
-            elif kind == "removed" and other_packages:
+            elif other_packages and (kind == "removed" or (pkg == instagram and all_instagram_changed)):
                 labels = ALIASES.get(pkg) or sorted({label for package, label, _ in rows if package == pkg and label})
                 if not labels:
-                    raise ValueError(f"Missing app label for package-specific removal: {pkg}")
+                    raise ValueError(f"Missing app label for package-specific change: {pkg}")
                 lines.add(f"* **{labels[0]}:** 「{patch}」を{action}しました。")
             else:
                 lines.add(f"* `{patch}` を{action}しました。")
