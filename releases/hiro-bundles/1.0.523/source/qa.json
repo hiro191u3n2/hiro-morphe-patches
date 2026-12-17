@@ -1,0 +1,14 @@
+{
+  "version": "1.0.523",
+  "base": "1.0.522",
+  "target": "app.zipper.knot",
+  "host": "jp.naver.line.android",
+  "pair": ["3.3.1-beta1 (30301)", "26.20.0 (262000117)"],
+  "supportedLegacyPairs": [["3.3.0", "26.19.2"], ["3.2.0", "26.19.2"]],
+  "patches": {"automatic":14, "singleSelectionsRebuilt":14, "legacyRebuilds":2},
+  "android17": {"resolvedGroups":53,"mappingValuesCompared":690,"unresolved":[],"settings":85,"hiroLabels":22,"mockAudioRegistrations":10,"mockRecallPolicyCases":20,"chatTests":7},
+  "catalog": {"androidRows":100,"jvmRows":94,"packages":23,"versions":133,"badgeChecks":47988},
+  "nonKnotPatchDexClassesPreserved":743,
+  "notes": "The push notification item was renamed. Re-enable the new label when importing prior selections. The beta fast path uses the verified 26.20.0 mapping and falls back to Knot resolution on an unknown fingerprint.",
+  "limits": "Local APK rebuilds, Android 17 emulator and simulated hook registration only. No signed-in LINE session, live calls, sent or received messages, actual push delivery, or Galaxy hardware test."
+}
