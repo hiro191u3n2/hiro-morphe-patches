@@ -1,3 +1,10 @@
+# [2.0.1](https://github.com/hiro191u3n2/hiro-morphe-patches/releases/tag/hiro-swiftkey-v2.0.1) (2026-12-27)
+
+Microsoft SwiftKey Beta 9.13.16.4 向け。64 MiB級の予測で、入力の変化に合わせて計算を再利用し、迷う候補だけ前後の文を広げて比較します。候補の語尾やすでに有力な先頭候補を保護します。アプリごとに明示的な候補選択を一時学習し、追加の学習データはプロセス終了時に消えます。パスワード欄や学習禁止の入力欄は対象外です。
+Morphe Managerで単独ソースを更新し、未加工の9.13.16.4に日本語入力パッチを再適用してください。Galaxy実機での動作と消費電力は未確認です。
+
+* `日本語入力・予測変換を改善しSamsung絵文字に統一` を更新しました。
+
 # [2.0.0](https://github.com/hiro191u3n2/hiro-morphe-patches/releases/tag/hiro-swiftkey-v2.0.0) (2026-12-27)
 
 Microsoft SwiftKey Beta 9.13.16.4 専用の独立ソースです。日本語予測とSamsung絵文字、解析停止、ロックフリーMessageQueueの3項目を収録しています。
