@@ -11,7 +11,7 @@ from verify_manager import verify
 
 repo = os.environ["GITHUB_REPOSITORY"]
 def gh(*arguments, capture=False):
-    result = subprocess.run(["gh", *arguments], check=True, text=True, stdout=subprocess.PIPE if capture else None)
+    result = subprocess.run(["gh", *arguments], check=True, timeout=120, text=True, stdout=subprocess.PIPE if capture else None)
     return result.stdout if capture else None
 def checksum(path):
     with path.open("rb") as handle:
@@ -19,6 +19,134 @@ def checksum(path):
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+def publish(final, tmp):
+    """Resume only an unambiguous, matching draft. Never overwrite a completed asset."""
+    import http.client
+    import time
+
+    title = "Hiro Morphe Patches " + version
+    size = final.stat().st_size
+    require(size == candidate.get("upload_bytes", size), "Wrong candidate size")
+    path = f"repos/{repo}/releases"
+
+    def api(endpoint, method="GET", payload=None):
+        args = ["gh", "api", endpoint, "--method", method]
+        if payload is not None:
+            args += ["--input", "-"]
+        result = subprocess.run(args, check=True, capture_output=True, timeout=50,
+                                input=json.dumps(payload).encode() if payload is not None else None)
+        return json.loads(result.stdout) if result.stdout else None
+
+    def validate(release):
+        require(release["tag_name"] == tag and release["name"] == title and
+                not release["prerelease"], "Release identity differs")
+        if release["draft"]:
+            require(feed["version"] == base, "Cannot promote unfinished release")
+            require((release["body"] or "").strip() == candidate["notes"].strip(),
+                    "Draft notes differ")
+            target = release["target_commitish"]
+            require(re.fullmatch("[0-9a-f]{40}", target), "Unknown draft target")
+            if target != os.environ["GITHUB_SHA"]:
+                source = json.loads(gh("api", f"repos/{repo}/contents/releases/hiro-release.json?ref={target}",
+                                       "-H", "Accept: application/vnd.github.raw+json", capture=True))
+                for key in ("version", "sha256", "base", "base_sha256", "notes"):
+                    require(source[key] == candidate[key], "Draft belongs to another candidate")
+            require(all(a["name"] == name for a in release["assets"]), "Unexpected draft assets")
+        assets = [a for a in release["assets"] if a["name"] == name]
+        require(len(assets) <= 1, "Duplicate release assets")
+        return assets[0] if assets else None
+
+    def check_asset(a):
+        require(a and a["name"] == name and a["state"] == "uploaded" and a["size"] == size,
+                "Incomplete or different release asset")
+        if a.get("digest"):
+            require(a["digest"] == "sha256:" + candidate["sha256"], "Asset digest mismatch")
+
+    def upload(rid):
+        print(f"Uploading {name}, {size} bytes to draft {rid}", flush=True)
+        conn = http.client.HTTPSConnection("uploads.github.com", timeout=55)
+        try:
+            conn.putrequest("POST", f"/{path}/{rid}/assets?name={name}")
+            conn.putheader("User-Agent", "Hiro-release")
+            conn.putheader("Authorization", "Bearer " + os.environ["GH_TOKEN"])
+            conn.putheader("Content-Type", "application/octet-stream")
+            conn.putheader("Content-Length", str(size))
+            conn.endheaders()
+            sent, start = 0, time.monotonic()
+            with final.open("rb") as src:
+                for block in iter(lambda: src.read(1024 * 1024), b""):
+                    require(time.monotonic()-start < 195, "Upload timed out")
+                    conn.send(block)
+                    sent += len(block)
+                    if sent % (64 * 1024 * 1024) == 0 or sent == size:
+                        print("Sent", sent, "bytes", flush=True)
+            response = conn.getresponse()
+            require(response.status == 201, f"Upload failed with HTTP {response.status}")
+            return json.load(response)
+        finally:
+            conn.close()
+
+    require(feed["version"] in (base, version), "Unexpected update channel")
+    print("Checking published releases and drafts for", tag, flush=True)
+    matches = []
+    page = 1
+    while True:
+        data = api(f"{path}?per_page=100&page={page}")
+        require(isinstance(data, list), "Could not list releases")
+        matches.extend(r for r in data if r["tag_name"] == tag or
+                       (r["draft"] and r["name"] == title))
+        if len(data) < 100:
+            break
+        page += 1
+    require(len(matches) < 2, "Ambiguous existing releases")
+    if matches:
+        release = matches[0]
+    else:
+        require(feed["version"] == base, "Cannot create after promotion")
+        release = api(path, "POST", {"tag_name": tag, "target_commitish": os.environ["GITHUB_SHA"],
+                      "name": title, "body": candidate["notes"]+"\n", "draft": True, "prerelease": False})
+        require(release["draft"], "Expected a draft")
+    rid = int(release["id"])
+    endpoint = f"{path}/{rid}"
+    release = api(endpoint)
+    a = validate(release)
+    print("Release", rid, "draft", release["draft"], "asset", a and a["state"], flush=True)
+    if release["draft"]:
+        if a and a["state"] == "starter" and a["size"] == 0:
+            # Only discard an empty upload placeholder from this interrupted draft.
+            current = api(endpoint)
+            stub = validate(current)
+            require(current["draft"] and stub and stub["id"] == a["id"] and
+                    stub["state"] == "starter" and stub["size"] == 0, "Draft changed")
+            api(f"{path}/assets/{int(stub['id'])}", "DELETE")
+            a = None
+        if not a:
+            a = upload(rid)
+        check_asset(a)
+        print("Verifying uploaded draft bytes", flush=True)
+        downloaded = tmp/"draft.mpp"
+        with downloaded.open("xb") as dest:
+            subprocess.run(["gh", "api", f"{path}/assets/{int(a['id'])}", "-H",
+                            "Accept: application/octet-stream"], check=True, stdout=dest, timeout=120)
+        require(checksum(downloaded) == candidate["sha256"], "Draft asset differs")
+        current = api(endpoint)
+        seen = validate(current)
+        check_asset(seen)
+        require(current["draft"] and seen["id"] == a["id"], "Draft changed")
+        release = api(endpoint, "PATCH", {"draft": False, "make_latest": "false"})
+        require(not release["draft"], "Draft was not published")
+        a = validate(release)
+    check_asset(a)
+    print("Verifying published bytes", flush=True)
+    downloaded = tmp/"verified.mpp"
+    gh("release", "download", tag, "--repo", repo, "-p", name, "-O", str(downloaded))
+    require(checksum(downloaded) == candidate["sha256"], "Published release asset differs")
+    print("Verified", name, size, candidate["sha256"], flush=True)
+    if feed["version"] == version:
+        require(feed["download_url"] == a["browser_download_url"], "Wrong Manager URL")
+        gh("release", "edit", tag, "--repo", repo, "--latest")
+
 
 candidate = json.loads(Path("releases/hiro-release.json").read_text())
 version, base = candidate["version"], candidate["base"]
@@ -67,14 +195,4 @@ with tempfile.TemporaryDirectory() as work:
     else:
         live_notes = entry + "\n\n" + Path("CHANGELOG.md").read_text()
     verify(final, base, version, live_notes)
-    present=subprocess.run(["gh","release","view",tag,"--repo",repo],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    if present.returncode:
-        require(feed["version"]==base,"Unexpected version on the update channel")
-        notes=tmp/"notes.md"; notes.write_text(candidate["notes"]+"\n")
-        gh("release","create",tag,str(final),"--repo",repo,"--target",os.environ["GITHUB_SHA"],"--latest=false","--title","Hiro Morphe Patches "+version,"--notes-file",str(notes))
-    downloaded=tmp/"verified.mpp"
-    gh("release","download",tag,"--repo",repo,"-p",name,"-O",str(downloaded))
-    require(checksum(downloaded)==candidate["sha256"],"Published release asset differs")
-    if feed["version"]==version:
-        require(feed["download_url"].endswith("/"+name),"Manager URL does not name the verified MPP")
-        gh("release","edit",tag,"--repo",repo,"--latest")
+    publish(final, tmp)
