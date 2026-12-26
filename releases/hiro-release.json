@@ -1,15 +1,12 @@
 {
-  "version": "1.0.582",
-  "base": "1.0.581",
-  "sha256": "2a500788616b5bd10ceb04bb87419eb73d3fccaa056e30b71fcea1e47eccc86a",
-  "base_sha256": "500c23e2604a6dddce879fad412054368127f16a3ca7ca5940e1814e1d9a7766",
-  "notes": "Microsoft SwiftKey Beta 9.13.16.4で、読みの先頭1〜2文字からの補完と次の単語の予測を強化しました。\n端末内の日本語BERTと文法・語のつながりを使い、前後合わせて最大256文字から候補の表示順を再評価します。入力やカーソルが変わったときは古い結果を破棄します。\n繰り返し選んだ語を同じ文脈の短い読みでも優先します。候補の再評価だけで入力を自動確定することはありません。\n追加のMozcはAndroid 12以降の4KBページのARM64端末向けです。メモリ不足時などは利用できる機能だけで動作します。Galaxy実機での動作は未確認です。\nMorphe Managerで総合パッチを更新し、未加工の9.13.16.4に「日本語入力・予測変換を改善しSamsung絵文字に統一」と使用中の項目を再適用してください。",
+  "version": "1.0.583",
+  "base": "1.0.582",
+  "sha256": "e5427a6b859df2fcd08aec4686e82eddb80d42a014e4fee8befa5a175aa72e76",
+  "base_sha256": "2a500788616b5bd10ceb04bb87419eb73d3fccaa056e30b71fcea1e47eccc86a",
+  "notes": "Microsoft SwiftKey Beta 9.13.16.4の日本語予測を更新しました。\n動詞と助詞のつながりから、入力途中や次の語の候補を補います。文の前後を日本語BERTで照合し、読みと文脈に合う候補を優先します。\n個人学習が有効なときは、これまでに選んだ語も考慮します。候補の差が小さい場合はSwiftKey標準の候補順を尊重します。\nMorphe Managerで総合パッチを更新し、未加工の9.13.16.4に「日本語入力・予測変換を改善しSamsung絵文字に統一」と使用中の項目を再適用してください。Galaxy実機での動作は未確認です。",
   "delta_parts": [
-    "8e259b2ce4cea838bb176a15047cd3a78da83bf7fe737a77552192a114895cd0",
-    "a3a1a60dd900fa596620194dec27e78c8f6f2375efcd05117f27944670e24023",
-    "91e6abb2a5485e9378875e138842cf883551af954bc4c66503555d125b70724b",
-    "f5f8e5301dd5ed3530ed93feadef86c1e202b2b9653570d76b0cccbb5ff35415",
-    "6667b82bd83dcb89f136372cd6b3be8610da312617bf438f88c52da15e947914"
+    "56d4124658aae0de966b7388bce9ad2e91f8c37939f3e11f3228d5bcd7675b15",
+    "2cc393e81e66f682cc1b19cda3d609bb2bd6c6852ba6b3bf7bebd9e411c67a8f"
   ],
-  "delta_sha256": "e9502cc1a1eb0706398f392d9c14a8810df4ead37b1f03d0cd37a736ed3f62a4"
+  "delta_sha256": "13f6a5917a68a47ff207346ad6a78e8a7711ebdd52608ad663d807513d32902a"
 }
