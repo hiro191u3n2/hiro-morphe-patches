@@ -1,3 +1,11 @@
+# [1.0.585](https://hiro-morphe-patches.otoha10.chatgpt.site) (2026-12-26)
+
+Microsoft SwiftKey Beta 9.13.16.4の「設定」→「入力」に、予測AI（Fluency）の状態を表示します。読み込み中、初回の予測待ち、予測への使用、停止理由を確認できます。
+日本語・英語のQWERTYで、nの「;」は長押しで入力できます。上・斜め上へのフリックでは「;」が出ません。ほかのキーの上フリック設定は維持されます。
+Morphe Managerで総合パッチを更新し、未加工の9.13.16.4に「日本語入力・予測変換を改善しSamsung絵文字に統一」と使用中の項目を再適用してください。Galaxy実機での動作は未確認です。
+
+* `日本語入力・予測変換を改善しSamsung絵文字に統一` を更新しました。
+
 # [1.0.584](https://hiro-morphe-patches.otoha10.chatgpt.site) (2026-12-26)
 
 Microsoft SwiftKey Beta 9.13.16.4の日本語予測を更新しました。
