@@ -36,8 +36,25 @@ with tempfile.TemporaryDirectory() as work:
     old, final = tmp/"base.mpp", tmp/name
     gh("release","download","hiro-v"+base,"--repo",repo,"-p",asset(base),"-O",str(old))
     require(checksum(old)==candidate["base_sha256"], "Previous release has different bytes")
+    # Transport large deltas in ordered, individually verified chunks.
+    # The original single-file format remains valid for all earlier releases.
+    delta = Path("releases/hiro-bundles") / version / "delta.zst"
+    if "delta_parts" in candidate:
+        parts = candidate["delta_parts"]
+        require(isinstance(parts, list) and 1 <= len(parts) <= 99 and not delta.exists(), "Invalid delta layout")
+        folder = delta.parent
+        delta = tmp / "delta.zst"
+        with delta.open("xb") as output:
+            for index, expected in enumerate(parts):
+                part = folder / f"delta.zst.{index:02d}"
+                require(part.is_file() and not part.is_symlink() and checksum(part) == expected,
+                        f"Delta chunk {index} failed checksum")
+                with part.open("rb") as source:
+                    for block in iter(lambda: source.read(1024 * 1024), b""):
+                        output.write(block)
+        require(checksum(delta) == candidate["delta_sha256"], "Reassembled delta failed checksum")
     subprocess.run(["zstd","-q","-d","--long=26","--patch-from="+str(old),
-                    str(Path("releases/hiro-bundles")/version/"delta.zst"),"-o",str(final)],check=True)
+                    str(delta),"-o",str(final)],check=True)
     require(checksum(final)==candidate["sha256"],"Reconstructed MPP differs from the verified build")
     with ZipFile(final) as archive:
         manifest = archive.read("META-INF/MANIFEST.MF").decode().splitlines()
