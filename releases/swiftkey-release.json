@@ -1,18 +1,18 @@
 {
-  "version": "2.0.1",
-  "base": "2.0.0",
-  "base_sha256": "92e948b507007b52f4ff3f8d8c49d0fcfed177c4619b3193c1c2a34e8c972ec0",
-  "sha256": "96a8dffe1327473d4c5848aac19ccf0b4673abe0f6f9c1d7e2ae1fbd18ef87ee",
-  "upload_bytes": 539583985,
-  "delta_sha256": "9cbe19ec0a01d3f088fc5ba89a70fe0f52f7a382c024e7e11d81a0104a2409db",
+  "version": "2.0.2",
+  "base": "2.0.1",
+  "base_sha256": "96a8dffe1327473d4c5848aac19ccf0b4673abe0f6f9c1d7e2ae1fbd18ef87ee",
+  "sha256": "0960baaf50a1628af68c4da6f402643f028f813f377cbc4c33ac40d8a171a7d5",
+  "upload_bytes": 539595676,
+  "delta_sha256": "96b4d04528ded703da2087a8e0ec22f8f97b2caaad6a2a1e8cddc24a9dd536ac",
   "delta_parts": [
-    "26eb9f959b67246624fb36807e8272c54b36a014164b24d23afe430b83556f86",
-    "fa41c4d0bf1975e66873e73e4e0e0bdb58b87fe44b91cae220b53dd776acf3b3",
-    "8e643a6e1cce61949806b2dfa36bd75bee466ea48010544825b3925943d6b817",
-    "5ca71046f675c16043989480d8314725966764a547ad60d6eba9d6d59466059e",
-    "8834182893e70f84b668672859df7c0f972ca1be7e63350ef6bffe54205c0343",
-    "36fc3c3c18cb11dfaa809d207f2240d56ef96c7f696e3a869f953299d271fe66",
-    "468a19ab5b617daac9cae67bc891eee1c6802997f0268e8dd1871d64ad355431"
+    "72325903a4f82fe0a08b2c1c2be87d5e84f0d19c5d73ecfcf4e941ba2a93402b",
+    "2edc11ff094dfcf90e290efdcda2e251589de55ef48a38bd8ceea127f190316d",
+    "3c3f2eb4fe9d8ddcbf11ae075132a7ecc903c3cbce418a4b57706fc7b42f8328",
+    "4e36465108aa205fd0df7e92bedf7ab63ce559d6834cf140c78df4baf2e506be",
+    "62d2342ccbb22a9f64e98a6004ffbe9d35151591722ca22f38446ce9bc0ed374",
+    "50f9103adbe42df4fdd8012de7eeb871b589634adb917f549ae3adbda2931b90",
+    "cecf65713268771645732665857f9ed7d17529809c508fd10424fdabaf550562"
   ],
-  "notes": "Microsoft SwiftKey Beta 9.13.16.4 向け。64 MiB級の予測で、入力の変化に合わせて計算を再利用し、迷う候補だけ前後の文を広げて比較します。候補の語尾やすでに有力な先頭候補を保護します。アプリごとに明示的な候補選択を一時学習し、追加の学習データはプロセス終了時に消えます。パスワード欄や学習禁止の入力欄は対象外です。\nMorphe Managerで単独ソースを更新し、未加工の9.13.16.4に日本語入力パッチを再適用してください。Galaxy実機での動作と消費電力は未確認です。"
+  "notes": "Microsoft SwiftKey Beta 9.13.16.4 向け。緑の通常モードで、同じ入力の計算を再利用し、判断の難しい候補を前後の文と補助モデルで再評価します。次の単語の予測では数量や時間、増減の向きも考慮します。文字モデルの重みは圧縮したまま保持し、必要な分だけ計算時に展開します。\nMorphe Managerで単独ソースを更新し、未加工の9.13.16.4に日本語入力パッチを再適用してください。Galaxy実機での速度・消費電力は未測定です。"
 }
