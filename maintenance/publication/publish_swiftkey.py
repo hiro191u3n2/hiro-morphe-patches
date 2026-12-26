@@ -1,4 +1,5 @@
-"""Publish the first standalone SwiftKey MPP from an existing signed-off Hiro bundle."""
+"""Validate a SwiftKey update or publish its verified MPP without moving Hiro Latest."""
+import argparse
 import hashlib
 import json
 import os
@@ -9,7 +10,9 @@ import tempfile
 from zipfile import ZipFile
 from verify_swiftkey import verify_swiftkey
 
-repo = os.environ["GITHUB_REPOSITORY"]
+repo = "hiro191u3n2/hiro-morphe-patches"
+channel = "swiftkey-stable"
+
 def gh(*arguments, capture=False):
     result = subprocess.run(["gh", *arguments], check=True, timeout=120, text=True, stdout=subprocess.PIPE if capture else None)
     return result.stdout if capture else None
@@ -20,7 +23,7 @@ def require(condition, message):
     if not condition:
         raise ValueError(message)
 
-def publish(final, tmp):
+def publish(final, tmp, candidate, feed, tag, name, version, base, stable_head):
     """Resume only an unambiguous, matching draft. Never overwrite a completed asset."""
     import http.client
     import time
@@ -87,7 +90,7 @@ def publish(final, tmp):
         finally:
             conn.close()
 
-    require(feed["version"] in (base, version), "Unexpected update channel")
+    require(feed["version"] == base and channel_head() == stable_head, "SwiftKey source changed during verification")
     print("Checking published releases and drafts for", tag, flush=True)
     matches = []
     page = 1
@@ -134,6 +137,7 @@ def publish(final, tmp):
         seen = validate(current)
         check_asset(seen)
         require(current["draft"] and seen["id"] == a["id"], "Draft changed")
+        require(channel_head() == stable_head, "SwiftKey source changed before publication")
         release = api(endpoint, "PATCH", {"draft": False, "make_latest": "false"})
         require(not release["draft"], "Draft was not published")
         a = validate(release)
@@ -145,31 +149,29 @@ def publish(final, tmp):
     print("Verified", name, size, candidate["sha256"], flush=True)
 
 
+def channel_head():
+    ref = gh("api", f"repos/{repo}/git/ref/heads/{channel}", "--jq", ".object.sha", capture=True).strip()
+    require(re.fullmatch("[a-f0-9]{40}", ref), "Unknown SwiftKey channel revision")
+    return ref
 
-candidate = json.loads(Path("releases/swiftkey-release.json").read_text())
-version, base = candidate["version"], candidate["base"]
-for key in (version, base):
-    require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", key), "Invalid bundle version")
-for key in ("sha256","base_sha256"):
-    require(re.fullmatch(r"[0-9a-f]{64}", candidate[key]), "Invalid release checksum")
-require(tuple(map(int,version.split("."))) > tuple(map(int,base.split("."))), "Bundle version must increase")
-tag = "hiro-swiftkey-v" + version
-name = f"Hiro_SwiftKey_Patches_v{version}.mpp"
-asset = lambda v: f"Hiro_Morphe_Patches_v{v}.mpp"
-feed = json.loads(Path("patches-bundle.json").read_text())
-require(feed["version"]==base, "The Hiro source has changed since the split")
-with tempfile.TemporaryDirectory() as work:
-    tmp = Path(work)
-    old, final = tmp/"base.mpp", tmp/name
-    gh("release","download","hiro-v"+base,"--repo",repo,"-p",asset(base),"-O",str(old))
-    require(checksum(old)==candidate["base_sha256"], "Previous release has different bytes")
-    # Transport large deltas in ordered, individually verified chunks.
-    # The original single-file format remains valid for all earlier releases.
-    delta = Path("releases/swiftkey-bundles") / version / "delta.zst"
+
+def channel_file(path, revision):
+    if revision:
+        return gh("api", f"repos/{repo}/contents/{path}?ref={revision}",
+                  "-H", "Accept: application/vnd.github.raw+json", capture=True)
+    # Private preflight only reads public files; no cross-repository credentials are needed.
+    url = f"https://raw.githubusercontent.com/{repo}/{channel}/{path}"
+    return subprocess.check_output(["curl", "-fsSL", "--retry", "3", url], timeout=120).decode()
+
+
+def assemble(folder, candidate, tmp):
+    single = folder / "delta.zst"
     if "delta_parts" in candidate:
         parts = candidate["delta_parts"]
-        require(isinstance(parts, list) and 1 <= len(parts) <= 99 and not delta.exists(), "Invalid delta layout")
-        folder = delta.parent
+        require(isinstance(parts, list) and 1 <= len(parts) <= 99 and not single.exists(),
+                "Invalid delta layout")
+        require({p.name for p in folder.glob("delta.zst.*")} ==
+                {f"delta.zst.{i:02d}" for i in range(len(parts))}, "Unexpected or missing delta chunk")
         delta = tmp / "delta.zst"
         with delta.open("xb") as output:
             for index, expected in enumerate(parts):
@@ -180,13 +182,66 @@ with tempfile.TemporaryDirectory() as work:
                     for block in iter(lambda: source.read(1024 * 1024), b""):
                         output.write(block)
         require(checksum(delta) == candidate["delta_sha256"], "Reassembled delta failed checksum")
-    subprocess.run(["zstd","-q","-d","--long=26","--patch-from="+str(old),
-                    str(delta),"-o",str(final)],check=True)
-    require(checksum(final)==candidate["sha256"],"Reconstructed MPP differs from the verified build")
-    with ZipFile(final) as archive:
-        manifest = archive.read("META-INF/MANIFEST.MF").decode().splitlines()
-        require("Version: "+version in manifest,"Wrong MPP manifest version")
-    entry_path = Path("releases/swiftkey-bundles") / version / "manager-entry.md"
-    entry = entry_path.read_text().strip()
-    verify_swiftkey(final, old, version, entry_path, tmp)
-    publish(final, tmp)
+        return delta
+    require(single.is_file() and not single.is_symlink() and not list(folder.glob("delta.zst.*")),
+            "Invalid single delta")
+    if "delta_sha256" in candidate:
+        require(checksum(single) == candidate["delta_sha256"], "Single delta failed checksum")
+    return single
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify-only", action="store_true", help="Perform read-only release validation")
+    parser.add_argument("--base-mpp", type=Path, help="Pre-downloaded standalone MPP for local validation")
+    args = parser.parse_args()
+    if not args.verify_only:
+        require(args.base_mpp is None, "A local base is accepted only with --verify-only")
+        require(os.environ.get("GITHUB_REPOSITORY") == repo and os.environ.get("GITHUB_REF") == "refs/heads/main",
+                "Publication is restricted to the release repository's main branch")
+    candidate = json.loads(Path("releases/swiftkey-release.json").read_text(encoding="utf-8"))
+    version, base = candidate["version"], candidate["base"]
+    for key in (version, base):
+        require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", key), "Invalid bundle version")
+    for key in ("sha256", "base_sha256"):
+        require(re.fullmatch(r"[0-9a-f]{64}", candidate[key]), "Invalid release checksum")
+    require(tuple(map(int, version.split("."))) > tuple(map(int, base.split("."))) >= (2, 0, 0),
+            "Use a newer release and an existing standalone SwiftKey base")
+    require(isinstance(candidate["notes"], str) and candidate["notes"].strip(), "Missing release notes")
+    tag, name = "hiro-swiftkey-v" + version, f"Hiro_SwiftKey_Patches_v{version}.mpp"
+    base_tag, base_name = "hiro-swiftkey-v" + base, f"Hiro_SwiftKey_Patches_v{base}.mpp"
+    stable_head = None if args.verify_only else channel_head()
+    feed = json.loads(channel_file("patches-bundle.json", stable_head))
+    live_history = channel_file("CHANGELOG.md", stable_head)
+    require(feed["version"] == base, "The standalone Manager source no longer matches the base")
+    base_url = f"https://github.com/{repo}/releases/download/{base_tag}/{base_name}"
+    require(feed["download_url"] == base_url, "Unexpected standalone base URL")
+    folder = Path("releases/swiftkey-bundles") / version
+    with tempfile.TemporaryDirectory() as work:
+        tmp = Path(work)
+        old, final = args.base_mpp or tmp / "base.mpp", tmp / name
+        if not args.base_mpp:
+            if args.verify_only:
+                subprocess.run(["curl", "-fsSL", "--retry", "3", base_url, "-o", old],
+                               check=True, timeout=300)
+            else:
+                gh("release", "download", base_tag, "--repo", repo, "-p", base_name, "-O", str(old))
+        require(checksum(old) == candidate["base_sha256"], "Previous release has different bytes")
+        with ZipFile(old) as archive:
+            manifest = archive.read("META-INF/MANIFEST.MF").decode().splitlines()
+            require("Version: " + base in manifest and "Name: Hiro SwiftKey Patches" in manifest,
+                    "Wrong standalone base MPP")
+        delta = assemble(folder, candidate, tmp)
+        subprocess.run(["zstd", "-q", "-d", "--long=30", "--patch-from=" + str(old),
+                        str(delta), "-o", str(final)], check=True)
+        require(checksum(final) == candidate["sha256"], "Reconstructed MPP differs from the verified build")
+        require(final.stat().st_size == candidate.get("upload_bytes", final.stat().st_size), "Wrong size")
+        verify_swiftkey(final, old, version, folder / "manager-entry.md", tmp, live_history)
+        if args.verify_only:
+            print("Verified only", name, final.stat().st_size, candidate["sha256"], flush=True)
+            return
+        publish(final, tmp, candidate, feed, tag, name, version, base, stable_head)
+
+
+if __name__ == "__main__":
+    main()
