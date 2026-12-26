@@ -1,0 +1,29 @@
+name: Publish standalone Hiro SwiftKey patch
+on:
+  push:
+    branches: [main]
+    paths: ['releases/swiftkey-release.json']
+permissions:
+  contents: write
+concurrency:
+  group: hiro-bundle-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /maintenance/publication/
+            /releases/swiftkey-bundles/
+            /releases/swiftkey-release.json
+            /releases/hiro-bundles/1.0.586/manager-android-catalog.tsv
+            /patches-bundle.json
+      - name: Verify standalone Manager catalog, then publish without moving Hiro Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 maintenance/publication/publish_swiftkey.py
