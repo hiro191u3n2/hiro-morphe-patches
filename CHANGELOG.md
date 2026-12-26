@@ -1,3 +1,12 @@
+# [1.0.583](https://hiro-morphe-patches.otoha10.chatgpt.site) (2026-12-26)
+
+Microsoft SwiftKey Beta 9.13.16.4の日本語予測を更新しました。
+動詞と助詞のつながりから、入力途中や次の語の候補を補います。文の前後を日本語BERTで照合し、読みと文脈に合う候補を優先します。
+個人学習が有効なときは、これまでに選んだ語も考慮します。候補の差が小さい場合はSwiftKey標準の候補順を尊重します。
+Morphe Managerで総合パッチを更新し、未加工の9.13.16.4に「日本語入力・予測変換を改善しSamsung絵文字に統一」と使用中の項目を再適用してください。Galaxy実機での動作は未確認です。
+
+* `日本語入力・予測変換を改善しSamsung絵文字に統一` を更新しました。
+
 # [1.0.582](https://hiro-morphe-patches.otoha10.chatgpt.site) (2026-12-26)
 
 Microsoft SwiftKey Beta 9.13.16.4で、読みの先頭1〜2文字からの補完と次の単語の予測を強化しました。
