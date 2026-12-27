@@ -5,7 +5,7 @@ export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -Xmx1400m"
 mkdir -p saved-dex
 unzip -oq test-unsigned.apk 'classes*.dex' -d saved-dex
 for d in saved-dex/*.dex;do dexdump "$d" | grep 'Class descriptor' > "$d.txt";done
-for variant in expiry visit ordering route retry codec metadata rebind handoff idle late write preset drag ended redial wide label;do
+for variant in expiry visit ordering route retry codec metadata rebind handoff idle late write preset drag ended redial wide label marktype;do
  suite=Boundary
  case "$variant" in
     rebind) name=ChatRows;part=runtime;why="resume dot person";suite=Handoff;;
@@ -15,6 +15,7 @@ for variant in expiry visit ordering route retry codec metadata rebind handoff i
     write) name=DotStore;part=runtime;why="owner write";suite=Handoff;;
     preset) name=CallProfile;part=extra/call_audio;why="restore mode";suite=Handoff;;
     drag) name=CallAudioPanel;part=extra/call_audio;why="gesture route";suite=Handoff;;
+    marktype) name=MarkState;part=runtime;why="mark repair";suite=Handoff;;
     wide) name=ChatRows;part=runtime;why="nonstandard id";suite=Handoff;;
     label) name=CallProfile;part=extra/call_audio;why="route label";suite=Handoff;;
     redial) name=CallAudioSession;part=extra/call_audio;why="closed panel retry";suite=Handoff;;
@@ -47,6 +48,7 @@ changes.update({"rebind":["rows.put(ref,direct(id)?id:null);","rows.put(ref,null
 changes['redial']=('if(alive&&!retryPending){','if(alive&&!retryPending&&retryDelay==400){')
 changes['wide']=("id.charAt(i)>127||Character.digit","Character.digit")
 changes['label']=("if(name!=null&&!name.isEmpty())routeName=name;","if(name==null)routeName=name;")
+changes['marktype']=("long prior=savedTime(p,mid);","long prior=p.getLong(mid,0);")
 a,b=changes[v]
 t=Path(src).read_text()
 assert t.count(a)==1

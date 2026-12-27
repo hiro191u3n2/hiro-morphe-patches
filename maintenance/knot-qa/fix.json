@@ -129,6 +129,30 @@
   [
    "\n        if(id==null||id.length()!=33||id.charAt(0)!='u')return false;\n        for(int i=1;i<33;i++)if(Character.digit(id.charAt(i),16)<0)return false;\n        return true;",
    "\n        return ChatRows.direct(id);"
+  ],
+  [
+   "    private static void clearSaved(SharedPreferences p){\n        String previous=p.getString(\"account\",null);",
+   "    private static String savedAccount(SharedPreferences p){\n        try{return p.getString(\"account\",null);}\n        catch(ClassCastException badOwner){return null;}\n    }\n    private static long savedTime(SharedPreferences p,String mid){\n        // A malformed value is never evidence of a block. Replace only that\n        // entry on the next verified event instead of dropping future events.\n        try{return p.getLong(mid,0);}\n        catch(ClassCastException badTimestamp){return 0L;}\n    }\n    private static void clearSaved(SharedPreferences p){\n        String previous=savedAccount(p);"
+  ],
+  [
+   "            String prior=cache.getString(\"account\",null);\n            if(prior!=null&&!self.equals(prior))",
+   "            String prior=savedAccount(cache);\n            if(cache.contains(\"account\")&&!self.equals(prior))"
+  ],
+  [
+   "if(!self.equals(p.getString(\"account\",null)))",
+   "if(!self.equals(savedAccount(p)))"
+  ],
+  [
+   "mid.equals(p.getString(\"account\",null))",
+   "mid.equals(savedAccount(p))"
+  ],
+  [
+   "long prior=p.getLong(mid,0);",
+   "long prior=savedTime(p,mid);"
+  ],
+  [
+   "Math.max(cache.getLong(mid,0),System.currentTimeMillis())",
+   "Math.max(savedTime(cache,mid),System.currentTimeMillis())"
   ]
  ],
  "extra/call_audio/app/zipper/knot/CallProfile.java": [

@@ -21,7 +21,7 @@ public final class Handoff {
         Field f=type.getDeclaredField(name);f.setAccessible(true);return f;
     }
     public static void run(Activity a,int seed)throws Exception{
-        Handoff h=new Handoff();h.rows(a,seed);h.retry(a);h.cancel(a);h.identity(a);h.presets(a);h.touch(a);h.retries(a);
+        Handoff h=new Handoff();h.rows(a,seed);h.retry(a);h.cancel(a);h.identity(a);h.corruptMarks(a);h.presets(a);h.touch(a);h.retries(a);
         Log.i("KnotAudit","HANDOFF seed="+seed+" checks="+h.checks+" failed="+h.errors);
         if(h.errors!=0)throw new AssertionError("HANDOFF "+h.errors);
     }
@@ -173,6 +173,31 @@ public final class Handoff {
         check(same&&"BT 02".equals(q.routeName)&&q.rx==-5&&!p.contains("headset.rx"),"route label");
         Log.i("KnotAudit","IDENTITY mismatches="+mismatches+" route="+q.routeName+" rx="+q.rx);
         q.finishVolume();p.edit().clear().apply();
+    }
+    void corruptMarks(Activity a){
+        ContactMarks.hint=Main.options.find("hiro_contact_hint");ContactMarks.hint.enabled=true;
+        SharedPreferences p=a.getSharedPreferences("malformed-mark",0);
+        int fail=0;
+        for(int wrong=0;wrong<3;wrong++)for(int dir:new int[]{-1,1}){
+            SharedPreferences.Editor e=p.edit().clear().putString("account",C).putLong(B,99);
+            if(wrong==0)e.putString(A,"4");else if(wrong==1)e.putBoolean(A,true);else e.putInt(A,4);
+            e.commit();
+            try{
+                if(MarkState.readEstimates(p).contains(A)||!MarkState.change(p,A,5,dir)||p.getLong(A,0)!=dir*5L||
+                   p.getLong(B,0)!=99||MarkState.change(p,A,4,-dir)||
+                   MarkState.readEstimates(p).contains(A)!=(dir==1))fail++;
+            }catch(ClassCastException bad){fail++;}
+        }
+        check(fail==0,"mark repair");
+        boolean isolated=false;
+        try{
+            p.edit().clear().putBoolean("account",false).putLong(B,99).commit();
+            MarkState.select(p,C);
+            isolated=C.equals(p.getString("account",null))&&!p.contains(B);
+        }catch(ClassCastException bad){}
+        check(isolated,"invalid account isolation");
+        Log.i("KnotAudit","MARK REPAIR cases=6 failed="+fail+" isolated="+isolated);
+        p.edit().clear().commit();
     }
     void presets(Activity a){
         SharedPreferences p=a.getSharedPreferences("studio-recovery",0);int bad=0;
