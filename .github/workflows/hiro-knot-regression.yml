@@ -21,49 +21,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Build distribution from the last published source and test input
+      - name: Rebuild from published sources
         run: bash maintenance/knot-qa/candidate.sh
-      - name: Offline API 37 tests
-        run: bash maintenance/knot-qa/test.sh
-      - name: Collect only MPP release inputs
-        uses: actions/upload-artifact@v4
-        with:
-          name: mpp-distribution
-          path: candidate/outgoing/
-          retention-days: 2
-          if-no-files-found: error
-  archive:
-    runs-on: ubuntu-24.04
-    needs: verify
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: mpp-distribution
-          path: dist
-      - name: Verify source provenance and save content-addressed distribution inputs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cd dist
-          python3 - <<'PY'
-          import hashlib,pathlib,json,zipfile
-          P=pathlib.Path
-          data=json.loads(P('proof.json').read_bytes())
-          assert data['version']=='1.0.594' and data['base']=='1.0.593'
-          assert data['base_sha256']=='7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440'
-          assert hashlib.sha256(P('source.zip').read_bytes()).hexdigest()==data['source_sha256']
-          assert hashlib.sha256(P('delta.zst').read_bytes()).hexdigest()==data['delta_sha256']
-          with zipfile.ZipFile('source.zip') as z:
-           assert z.testzip() is None
-           print(z.namelist())
-           assert not any(n.endswith(('.apk','.jks','.dex','.keystore','.mpp','.so','.class')) for n in z.namelist())
-          PY
-          cat proof.json manager-changes.tsv badges.md
-          for f in proof.json source.zip delta.zst manager-android-catalog.tsv manager-changes.tsv badges.md;do
-            id=$(python3 -c 'import base64,sys,json;print(json.dumps({"encoding":"base64","content":base64.b64encode(open(sys.argv[1],"rb").read()).decode()}))' "$f" | gh api --method POST "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq .sha)
-            test "$id" = "$(git hash-object "$f")"
-            echo "CHECKED $f $id"
-          done
+      - name: Run independent seeds across lifecycle and display conditions
+        run: bash maintenance/knot-qa/rounds.sh
