@@ -35,14 +35,21 @@ jobs:
           echo "Using $image"
           test -n "$image" || { grep 'system-images;android-37' list.txt; exit 1; }
           "$ANDROID_HOME/cmdline-tools/22.0/bin/sdkmanager" --install "$image" > /dev/null
-          echo no | "$ANDROID_HOME/cmdline-tools/22.0/bin/avdmanager" create avd -n clean -k "$image" --force
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/knot-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | "$ANDROID_HOME/cmdline-tools/22.0/bin/avdmanager" create avd -n clean -k "$image" --device "pixel_6" --force -p "$ANDROID_AVD_HOME/clean.avd"
+          test -s "$ANDROID_AVD_HOME/clean.avd/config.ini"
+          if [ ! -f "$ANDROID_AVD_HOME/clean.ini" ]; then printf "avd.ini.encoding=UTF-8\npath=%s/clean.avd\ntarget=android-37.0\n" "$ANDROID_AVD_HOME" >"$ANDROID_AVD_HOME/clean.ini";fi
+          cat "$ANDROID_AVD_HOME/clean.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
       - name: Apply validated MPP with Morphe and prepare synthetic probes
         working-directory: probe
         run: bash beta2.sh
       - name: Verify package, cold launch and update
         run: |
           set -euo pipefail
-          cfg="$HOME/.android/avd/clean.avd/config.ini"
+          cfg="$ANDROID_AVD_HOME/clean.avd/config.ini"
           if test -f "$cfg"; then
             sed -i '/^disk.dataPartition.size/d' "$cfg"
             echo 'disk.dataPartition.size=4096M' >> "$cfg"
