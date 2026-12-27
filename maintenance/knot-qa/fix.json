@@ -83,6 +83,10 @@
     [
       " for name,value in [('Version',version),('Timestamp',stamp),('Description','Knot 3.3.1 history, list, camera and notification fixes.')]:",
       " for name,value in [('Version',version),('Timestamp',stamp),('Description','Knot 3.3.1 receipt time, dot and recipient fixes.')]:"
+    ],
+    [
+      "  assert data!=old.read(name),name",
+      "  if name=='app/hiro/knot/patches/ReceiptCodec.class':\n   assert name not in old.namelist() and data.startswith(b'\\xca\\xfe\\xba\\xbe')\n  else:\n   assert data!=old.read(name),name"
     ]
   ],
   "stage.py": [
