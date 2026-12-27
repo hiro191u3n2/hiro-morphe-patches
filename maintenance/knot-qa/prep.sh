@@ -1,0 +1,16 @@
+set -euo pipefail
+curl -fsSL --retry 3 https://github.com/2b-zipper/Knot/releases/download/v3.4.0-beta1/Knot-v3.4.0-beta1.apk -o beta.apk
+curl -fsSL --retry 3 https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.595/Hiro_Morphe_Patches_v1.0.595.mpp -o prev.mpp
+echo '79083471fd4263c5912cef8a16e1cbef425d73d651cece4438a87bcb98680bf0  beta.apk
+c9ca7ef60929f010c4c4303309f14b9e8a269d64f0cafe3c228811fb3dff7f31  prev.mpp
+e37c83f62ef6c68a224714d63fe4b436e659535fd5b5fecbe1ff9ab5b012eb8e  releases/hiro-bundles/1.0.595/source.zip'|sha256sum -c -
+unzip -q releases/hiro-bundles/1.0.595/source.zip -d candidate
+cd candidate
+
+cp ../prev.mpp old.mpp
+cp ../beta.apk original.apk
+mkdir -p host/compat
+cp ../maintenance/knot-qa/{Knot340.java,Adapt.java} host/compat/
+curl -fsSL --retry 3 https://github.com/MorpheApp/morphe-desktop/releases/download/v2.8.0/morphe-desktop-2.8.0-all.jar -o morphe.jar
+echo "75553a93e8fe8e12032a0e0ce1129191a8acd6e8198362e43dc2611214e5ead0  morphe.jar"|sha256sum -c -
+bash ../maintenance/knot-qa/adapt.sh
