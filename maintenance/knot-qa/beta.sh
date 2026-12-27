@@ -28,14 +28,17 @@ PY
 javac -proc:none -cp morphe.jar -d bin tools/*.java
 java -Xverify:all -cp bin:morphe.jar BundleCatalog preview.mpp > inventory.tsv
 grep zipper inventory.tsv
-for opt in clean recall;do
-  sel=()
-  case "$opt" in
-   clean) sel=(-d '送信取消の赤色表示と自分の取消メッセージの非表示');;
-   recall) sel=(--exclusive -e '送信取消の赤色表示と自分の取消メッセージの非表示');;
-  esac
-  timeout 14s java -jar morphe.jar patch --validate --unsigned --save-original=OFF -p preview.mpp "${sel[@]}" -r "$opt.json" -o "$opt.apk" original.apk >"$opt.log" 2>&1 &
-done
-wait
-for f in *.log;do tail -37 "$f";done
-for name in RecallPatch BadgeSupport FixedTalkOrderPatch FcmDispatchPatch EndCallShortcutPatch;do echo "$name";javap -c -p raw/app/hiro/knot/patches/$name.class |grep -C 4 'String 3\.3\.1$'|tail -20;done
+timeout 24s java -jar morphe.jar patch --validate --unsigned --save-original=OFF -p preview.mpp -r attempt.json -o result.apk original.apk >try.log 2>&1 || tail -95 try.log
+cat attempt.json || :
+
+ls -l
+javac -proc:none -cp morphe.jar -d bin tools/*.java
+ln -s "$(find "$ANDROID_HOME/platforms" -name android.jar|sort -V|tail -1)" android.jar
+if [ -f result.apk ];then
+ java -cp bin:morphe.jar:android.jar LinkTest original.apk original.apk > old.links
+ java -cp bin:morphe.jar:android.jar LinkTest original.apk result.apk > new.links
+ diff -u old.links new.links || :
+fi
+bt=$(find "$ANDROID_HOME/build-tools" -name d8|sort -V|tail -1)
+"$bt" --min-api 26 --release --lib android.jar --classpath morphe.jar --classpath raw --output classes340 $(find migrated -name '*.class' |sort)
+java -cp bin:morphe.jar Merge raw/classes.dex classes340/classes.dex android340.dex
