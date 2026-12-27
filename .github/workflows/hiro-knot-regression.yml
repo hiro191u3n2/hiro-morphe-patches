@@ -1,0 +1,25 @@
+name: Knot distribution regression
+on:
+  push:
+    branches: [qa/knot-593-regression-20261227]
+    paths: ['maintenance/knot-qa/**', '.github/workflows/hiro-knot-regression.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            releases/hiro-bundles/1.0.593
+            maintenance/knot-qa
+            maintenance/publication
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Rebuild from published sources
+        run: bash maintenance/knot-qa/rebuild.sh
