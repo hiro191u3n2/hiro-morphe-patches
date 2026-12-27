@@ -36,17 +36,35 @@ jobs:
           test -n "$image" || { grep 'system-images;android-37' list.txt; exit 1; }
           "$ANDROID_HOME/cmdline-tools/22.0/bin/sdkmanager" --install "$image" > /dev/null
           echo no | "$ANDROID_HOME/cmdline-tools/22.0/bin/avdmanager" create avd -n clean -k "$image" --force
-          nohup "$ANDROID_HOME/emulator/emulator" -avd clean -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 2 -camera-back none -camera-front none >emulator.log 2>&1 </dev/null &
       - name: Apply validated MPP with Morphe and prepare synthetic probes
         working-directory: probe
         run: bash beta2.sh
       - name: Verify package, cold launch and update
         run: |
-          timeout 360 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1;do sleep 2;done' || { tail -60 emulator.log; exit 1; }
+          set -euo pipefail
+          cfg="$HOME/.android/avd/clean.avd/config.ini"
+          if test -f "$cfg"; then
+            sed -i '/^disk.dataPartition.size/d' "$cfg"
+            echo 'disk.dataPartition.size=4096M' >> "$cfg"
+          fi
+          df -h /home
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          nohup "$ANDROID_HOME/emulator/emulator" -avd clean -no-window -no-boot-anim -no-audio -no-snapshot -wipe-data -gpu swiftshader -memory 3072 -cores 2 -partition-size 4096 -camera-back none -camera-front none >emulator.log 2>&1 </dev/null &
+          pid=$!
+          for n in $(seq 1 150);do
+            kill -0 "$pid" || { tail -60 emulator.log; exit 1; }
+            if timeout 5 adb shell getprop sys.boot_completed 2>/dev/null |grep -q 1;then break;fi
+            sleep 2
+          done
+          tail -30 emulator.log
+          adb shell getprop sys.boot_completed |grep -q 1
+          adb shell df -h /data
+          sleep 7
           adb shell getprop ro.build.version.sdk
           adb shell wm dismiss-keyguard
-          adb shell svc wifi disable
-          adb shell svc data disable
+          adb shell svc wifi disable || true
+          adb shell svc data disable || true
           echo 'BOOT_OK=yes' >> "$GITHUB_ENV"
           for opt in "" "-r"; do
             adb install $opt probe/qa/signed.apk
@@ -67,3 +85,12 @@ jobs:
         run: |
           sed -i 's/^suites=(Handoff Boundary Speed Stock List Extra)/suites=(Scroll Handoff Boundary Speed Stock List Extra Perf)/' audit.sh
           bash audit.sh candidate 340299
+      - name: Confirm retained beta1 compatibility
+        if: ${{ !cancelled() }}
+        working-directory: probe
+        run: |
+          curl --retry 2 -fsSL https://github.com/2b-zipper/Knot/releases/download/v3.4.0-beta1/Knot-v3.4.0-beta1.apk -o old.apk
+          echo "79083471fd4263c5912cef8a16e1cbef425d73d651cece4438a87bcb98680bf0  old.apk" | sha256sum -c -
+          java -jar morphe.jar patch --validate -p Hiro_Morphe_Patches_v1.0.599.mpp --unsigned --save-original=OFF -o qa/retained.apk -r qa/retained.json old.apk
+          python3 -c 'import json; r=json.load(open("qa/retained.json"));assert r["success"] and sorted(r["appliedPatches"])==sorted(json.load(open("qa/all.json"))["appliedPatches"]) and not r["failedPatches"]'
+          java -cp bin:morphe.jar:android.jar LinkTest old.apk qa/retained.apk
