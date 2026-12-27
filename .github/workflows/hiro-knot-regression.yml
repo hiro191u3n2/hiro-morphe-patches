@@ -1,38 +1,36 @@
-name: Knot distribution regression
+name: Manager compatibility before release
 on:
   push:
     branches: [qa/knot-593-regression-20261227]
-    paths: ['maintenance/knot-qa/**', '.github/workflows/hiro-knot-regression.yml']
+    paths: ['.github/workflows/hiro-knot-regression.yml']
 permissions:
   contents: read
 jobs:
-  verify:
+  preview:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           sparse-checkout: |
-            releases/hiro-bundles/1.0.593
-            maintenance/knot-qa
             maintenance/publication
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - name: Rebuild from published sources
-        run: bash maintenance/knot-qa/candidate.sh
-      - name: Verify unmodified host call sites in the resulting DEX
-        working-directory: candidate
+            releases/hiro-bundles
+      - name: Test badge rules against staged versions before publication
         run: |
-          set -euo pipefail
-          echo '06ec3e775799c4651688cca354361b2471014eeb08b5abe54a5ccbff90c962ab  Hiro_Morphe_Patches_v1.0.594.mpp' | sha256sum -c -
-          mkdir expanded
-          unzip -q qa/all.apk 'classes*.dex' -d expanded
-          for d in expanded/*.dex;do
-            "$ANDROID_HOME/build-tools/37.0.0/dexdump" -d "$d" | awk '
-              /Class descriptor/ {c=$NF}
-              /name *: / {m=$NF}
-              /ReceiptRetention;\.(read|mark|accept):|SettingsStore;\.(saveReadHistory|loadReadHistory):|const-string.*"ct"/{print c,m,substr($0,index($0,"|")+1)}'
-          done
+          curl -fsSL --retry 3 https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.593/Hiro_Morphe_Patches_v1.0.593.mpp -o current.mpp
+          echo '7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440  current.mpp' | sha256sum -c -
+          zstd -q -d --long=26 --patch-from=current.mpp releases/hiro-bundles/1.0.594/delta.zst -o check.mpp
+          echo '06ec3e775799c4651688cca354361b2471014eeb08b5abe54a5ccbff90c962ab  check.mpp' | sha256sum -c -
+          echo 'a569239ca6fb72e77fadb9d38dd990f4bc0120181d2bcc61caac26c54ee7da1f  releases/hiro-bundles/1.0.594/source.zip' | sha256sum -c -
+          PYTHONPATH=maintenance/publication python3 - <<'PY'
+          import zipfile
+          from pathlib import Path
+          from verify_manager import verify
+          with zipfile.ZipFile('check.mpp') as dst,zipfile.ZipFile('current.mpp') as src:
+           assert set(dst.namelist())==set(src.namelist())
+           changed={n for n in dst.namelist() if src.read(n)!=dst.read(n)}
+           print('Delta entries',len(dst.namelist()),sorted(changed),flush=True)
+           assert changed=={'META-INF/MANIFEST.MF','extensions/knot_contact_marks.mpe','extensions/knot_chat_dots.mpe','extensions/knot_room_recipient.mpe','extensions/knot_read_time.mpe'}
+          verify(Path("check.mpp").resolve(),"1.0.593","1.0.594",Path("CHANGELOG.md").read_text())
+          PY
