@@ -1,0 +1,28 @@
+name: Berry Browser compatibility checks
+on:
+  push:
+    branches: [qa/berry-38450-20261227]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check the released bundle and the pinned patcher for local compatibility tests
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 'https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.597/Hiro_Morphe_Patches_v1.0.597.mpp' -o old.mpp
+          curl -fsSL --retry 3 https://github.com/MorpheApp/morphe-desktop/releases/download/v2.7.0/morphe-desktop-2.7.0-all.jar -o morphe.jar
+          echo '7d6a28a58bd772f80646f6c4aa3bf5fae7836ded0702705750a5bd5d6144b583  morphe.jar' | sha256sum -c -
+          echo 'b1caec27caaa32bce71545d3de1ddf5db360dc2c3937b40ac01cebb57d7e511f  old.mpp' | sha256sum -c -
+          unzip -p old.mpp META-INF/hiro-publication/manager-catalog.tsv | grep berrybrowser
+          java -jar morphe.jar --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: berry-compatibility-baseline
+          retention-days: 1
+          compression-level: 0
+          path: |
+            morphe.jar
+            old.mpp
