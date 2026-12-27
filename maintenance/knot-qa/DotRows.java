@@ -91,8 +91,10 @@ final class DotRows {
         void hide(){active=false;syncOverlay();}
         void move(View v,float x,float y,float d){
             float scale=v.getResources().getDisplayMetrics().density;
-            int radius=Math.round(Math.min(8*scale,Math.max(6*scale,d*0.135f)));
-            int cx=Math.round(x+0.85f*d),cy=Math.round(y+0.15f*d);
+            moveTo(v,Math.round(x+0.85f*d),Math.round(y+0.15f*d),
+                    Math.round(Math.min(8*scale,Math.max(6*scale,d*0.135f))));
+        }
+        void moveTo(View v,int cx,int cy,int radius){
             if(owner.get()!=v){hide();owner=new WeakReference<>(v);}
             Rect b=getBounds();
             if(b.left!=cx-radius||b.top!=cy-radius||b.right!=cx+radius||b.bottom!=cy+radius)
@@ -162,13 +164,15 @@ final class DotRows {
             ChatRows.Geometry g=ChatRows.geometry(c,ChatRows.localToWindow,ChatRows.size);
             int visibility=g.measure(v);
             if(visibility<0)return false;
-            if(visibility==1||!g.contains(Math.round(g.left+0.85f*g.diameter),Math.round(g.top+0.15f*g.diameter),
-                    Math.round(Math.min(8*g.scale,Math.max(6*g.scale,g.diameter*0.135f))))){if(m.active)rowsChanged(45);m.hide();return true;}
+            if(visibility==1){if(m.active){rowsChanged(45);m.hide();}return true;}
+            int cx=Math.round(g.left+0.85f*g.diameter),cy=Math.round(g.top+0.15f*g.diameter);
+            int radius=Math.round(Math.min(8*g.scale,Math.max(6*g.scale,g.diameter*0.135f)));
+            if(!g.contains(cx,cy,radius)){if(m.active){rowsChanged(45);m.hide();}return true;}
             if(!m.active)rowsChanged(50);
             paint(m);
 
             if(m.placement==null)m.placement=new ChatRows.Placement();
-            if(!m.placement.same(g)||!m.active||m.owner.get()!=v)m.move(v,g.left,g.top,g.diameter);
+            if(!m.placement.same(g)||!m.active||m.owner.get()!=v)m.moveTo(v,cx,cy,radius);
             return true;
         }catch(Throwable ignored){return false;}
     }

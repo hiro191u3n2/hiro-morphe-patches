@@ -144,10 +144,17 @@ final class ChatRows {
         Object key;
         int rowHeight,level;
         float left,top,right,bottom;
+        void apply(Geometry g){
+            if(left>g.clipLeft)g.clipLeft=left;
+            if(top>g.clipTop)g.clipTop=top;
+            if(right<g.clipRight)g.clipRight=right;
+            if(bottom<g.clipBottom)g.clipBottom=bottom;
+        }
     }
     private static final Clip[] clips={new Clip(),new Clip()};
     static final class Frame {
         float x,y,r,b;
+        boolean valid(){return Float.isFinite(x)&&Float.isFinite(y)&&r>x&&b>y;}
         void read(Object node) throws Exception{
             long pos=(Long)localToWindow.invoke(node,ORIGIN);
             long dim=(Long)size.invoke(node,EMPTY_ARGS);
@@ -180,45 +187,52 @@ final class ChatRows {
             }}catch(Throwable ignored){}
             parentMethods=accessors.toArray(new Method[0]);
         }
-        int h=(int)g.dimensions;
         for(int i=0;i<parentMethods.length;i++){
-            Method parent=parentMethods[i];
-            Clip memo=i<clips.length&&depth>0?clips[i]:null;
-            Object child=node,first=null;
-            int level=0;
-            float l=Float.NEGATIVE_INFINITY,t=l,r=Float.POSITIVE_INFINITY,b=r;
-            for(int k=0;k<24;k++){
-                try{
-                    Object next=parent.invoke(child,EMPTY_ARGS);
-                    if(next==null){
-                        if(first!=null&&memo!=null){
-                            memo.key=first;memo.rowHeight=h;memo.level=level;
-                            memo.left=l;memo.right=r;memo.top=t;memo.bottom=b;
-                        }
-                        break;
-                    }
-                    if(child==next||node==next)break;
-                    if(first==null&&memo!=null&&next==memo.key&&memo.rowHeight==h&&memo.level==k){
-                        l=memo.left;r=memo.right;t=memo.top;b=memo.bottom;
-                        break;
-                    }
-                    Frame f=frameOf(next);
-                    if(!Float.isFinite(f.x)||!Float.isFinite(f.y)||!(f.r>f.x)||!(f.b>f.y)){
-                       g.invalidParent=true;return;
-                    }
-                    // No ancestors below the first larger one clip this row.
-                    if(f.b-f.y>h+1){
-                       if(first==null){first=next;level=k;}
-                       l=Math.max(l,f.x);r=Math.min(r,f.r);
-                       t=Math.max(t,f.y);b=Math.min(b,f.b);
-                    }
-                    child=next;
-                }catch(InvocationTargetException detached){g.invalidParent=true;return;}
-                 catch(Exception unavailable){break;}
-            }
-            g.clipLeft=Math.max(g.clipLeft,l);g.clipRight=Math.min(g.clipRight,r);
-            g.clipTop=Math.max(g.clipTop,t);g.clipBottom=Math.min(g.clipBottom,b);
+            try{walk(g,node,parentMethods[i],i<clips.length&&depth>0?clips[i]:null);}
+            catch(InvocationTargetException detached){g.invalidParent=true;}
+            catch(Exception unavailable){}
+            if(g.invalidParent)return;
         }
+    }
+    // Usually only the row and its wrapper precede the same scrolling list.
+    private static void walk(Geometry g,Object node,Method parent,Clip memo)throws Exception{
+        Object child=node;
+        int h=(int)g.dimensions;
+        for(int k=0;k<24;k++){
+            Object next=parent.invoke(child,EMPTY_ARGS);
+            if(next==null||child==next||node==next)return;
+            if(memo!=null&&memo.key==next&&memo.rowHeight==h&&memo.level==k){
+                memo.apply(g);return;
+            }
+            Frame f=frameOf(next);
+            if(!f.valid()){g.invalidParent=true;return;}
+            if(f.b-f.y>h+1){
+                tail(g,node,parent,memo,next,k,f,h);return;
+            }
+            child=next;
+        }
+    }
+    private static void tail(Geometry g,Object node,Method parent,Clip memo,Object first,int level,Frame f,int h)throws Exception{
+        Clip c=memo==null?new Clip():memo;
+        c.key=null;
+        c.left=f.x;c.top=f.y;c.right=f.r;c.bottom=f.b;
+        Object child=first;
+        try{
+            for(int k=level+1;k<24;k++){
+                Object next=parent.invoke(child,EMPTY_ARGS);
+                if(next==null){c.rowHeight=h;c.level=level;c.key=first;return;}
+                if(child==next||node==next)return;
+                f=frameOf(next);
+                if(!f.valid()){g.invalidParent=true;return;}
+                if(f.b-f.y>h+1){
+                    if(f.x>c.left)c.left=f.x;
+                    if(f.y>c.top)c.top=f.y;
+                    if(f.r<c.right)c.right=f.r;
+                    if(f.b<c.bottom)c.bottom=f.b;
+                }
+                child=next;
+            }
+        }finally{c.apply(g);}
     }
     static final class Geometry {
         float clipLeft,clipTop,clipRight,clipBottom;

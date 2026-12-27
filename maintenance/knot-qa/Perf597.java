@@ -27,6 +27,7 @@ public final class Perf597 {
   long[] cpu=new long[9],alloc=new long[9];
   for(int round=0;round<(name.equals("scroll")?2:1);round++){
   long key=fn.run();
+  if(round==1)for(int w=0;w<90;w++){sink=fn.run();ok(sink==key,name+" settling");}
   for(int i=-4;i<9;i++){
    parents=0;
    long b=bytes(),c=Debug.threadCpuTimeNanos();
