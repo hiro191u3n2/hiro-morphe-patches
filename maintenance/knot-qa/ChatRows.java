@@ -98,19 +98,30 @@ final class ChatRows {
     static final class Anchor {
         WeakReference<View> target;
         int epoch,left,top,width,height,rowHeight;
+        final int[] current=new int[2],origin=new int[2];
+        boolean shown;
+        void offset(View row,View icon){
+            icon.getLocationInWindow(current);
+            row.getLocationInWindow(origin);
+            current[0]-=origin[0];current[1]-=origin[1];
+        }
         boolean changed(View row){
             if(epoch!=layoutEpoch||rowHeight!=row.getHeight())return true;
             if(target==null)return false;
             View icon=target.get();
-            return icon==null||!icon.isAttachedToWindow()||icon.getLeft()!=left||icon.getTop()!=top||
-                icon.getWidth()!=width||icon.getHeight()!=height;
+            if(icon==null||!icon.isAttachedToWindow()||icon.isShown()!=shown||icon.getWidth()!=width||icon.getHeight()!=height)return true;
+            offset(row,icon);
+            return current[0]!=left||current[1]!=top;
         }
         void sample(View row,Geometry g){
             epoch=layoutEpoch;
             rowHeight=row.getHeight();
             target=g.found?g.target:null;
             View icon=target==null?null:target.get();
-            if(icon!=null){left=icon.getLeft();top=icon.getTop();width=icon.getWidth();height=icon.getHeight();}
+            if(icon!=null){
+                offset(row,icon);left=current[0];top=current[1];width=icon.getWidth();height=icon.getHeight();
+                shown=icon.isShown();g.avatar.offsetTo(left,top);
+            }
         }
     }
     // The Android overlay belongs to the window. Compose clips the row itself,
@@ -170,7 +181,6 @@ final class ChatRows {
                     if(f.b-f.y>h+1){
                        g.clipLeft=Math.max(g.clipLeft,f.x);g.clipRight=Math.min(g.clipRight,f.r);
                        g.clipTop=Math.max(g.clipTop,f.y);g.clipBottom=Math.min(g.clipBottom,f.b);
-                       break;
                     }
                     child=next;
                 }catch(InvocationTargetException detached){g.invalidParent=true;return;}

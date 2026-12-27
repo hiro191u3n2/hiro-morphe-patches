@@ -103,6 +103,11 @@ jobs:
           assert data['version']=='1.0.596' and data['base']=='1.0.595'
           assert data['base_sha256']=='c9ca7ef60929f010c4c4303309f14b9e8a269d64f0cafe3c228811fb3dff7f31'
           assert hashlib.sha256(P('source.zip').read_bytes()).hexdigest()==data['source_sha256']
+          if 'delta_parts' in data:
+           parts=[P('delta.zst.%02d'%i).read_bytes() for i in range(len(data['delta_parts']))]
+           assert [hashlib.sha256(p).hexdigest() for p in parts]==data.pop('delta_parts')
+           P('delta.zst').write_bytes(b''.join(parts))
+           P('proof.json').write_text(json.dumps(data,indent=2)+'\n')
           assert hashlib.sha256(P('delta.zst').read_bytes()).hexdigest()==data['delta_sha256']
           with zipfile.ZipFile('source.zip') as z:
            assert z.testzip() is None
