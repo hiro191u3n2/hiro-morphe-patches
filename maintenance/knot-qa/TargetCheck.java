@@ -62,6 +62,23 @@ public class TargetCheck {
        System.out.println("TARGET\t"+pair+"\t"+yes+"\t"+no);
     }
     if(!selection.equals(expected)||selection.size()!=98||pkgs.size()!=22)throw new AssertionError("coverage");
+    int cases=0,collisions=0,fail=0;
+    for(String pair:expected){
+        String[] p=pair.split("\t");
+        for(String pkg:pkgs){
+            if(pkg.equals(p[0]))continue;
+            String other=pkg+"\t"+p[1];
+            boolean sameName=selection.contains(other);
+            if(sameName)collisions++;
+            boolean matched=false;
+            for(Patch v:patches)if(p[1].equals(v.getName()))
+                for(Compatibility c:v.getCompatibility())if(pkg.equals(c.getPackageName()))matched=true;
+            if(matched!=expected.contains(other))fail++;
+            cases++;
+        }
+    }
+    if(cases!=2058||collisions!=20||fail!=0)throw new AssertionError("package+name "+cases+" "+collisions+" "+fail);
+    System.out.println("KEYCHECK pairs="+cases+" overlap="+collisions+" mismatch="+fail);
     System.out.println("COMPAT "+args[1]+" pkgs="+pkgs.size()+" options="+selection.size()+" checks="+count+" accepted="+allow+" rejected="+deny+" recovery="+controls);
  }
 }
