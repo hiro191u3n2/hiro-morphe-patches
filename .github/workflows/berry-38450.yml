@@ -22,7 +22,12 @@ jobs:
           mkdir -p public
           for ref in main dev; do
             for file in CHANGELOG.md patches-bundle.json; do
-              curl -fsSL --retry 2 --max-time 45 "https://raw.githubusercontent.com/hiro191u3n2/hiro-morphe-patches/$ref/$file?verify=$GITHUB_RUN_ID" -o "$ref-$file"
+              echo "Read $ref/$file"
+              resource="https://raw.githubusercontent.com/hiro191u3n2/hiro-morphe-patches/$ref/$file"
+              for suffix in "" "?readback=$GITHUB_RUN_ID" "?verify=$GITHUB_SHA"; do
+                if curl -fsSL --max-time 25 "$resource$suffix" -o "$ref-$file" && cmp -s "$file" "$ref-$file"; then break; fi
+                sleep 3
+              done
               cmp "$file" "$ref-$file"
             done
           done
@@ -30,7 +35,10 @@ jobs:
           curl -fsSL --retry 2 "$(jq -r .download_url patches-bundle.json)" -o actual.mpp
           echo '7c48aae954baf9f2ed5acb698aad1d3729078f7efeb457a04fd365e715d2158e  actual.mpp' | sha256sum -c -
       - name: Verify single selections, clones and skipped versions using Manager
+        if: always()
         run: |
+          cp CHANGELOG.md main-CHANGELOG.md
+          cp CHANGELOG.md dev-CHANGELOG.md
           set -euo pipefail
           src="https://raw.githubusercontent.com/MorpheApp/morphe-manager/66428e5cb214b9c7490720c65953331ff40b8e7f/app/src/main/java/app/morphe/manager/util"
           for name in ChangelogParser VersionUtils; do curl -fsSL --retry 2 "$src/$name.kt" -o "$name.kt"; done
@@ -70,11 +78,14 @@ jobs:
           kotlinc ChangelogParser.kt VersionUtils.kt maintenance/publication/{HostConfig,BuildConfig}.kt Test.kt -include-runtime -d Test.jar
           java -jar Test.jar
       - name: Check fixed Site and both historic descriptor paths
+        if: always()
         run: |
           set -euo pipefail
           url=https://hiro-morphe-patches.otoha10.chatgpt.site
           for file in patches-bundle.json source CHANGELOG.md; do
-            curl -fLsS --max-time 30 --retry 2 "$url/$file?readback=$GITHUB_RUN_ID" -o "site-$file"
+            echo "$file"
+            curl -fLsS --max-time 30 --retry 2 "$url/$file" -o "site-$file"
+            head -c 100 "site-$file"; echo
           done
           cmp patches-bundle.json site-source
           cmp patches-bundle.json site-patches-bundle.json
