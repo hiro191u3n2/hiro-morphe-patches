@@ -1,4 +1,4 @@
-name: Android lifecycle and identity tests and reinstall checks
+name: Verify published selection compatibility and offline regressions
 on:
   push:
     branches: [qa/knot-593-regression-20261227]
@@ -7,6 +7,10 @@ permissions:
   contents: read
 jobs:
   verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -17,11 +21,33 @@ jobs:
             releases/hiro-bundles/1.0.594
             maintenance/knot-qa
             maintenance/publication
+            releases/hiro-bundles/1.0.483/source
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-      - name: Rebuild from published sources
+      - name: Rebuild with verified inputs
         run: bash maintenance/knot-qa/candidate.sh
-      - name: Run independent seeds across lifecycle and display conditions
-        run: bash maintenance/knot-qa/rounds.sh
+      - name: Verify every target version and recovery
+        working-directory: candidate
+        run: |
+          javac -proc:none -cp morphe.jar -d bin ../maintenance/knot-qa/TargetCheck.java
+          java -Xverify:all -cp bin:morphe.jar TargetCheck Hiro_Morphe_Patches_v1.0.595.mpp 80484${{ matrix.slice }}
+      - name: Apply individual patches and overlapping selections
+        working-directory: candidate
+        env:
+          JAVA_TOOL_OPTIONS: '-XX:ActiveProcessorCount=2 -Xmx2200m'
+        run: python3 ../maintenance/knot-qa/sweep.py ${{ matrix.slice }}
+      - name: Exercise shared manifest transformations
+        if: matrix.slice == 1
+        working-directory: candidate
+        run: |
+          m=Hiro_Morphe_Patches_v1.0.595.mpp
+          javac -proc:none -encoding UTF-8 -cp "$m:morphe.jar" -d bin ../releases/hiro-bundles/1.0.483/source/ManifestTest.java
+          java -cp "bin:$m:morphe.jar" app.hiro.lockfree.patches.ManifestTest
+      - name: Exercise package-name and version validators
+        if: matrix.slice == 2
+        working-directory: candidate
+        run: |
+          javac -d bin ../maintenance/knot-qa/SelectionGuards.java
+          java -Xverify:all -cp bin:morphe.jar:Hiro_Morphe_Patches_v1.0.595.mpp SelectionGuards
