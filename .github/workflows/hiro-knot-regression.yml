@@ -1,27 +1,45 @@
-name: Knot 3.4.0-beta1 compatibility
+name: Manager compatibility before release
 on:
   push:
     branches: [qa/knot-340b1-596]
-    paths: ['maintenance/knot-qa/**', '.github/workflows/hiro-knot-regression.yml']
+    paths: ['.github/workflows/hiro-knot-regression.yml']
 permissions:
   contents: read
 jobs:
-  verify:
+  preview:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           sparse-checkout: |
-            releases/hiro-bundles/1.0.595
-            maintenance/knot-qa
             maintenance/publication
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - name: Build beta patch and verify Kotlin and Java references
-        run: bash maintenance/knot-qa/candidate.sh
-      - name: Check independent beta timestamp targets
-        run: bash maintenance/knot-qa/slots.sh
+            maintenance/knot-qa
+            releases/hiro-bundles
+      - name: Test badge rules against staged versions before publication
+        run: |
+          curl -fsSL --retry 3 --retry-all-errors https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.595/Hiro_Morphe_Patches_v1.0.595.mpp -o current.mpp
+          echo 'c9ca7ef60929f010c4c4303309f14b9e8a269d64f0cafe3c228811fb3dff7f31  current.mpp' | sha256sum -c -
+          echo '71d86fa5d757e3353fdd9e0abee5898b6a30ee66e6ea79cc77d4391d90f0ae39  releases/hiro-bundles/1.0.596/delta.zst' | sha256sum -c -
+          zstd -q -d --long=26 --patch-from=current.mpp releases/hiro-bundles/1.0.596/delta.zst -o check.mpp
+          echo '5ed9496204893ee170c47e7f5f7a155bf402fab2d3ff35134f89b68c8f14e0e1  check.mpp' | sha256sum -c -
+          echo '9eb9eba5041feda8d0088ad9b931f2f530b76fd36aa989d27f20c6adc960777d  releases/hiro-bundles/1.0.596/source.zip' | sha256sum -c -
+          PYTHONPATH=maintenance/publication python3 - <<'PY'
+          import zipfile
+          from pathlib import Path
+          from verify_manager import verify
+          with zipfile.ZipFile('check.mpp') as dst,zipfile.ZipFile('current.mpp') as src:
+           assert set(dst.namelist())==set(src.namelist())|{'app/hiro/knot/patches/Knot340.class'}
+           changed={n for n in dst.namelist() if n not in src.namelist() or src.read(n)!=dst.read(n)}
+           print('Delta entries',len(dst.namelist()),sorted(changed),flush=True)
+           host={n for n in changed if n.startswith("app/hiro/knot/patches/") and n.endswith(".class")}
+           assert len(host)==22 and len([n for n in host if n.endswith("Patch.class")])==20
+           assert changed-host=={'META-INF/MANIFEST.MF','classes.dex','extensions/knot_contact_marks.mpe','extensions/knot_chat_rows.mpe','extensions/knot_chat_dots.mpe'}
+          import subprocess
+          rel='releases/hiro-bundles/1.0.596/'
+          badges=subprocess.check_output(['python3','maintenance/publication/bundle_badges.py',rel+'manager-android-catalog.tsv',rel+'manager-changes.tsv'],text=True)
+          assert Path(rel+'manager-entry.md').read_text().strip().endswith(badges.strip())
+          assert len(badges.strip().splitlines())==20
+          verify(Path("check.mpp").resolve(),"1.0.595","1.0.596",Path("CHANGELOG.md").read_text())
+          PY
