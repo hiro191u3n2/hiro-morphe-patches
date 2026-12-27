@@ -21,7 +21,7 @@ public final class Handoff {
         Field f=type.getDeclaredField(name);f.setAccessible(true);return f;
     }
     public static void run(Activity a,int seed)throws Exception{
-        Handoff h=new Handoff();h.rows(a,seed);h.retry(a);h.cancel(a);h.presets(a);h.touch(a);h.retries(a);
+        Handoff h=new Handoff();h.rows(a,seed);h.retry(a);h.cancel(a);h.identity(a);h.presets(a);h.touch(a);h.retries(a);
         Log.i("KnotAudit","HANDOFF seed="+seed+" checks="+h.checks+" failed="+h.errors);
         if(h.errors!=0)throw new AssertionError("HANDOFF "+h.errors);
     }
@@ -156,6 +156,23 @@ public final class Handoff {
             check(stopped,"closed call timer");
             Log.i("KnotAudit","AUDIO RETRY first="+first+" second="+second+" stopped="+stopped);
         }finally{s.close();}
+    }
+    void identity(Activity a){
+        String start=A.substring(0,32);
+        int mismatches=0;
+        for(char digit:"09aAfF01１Ｆａ١gz".toCharArray()){
+            String key=start+digit;
+            boolean ok=key.matches("u[0-9a-fA-F]{32}");
+            if(ChatRows.direct(key)!=ok||MarkState.direct(key)!=ok||DotStore.direct(key)!=ok)mismatches++;
+        }
+        check(mismatches==0,"nonstandard id");
+        SharedPreferences p=a.getSharedPreferences("screen-name",0);p.edit().clear().commit();
+        CallProfile q=new CallProfile(p,A);
+        q.select("headset","BT 01",false);q.rx=-5;q.previewVolume();
+        boolean same=!q.select("headset","BT 02",false);
+        check(same&&"BT 02".equals(q.routeName)&&q.rx==-5&&!p.contains("headset.rx"),"route label");
+        Log.i("KnotAudit","IDENTITY mismatches="+mismatches+" route="+q.routeName+" rx="+q.rx);
+        q.finishVolume();p.edit().clear().apply();
     }
     void presets(Activity a){
         SharedPreferences p=a.getSharedPreferences("studio-recovery",0);int bad=0;

@@ -15,6 +15,10 @@
   [
    "    static boolean rebindPaused(Map<View,Map<String,WeakReference<Object>>> windows,\n                                String id,Object coords){\n        if(windows.isEmpty())return false;\n        for(Map<String,WeakReference<Object>> rows:windows.values()){\n            boolean match=false;\n            for(Iterator<Map.Entry<String,WeakReference<Object>>> it=rows.entrySet().iterator();it.hasNext();){\n                Object value=it.next().getValue().get();\n                if(value==null)it.remove();\n                else if(value==coords){it.remove();match=true;}\n            }\n            if(match){\n                if(direct(id))rows.put(id,new WeakReference<>(coords));\n                return true;\n            }\n        }\n        return false;\n    }\n",
    "    static boolean rebindPaused(Map<View,Map<WeakReference<Object>,String>> windows,\n                                String id,Object coords){\n        if(windows.isEmpty())return false;\n        for(Map<WeakReference<Object>,String> rows:windows.values()){\n            for(Iterator<WeakReference<Object>> it=rows.keySet().iterator();it.hasNext();){\n                WeakReference<Object> ref=it.next();\n                Object value=ref.get();\n                if(value==null)it.remove();\n                else if(value==coords){\n                    it.remove();\n                    rows.put(ref,direct(id)?id:null);\n                    return true;\n                }\n            }\n        }\n        return false;\n    }\n"
+  ],
+  [
+   "if(Character.digit(id.charAt(i),16)<0)",
+   "if(id.charAt(i)>127||Character.digit(id.charAt(i),16)<0)"
   ]
  ],
  "runtime/app/zipper/knot/DotRows.java": [
@@ -105,6 +109,10 @@
   [
    "                }\n            }catch(Throwable ignored){}\n            if(signal.isCanceled()||generation",
    "                    if(!self.equals(LineDBUtils.getMyMid())){map.clear();account=null;}\n                }\n            }catch(Throwable failure){map.clear();account=null;}\n            if(signal.isCanceled()||generation"
+  ],
+  [
+   "\n        if(m==null||m.length()!=33||m.charAt(0)!='u')return false;\n        for(int i=1;i<33;i++)if(Character.digit(m.charAt(i),16)<0)return false;\n        return true;",
+   "\n        return ChatRows.direct(m);"
   ]
  ],
  "runtime/app/zipper/knot/ContactMarks.java": [
@@ -117,6 +125,10 @@
   [
    "enqueue(()->{refreshPosted.set(false);bindAccount(true);});",
    "enqueue(()->{\n            refreshPosted.set(false);\n            int token=MarkRows.visit();\n            boolean valid=false;\n            try{valid=bindAccount(true)&&Objects.equals(owner,sourceAccount());}\n            finally{\n                if(!valid)clearVisible();\n                ContactMarks.main.post(()->MarkRows.ready(token));\n            }\n        });"
+  ],
+  [
+   "\n        if(id==null||id.length()!=33||id.charAt(0)!='u')return false;\n        for(int i=1;i<33;i++)if(Character.digit(id.charAt(i),16)<0)return false;\n        return true;",
+   "\n        return ChatRows.direct(id);"
   ]
  ],
  "extra/call_audio/app/zipper/knot/CallProfile.java": [
@@ -135,6 +147,10 @@
   [
    "        clarity=false;\n        int basic=PEAK",
    "        clarity=false;\n        defaults(choice);\n    }\n    private void defaults(int choice) {\n        int basic=PEAK"
+  ],
+  [
+   "        if (key.equals(routeKey)) return false;",
+   "        if (key.equals(routeKey)) {\n            // A refreshed device label does not start a new volume gesture.\n            if(name!=null&&!name.isEmpty())routeName=name;\n            return false;\n        }"
   ]
  ],
  "extra/call_audio/app/zipper/knot/CallAudioPanel.java": [
