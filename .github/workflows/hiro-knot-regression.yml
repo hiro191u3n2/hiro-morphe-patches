@@ -1,52 +1,27 @@
-name: Verify release input hashes and public endpoints
+name: Knot distribution regression
 on:
   push:
     branches: [qa/knot-593-regression-20261227]
-    paths: ['.github/workflows/hiro-knot-regression.yml']
+    paths: ['maintenance/knot-qa/**', '.github/workflows/hiro-knot-regression.yml']
 permissions:
-  actions: read
-  contents: write
+  contents: read
 jobs:
-  check:
+  verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 30
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          github-token: ${{ github.token }}
-          run-id: 52067899317
-          name: mpp-distribution
-          path: dist
-      - name: Verify source provenance and save content-addressed distribution inputs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cd dist
-          python3 - <<'PY'
-          import hashlib,pathlib,json,zipfile
-          P=pathlib.Path
-          data=json.loads(P('proof.json').read_bytes())
-          assert data['sha256']=='177df5700f6a3e7bf31c3b3b76ddd17838442d0dba74c32fc0f49d34ba8ef36e'
-          assert data['base_sha256']=='7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440'
-          assert hashlib.sha256(P('source.zip').read_bytes()).hexdigest()==data['source_sha256']
-          assert hashlib.sha256(P('delta.zst').read_bytes()).hexdigest()==data['delta_sha256']
-          with zipfile.ZipFile('source.zip') as z:
-           assert z.testzip() is None
-           print(z.namelist())
-           assert not any(n.endswith(('.apk','.jks','.dex','.keystore','.mpp','.so','.class')) for n in z.namelist())
-          PY
-          cat proof.json manager-changes.tsv badges.md
-          for f in proof.json source.zip delta.zst manager-android-catalog.tsv manager-changes.tsv badges.md;do
-            id=$(python3 -c 'import base64,sys,json;print(json.dumps({"encoding":"base64","content":base64.b64encode(open(sys.argv[1],"rb").read()).decode()}))' "$f" | gh api --method POST "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq .sha)
-            test "$id" = "$(git hash-object "$f")"
-            echo "CHECKED $f $id"
-          done
-      - name: Check latest public metadata
-        run: |
-          for p in source patches-bundle.json CHANGELOG.md; do
-            if curl --max-time 20 -fLsS "https://hiro-morphe-patches.otoha10.chatgpt.site/$p" -o public_file;then
-              echo "$p"
-              head -c 280 public_file;echo
-            fi
-          done
+          persist-credentials: false
+          sparse-checkout: |
+            releases/hiro-bundles/1.0.593
+            maintenance/knot-qa
+            maintenance/publication
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Rebuild from published sources
+        run: bash maintenance/knot-qa/candidate.sh
+      - name: Run independent seeds across lifecycle and display conditions
+        run: bash maintenance/knot-qa/rounds.sh
