@@ -21,7 +21,7 @@ public final class Handoff {
         Field f=type.getDeclaredField(name);f.setAccessible(true);return f;
     }
     public static void run(Activity a,int seed)throws Exception{
-        Handoff h=new Handoff();h.rows(a,seed);h.retry(a);h.cancel(a);h.presets(a);h.touch(a);
+        Handoff h=new Handoff();h.rows(a,seed);h.retry(a);h.cancel(a);h.presets(a);h.touch(a);h.retries(a);
         Log.i("KnotAudit","HANDOFF seed="+seed+" checks="+h.checks+" failed="+h.errors);
         if(h.errors!=0)throw new AssertionError("HANDOFF "+h.errors);
     }
@@ -123,6 +123,39 @@ public final class Handoff {
                 DotProbe.set(LineDBUtils.class,"cachedMyMid",C);
             }
         }finally{prefs.edit().clear().apply();}
+    }
+    void retries(Activity a)throws Exception{
+        ContextWrapper faulty=new ContextWrapper(a){
+            @Override public Object getSystemService(String key){
+                return AUDIO_SERVICE.equals(key)?null:super.getSystemService(key);
+            }
+        };
+        CallAudioSession s=new CallAudioSession(faulty,this,A);
+        Handler main=CallAudioSession.MAIN;
+        try{
+            s.profile.select("speaker","speaker",true);
+            s.refresh();
+            Runnable next=null;
+            try{next=(Runnable)field(CallAudioSession.class,"retryRoute").get(s);}
+            catch(NoSuchFieldException unsupported){}
+            boolean first=next!=null&&main.hasCallbacks(next);
+            if(first){main.removeCallbacks(next);next.run();}
+            boolean second=next!=null&&main.hasCallbacks(next);
+            check(first&&second,"closed panel retry");
+            if(second){
+                main.removeCallbacks(next);
+                field(CallAudioSession.class,"manager").set(s,a.getSystemService(Context.AUDIO_SERVICE));
+                next.run();
+                check(!main.hasCallbacks(next)&&!field(CallAudioSession.class,"routeUnknown").getBoolean(s),"route recovered");
+                field(CallAudioSession.class,"manager").set(s,null);
+                s.refresh();
+                check(main.hasCallbacks(next),"rearmed after recovery");
+            }
+            s.close();s.refresh();
+            boolean stopped=next==null||!main.hasCallbacks(next);
+            check(stopped,"closed call timer");
+            Log.i("KnotAudit","AUDIO RETRY first="+first+" second="+second+" stopped="+stopped);
+        }finally{s.close();}
     }
     void presets(Activity a){
         SharedPreferences p=a.getSharedPreferences("studio-recovery",0);int bad=0;

@@ -18,14 +18,14 @@ install_probe
 sha256sum probe.apk > probe.check
 for phase in normal fault stress fresh;do
  case "$phase" in
-  normal) seed=92303;;
-  fault) seed=427139; adb shell cmd uimode night yes; adb shell settings put system font_scale 1.3
+  normal) seed=93212;;
+  fault) seed=434233; adb shell cmd uimode night yes; adb shell settings put system font_scale 1.3
      adb shell am force-stop dev.hiro.dottest
      adb shell input keyevent 223
      sleep 2; adb shell input keyevent 224; adb shell wm dismiss-keyguard;;
-  stress) seed=815151;adb shell cmd uimode night no;adb shell settings put system font_scale 1.0
+  stress) seed=766550;adb shell cmd uimode night no;adb shell settings put system font_scale 1.0
      adb shell input keyevent KEYCODE_HOME; adb shell wm density 440; sleep 5;;
-  fresh) seed=1395311; adb shell input keyevent KEYCODE_HOME; adb uninstall dev.hiro.dottest; install_probe; adb shell wm density reset
+  fresh) seed=1513451; adb shell input keyevent KEYCODE_HOME; adb uninstall dev.hiro.dottest; install_probe; adb shell wm density reset
      adb shell settings put system font_scale 1.1; sleep 2;;
  esac
  echo "ROUND $phase seed=$seed"

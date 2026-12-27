@@ -5,7 +5,7 @@ export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -Xmx1400m"
 mkdir -p saved-dex
 unzip -oq test-unsigned.apk 'classes*.dex' -d saved-dex
 for d in saved-dex/*.dex;do dexdump "$d" | grep 'Class descriptor' > "$d.txt";done
-for variant in expiry visit ordering route retry codec metadata rebind handoff idle late write preset drag ended;do
+for variant in expiry visit ordering route retry codec metadata rebind handoff idle late write preset drag ended redial;do
  suite=Boundary
  case "$variant" in
     rebind) name=ChatRows;part=runtime;why="resume dot person";suite=Handoff;;
@@ -15,6 +15,7 @@ for variant in expiry visit ordering route retry codec metadata rebind handoff i
     write) name=DotStore;part=runtime;why="owner write";suite=Handoff;;
     preset) name=CallProfile;part=extra/call_audio;why="restore mode";suite=Handoff;;
     drag) name=CallAudioPanel;part=extra/call_audio;why="gesture route";suite=Handoff;;
+    redial) name=CallAudioSession;part=extra/call_audio;why="closed panel retry";suite=Handoff;;
     ended) name=VoiceEndpoint;part=extra/call_audio;why="expired status";suite=Handoff;;
     expiry) name=ReceiptRetention;part=extra/read_time;why="zone and millisecond boundary";;
     visit) name=RoomRecipient;part=runtime;why="mutated chatId";;
@@ -41,6 +42,7 @@ changes={'expiry':('if (timestamp <= now - WINDOW)','if (timestamp < now - WINDO
 'retry':('if(!complete&&initialComplete){','if(account==null&&initialComplete){'),
 'route':('if(requested!=null&&!requested.equals(value))return null;','if(false)return null;')}
 changes.update({"rebind":["rows.put(ref,direct(id)?id:null);","rows.put(ref,null);"],"handoff":["awaiting=show&&verify;","awaiting=false;"],"idle":["ChatRows.need(1,shown);","ChatRows.need(1,shown||!modern.isEmpty());"],"late":["if(running){retryDue=true;return;}","if(running)return;"],"write":["if(!account.equals(LineDBUtils.getMyMid()))throw new OperationCanceledException();","if(false)throw new OperationCanceledException();"],"preset":["rxFlags=readInt(key(prefix+\"rxFlags\"),rxFlags)","rxFlags=readInt(key(prefix+\"rxFlags\"),0)"],"drag":["tracking&&dragRoute!=profile.routeGeneration","false"],"ended":["return used&&stamp!=0&&now-stamp<1_500_000_000L;","return used;"]})
+changes['redial']=('if(alive&&!retryPending){','if(alive&&!retryPending&&retryDelay==400){')
 a,b=changes[v]
 t=Path(src).read_text()
 assert t.count(a)==1

@@ -213,6 +213,22 @@
   [
    "            routeChanged=profile.route(manager,routed);\n        } catch (RuntimeException ignored) {}",
    "            routeChanged=profile.route(manager,routed);\n            if(routeUnknown){routeUnknown=false;MAIN.removeCallbacks(retryRoute);}\n        } catch (RuntimeException transientFailure) {\n            if(!routeUnknown){\n                routeUnknown=true;\n                profile.routeGeneration++;\n                MAIN.postDelayed(retryRoute,400);\n            }\n        }"
+  ],
+  [
+   "    private final Runnable retryRoute=()->{if(alive&&routeUnknown)refresh();};",
+   "    private boolean retryPending;\n    private int retryDelay=400;\n    private final Runnable retryRoute=()->{\n        retryPending=false;\n        if(alive&&routeUnknown)refresh();\n    };"
+  ],
+  [
+   "        alive=false;",
+   "        alive=false;\n        MAIN.removeCallbacks(retryRoute);"
+  ],
+  [
+   "if(routeUnknown){routeUnknown=false;MAIN.removeCallbacks(retryRoute);}",
+   "if(routeUnknown){routeUnknown=false;retryPending=false;retryDelay=400;MAIN.removeCallbacks(retryRoute);}"
+  ],
+  [
+   "                MAIN.postDelayed(retryRoute,400);",
+   "            }\n            // Route broadcasts can precede device availability. Keep one\n            // delayed check per active call and back off while unavailable.\n            if(alive&&!retryPending){\n                retryPending=MAIN.postDelayed(retryRoute,retryDelay);\n                retryDelay=Math.min(30000,retryDelay*2);"
   ]
  ],
  "pack.py": [
