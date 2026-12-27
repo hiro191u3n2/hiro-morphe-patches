@@ -1,6 +1,6 @@
 set -euo pipefail
-curl --max-time 35 -fsSL --retry 3 https://github.com/2b-zipper/Knot/releases/download/v3.4.0-beta1/Knot-v3.4.0-beta1.apk -o beta.apk
-curl --max-time 35 -fsSL --retry 3 https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.595/Hiro_Morphe_Patches_v1.0.595.mpp -o prev.mpp
+curl -fsSL --retry 3 https://github.com/2b-zipper/Knot/releases/download/v3.4.0-beta1/Knot-v3.4.0-beta1.apk -o beta.apk
+curl -fsSL --retry 3 https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.595/Hiro_Morphe_Patches_v1.0.595.mpp -o prev.mpp
 echo '79083471fd4263c5912cef8a16e1cbef425d73d651cece4438a87bcb98680bf0  beta.apk
 c9ca7ef60929f010c4c4303309f14b9e8a269d64f0cafe3c228811fb3dff7f31  prev.mpp
 e37c83f62ef6c68a224714d63fe4b436e659535fd5b5fecbe1ff9ab5b012eb8e  releases/hiro-bundles/1.0.595/source.zip'|sha256sum -c -
@@ -11,7 +11,7 @@ cp ../prev.mpp old.mpp
 cp ../beta.apk original.apk
 mkdir -p host/compat
 cp ../maintenance/knot-qa/{Knot340.java,Adapt.java} host/compat/
-curl --max-time 35 -fsSL --retry 3 https://github.com/MorpheApp/morphe-desktop/releases/download/v2.8.0/morphe-desktop-2.8.0-all.jar -o morphe.jar
+curl -fsSL --retry 3 https://github.com/MorpheApp/morphe-desktop/releases/download/v2.8.0/morphe-desktop-2.8.0-all.jar -o morphe.jar
 echo "75553a93e8fe8e12032a0e0ce1129191a8acd6e8198362e43dc2611214e5ead0  morphe.jar"|sha256sum -c -
 bash ../maintenance/knot-qa/adapt.sh
 for name in ReadTimePatch RecallInjection BadgeSupport;do
@@ -28,5 +28,14 @@ PY
 javac -proc:none -cp morphe.jar -d bin tools/*.java
 java -Xverify:all -cp bin:morphe.jar BundleCatalog preview.mpp > inventory.tsv
 grep zipper inventory.tsv
-timeout 16s java -jar morphe.jar patch --validate --unsigned --save-original=OFF -p preview.mpp -r attempt.json -o result.apk original.apk >try.log 2>&1 || tail -95 try.log
-cat attempt.json || :
+for opt in clean recall;do
+  sel=()
+  case "$opt" in
+   clean) sel=(-d '送信取消の赤色表示と自分の取消メッセージの非表示');;
+   recall) sel=(--exclusive -e '送信取消の赤色表示と自分の取消メッセージの非表示');;
+  esac
+  timeout 14s java -jar morphe.jar patch --validate --unsigned --save-original=OFF -p preview.mpp "${sel[@]}" -r "$opt.json" -o "$opt.apk" original.apk >"$opt.log" 2>&1 &
+done
+wait
+for f in *.log;do tail -37 "$f";done
+for name in RecallPatch BadgeSupport FixedTalkOrderPatch FcmDispatchPatch EndCallShortcutPatch;do echo "$name";javap -c -p raw/app/hiro/knot/patches/$name.class |grep -C 4 'String 3\.3\.1$'|tail -20;done

@@ -26,7 +26,7 @@ public class Adapt implements Opcodes {
         if(n instanceof MethodInsnNode k && "getVersionName".equals(k.name))meta=true;
         if(n instanceof JumpInsnNode)break;
        }
-       if(v&&meta){
+       if(v&&(meta||c.name.endsWith("BadgeSupport")||c.name.endsWith("RecallPatch"))){
         m.instructions.set(i,call("matches","(Ljava/lang/String;Ljava/lang/Object;)Z"));
         checked++;has=true;
        }
