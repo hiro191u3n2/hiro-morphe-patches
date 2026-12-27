@@ -28,6 +28,7 @@ public final class Boundary {
         b.partial(a);
         b.persistence();
         b.preferences(a);
+        b.recovery(a);
         Log.i("KnotAudit","Boundary seed="+seed+" checks="+b.checked+" mismatches="+b.errors);
         if(b.errors!=0)throw new AssertionError("Boundary "+b.errors);
     }
@@ -206,6 +207,38 @@ public final class Boundary {
             snap.batch(Arrays.asList(A,B),N,30,rows);
             check(!rows.containsKey(A)&&rows.containsKey(B),"missing contacts incomplete");
         }
+    }
+    void recovery(Activity a){
+        SharedPreferences p=a.getSharedPreferences("retry_probe",0);
+        p.edit().clear().commit();
+        boolean live=ChatDots.live;
+        DotRows.background();
+        try(SQLiteDatabase db=SQLiteDatabase.create(null)){
+            ChatDots.live=true;
+            DotRows.root=new java.lang.ref.WeakReference<>(a.getWindow().getDecorView());
+            db.execSQL("CREATE TABLE chat_history(id INTEGER PRIMARY KEY,chat_id TEXT,from_mid TEXT,created_time INTEGER,server_id TEXT,type INTEGER)");
+            db.execSQL("CREATE TABLE contacts(mid TEXT PRIMARY KEY,is_bot INTEGER)");
+            db.execSQL("CREATE TABLE chat(chat_id TEXT PRIMARY KEY)");
+            db.execSQL("INSERT INTO contacts VALUES(?,0)",new Object[]{A});
+            db.execSQL("INSERT INTO chat_history VALUES(1,?,?,?,?,0)",new Object[]{A,A,N,S});
+            DotStore.markOpened(db,p,A,N);
+            check(DotRows.changed.contains(A)&&DotRows.pending!=0,"refresh open watermark");
+            ChatDots.main.removeCallbacks(DotRows.load);DotRows.pending=0;DotRows.changed.clear();
+            DotStore.markOpened(db,p,A,N);
+            check(DotRows.changed.isEmpty()&&DotRows.pending==0,"ignore duplicate open");
+            db.execSQL("UPDATE chat_history SET from_mid=?",new Object[]{B});
+            DotStore.Snapshot s=new DotStore.Snapshot(db,db,null,B,p,null);
+            SQLiteDatabase temp=SQLiteDatabase.create(null);
+            s.ranges=temp;temp.close();
+            Map<String,DotStore.State> out=new HashMap<>();
+            s.batch(Collections.singletonList(A),N+3600000L,30,out);
+            check(!out.containsKey(A),"range query interrupted");
+            db.execSQL("CREATE TABLE read_message_range(chat_id TEXT,member_id TEXT,from_msg_id TEXT,to_msg_id TEXT)");
+            db.execSQL("INSERT INTO read_message_range VALUES(?,?,?,?)",new Object[]{A,A,S-1,S});
+            s.ranges=db;
+            s.batch(Collections.singletonList(A),N+3600000L,30,out);
+            check(out.containsKey(A)&&out.get(A).color==0xffff9200,"range query recovered");
+        }finally{DotRows.background();ChatDots.live=live;p.edit().clear().apply();}
     }
     void partial(Activity a) {
         final Set<String> ids=new HashSet<>(Arrays.asList(A,B));
