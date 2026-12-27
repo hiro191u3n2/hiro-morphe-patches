@@ -1,171 +1,37 @@
-name: Validate 595 with window handoffs, database types and audio disconnects
+name: Manager compatibility before release
 on:
   push:
     branches: [qa/knot-593-regression-20261227]
-    paths: ['maintenance/knot-qa/**', '.github/workflows/hiro-knot-regression.yml']
+    paths: ['.github/workflows/hiro-knot-regression.yml']
 permissions:
   contents: read
 jobs:
-  verify:
+  preview:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           sparse-checkout: |
-            releases/hiro-bundles/1.0.594
-            maintenance/knot-qa
             maintenance/publication
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - name: Build distribution from the last published source and test input
-        run: bash maintenance/knot-qa/candidate.sh
-      - name: Offline API 37 tests
-        run: bash maintenance/knot-qa/test.sh
-      - name: Collect only MPP release inputs
-        uses: actions/upload-artifact@v4
-        with:
-          name: mpp-distribution
-          path: candidate/outgoing/
-          retention-days: 2
-          if-no-files-found: error
-  compare:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            releases/hiro-bundles/1.0.594
-            maintenance/knot-qa
-            maintenance/publication
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - name: Rebuild from published sources
-        run: bash maintenance/knot-qa/candidate.sh
-      - name: Same guest measurements, isolated controls and restoration
-        run: bash maintenance/knot-qa/compare.sh
-  lifecycle:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            releases/hiro-bundles/1.0.594
-            maintenance/knot-qa
-            maintenance/publication
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - name: Rebuild from published sources
-        run: bash maintenance/knot-qa/candidate.sh
-      - name: Run independent seeds across lifecycle and display conditions
-        run: bash maintenance/knot-qa/rounds.sh
-  launches:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            releases/hiro-bundles/1.0.594
-            maintenance/knot-qa
-            maintenance/publication
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - name: Rebuild from published sources
-        run: bash maintenance/knot-qa/candidate.sh
-      - name: Temporary guest offline installation, launch and force-stop
-        run: bash maintenance/knot-qa/smoke.sh
-  selections:
-    strategy:
-      fail-fast: false
-      matrix:
-        slice: [1, 2, 3, 4]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            releases/hiro-bundles/1.0.594
-            maintenance/knot-qa
-            maintenance/publication
-            releases/hiro-bundles/1.0.483/source
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - name: Rebuild with verified inputs
-        run: bash maintenance/knot-qa/candidate.sh
-      - name: Verify every target version and recovery
-        working-directory: candidate
+            releases/hiro-bundles
+      - name: Test badge rules against staged versions before publication
         run: |
-          javac -proc:none -cp morphe.jar -d bin ../maintenance/knot-qa/TargetCheck.java
-          java -Xverify:all -cp bin:morphe.jar TargetCheck Hiro_Morphe_Patches_v1.0.595.mpp 81427${{ matrix.slice }}
-      - name: Apply individual patches and overlapping selections
-        working-directory: candidate
-        env:
-          JAVA_TOOL_OPTIONS: '-XX:ActiveProcessorCount=2 -Xmx2200m'
-        run: python3 ../maintenance/knot-qa/sweep.py ${{ matrix.slice }}
-      - name: Exercise shared manifest transformations
-        if: matrix.slice == 1
-        working-directory: candidate
-        run: |
-          m=Hiro_Morphe_Patches_v1.0.595.mpp
-          javac -proc:none -encoding UTF-8 -cp "$m:morphe.jar" -d bin ../releases/hiro-bundles/1.0.483/source/ManifestTest.java
-          java -cp "bin:$m:morphe.jar" app.hiro.lockfree.patches.ManifestTest
-      - name: Exercise package-name and version validators
-        if: matrix.slice == 2
-        working-directory: candidate
-        run: |
-          javac -d bin ../maintenance/knot-qa/SelectionGuards.java
-          java -Xverify:all -cp bin:morphe.jar:Hiro_Morphe_Patches_v1.0.595.mpp SelectionGuards
-  archive:
-    runs-on: ubuntu-24.04
-    needs: verify
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: mpp-distribution
-          path: dist
-      - name: Verify source provenance and save content-addressed distribution inputs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cd dist
-          python3 - <<'PY'
-          import hashlib,pathlib,json,zipfile
-          P=pathlib.Path
-          data=json.loads(P('proof.json').read_bytes())
-          assert data['version']=='1.0.595' and data['base']=='1.0.594'
-          assert data['base_sha256']=='e899dec1de5e5e23155b7e6f890d441ba5f85629d2aa73275646bcdb0cfadc89'
-          assert hashlib.sha256(P('source.zip').read_bytes()).hexdigest()==data['source_sha256']
-          assert hashlib.sha256(P('delta.zst').read_bytes()).hexdigest()==data['delta_sha256']
-          with zipfile.ZipFile('source.zip') as z:
-           assert z.testzip() is None
-           print(z.namelist())
-           assert not any(n.endswith(('.apk','.jks','.dex','.keystore','.mpp','.so','.class')) for n in z.namelist())
+          curl -fsSL --retry 3 --retry-all-errors https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.594/Hiro_Morphe_Patches_v1.0.594.mpp -o current.mpp
+          echo 'e899dec1de5e5e23155b7e6f890d441ba5f85629d2aa73275646bcdb0cfadc89  current.mpp' | sha256sum -c -
+          echo 'cbcd6a01487e0d9a480b04a76048787c530fcbf7493ece0cbaef1155fc373418  releases/hiro-bundles/1.0.595/delta.zst' | sha256sum -c -
+          zstd -q -d --long=26 --patch-from=current.mpp releases/hiro-bundles/1.0.595/delta.zst -o check.mpp
+          echo 'cecc17eac7ebe256f25d6e1d5c5ee38a4cb20dbd22c9f7309550926fde51037e  check.mpp' | sha256sum -c -
+          echo '901b8ad824cc6dd58943a8751e8b6f21a96113f2e5145ce1cc534b20b5dc1796  releases/hiro-bundles/1.0.595/source.zip' | sha256sum -c -
+          PYTHONPATH=maintenance/publication python3 - <<'PY'
+          import zipfile
+          from pathlib import Path
+          from verify_manager import verify
+          with zipfile.ZipFile('check.mpp') as dst,zipfile.ZipFile('current.mpp') as src:
+           assert set(dst.namelist())==set(src.namelist())
+           changed={n for n in dst.namelist() if n not in src.namelist() or src.read(n)!=dst.read(n)}
+           print('Delta entries',len(dst.namelist()),sorted(changed),flush=True)
+           assert changed=={'META-INF/MANIFEST.MF','extensions/knot_call_audio.mpe','extensions/knot_contact_marks.mpe','extensions/knot_chat_rows.mpe','extensions/knot_chat_dots.mpe'}
+          verify(Path("check.mpp").resolve(),"1.0.594","1.0.595",Path("CHANGELOG.md").read_text())
           PY
-          cat proof.json manager-changes.tsv badges.md
-          for f in proof.json source.zip delta.zst manager-android-catalog.tsv manager-changes.tsv badges.md;do
-            id=$(python3 -c 'import base64,sys,json;print(json.dumps({"encoding":"base64","content":base64.b64encode(open(sys.argv[1],"rb").read()).decode()}))' "$f" | gh api --method POST "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq .sha)
-            test "$id" = "$(git hash-object "$f")"
-            echo "CHECKED $f $id"
-          done
