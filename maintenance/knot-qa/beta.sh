@@ -6,6 +6,7 @@ c9ca7ef60929f010c4c4303309f14b9e8a269d64f0cafe3c228811fb3dff7f31  prev.mpp
 e37c83f62ef6c68a224714d63fe4b436e659535fd5b5fecbe1ff9ab5b012eb8e  releases/hiro-bundles/1.0.595/source.zip'|sha256sum -c -
 unzip -q releases/hiro-bundles/1.0.595/source.zip -d candidate
 cd candidate
+export JAVA_TOOL_OPTIONS='-XX:ActiveProcessorCount=2 -Xmx2200m'
 
 cp ../prev.mpp old.mpp
 cp ../beta.apk original.apk

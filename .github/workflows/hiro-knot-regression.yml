@@ -23,3 +23,6 @@ jobs:
           java-version: 21
       - name: Validate all Knot patch entry points
         run: bash maintenance/knot-qa/beta.sh
+      - name: Check methods and new argument layouts
+        if: always()
+        run: bash maintenance/knot-qa/trace.sh
