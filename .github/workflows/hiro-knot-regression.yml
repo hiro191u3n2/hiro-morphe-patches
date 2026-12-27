@@ -21,5 +21,5 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Check both published binaries and show the existing selection outcome
-        run: bash maintenance/knot-qa/inspect.sh
+      - name: Validate all Knot patch entry points
+        run: bash maintenance/knot-qa/beta.sh
