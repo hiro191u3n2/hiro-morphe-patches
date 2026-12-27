@@ -9,14 +9,15 @@ cd ..
 unzip -q releases/hiro-bundles/1.0.593/source.zip -d baseline
 cd baseline
 mkdir -p qa
-for f in deps morphe.jar android.jar compiled apiClasses bin original.apk knot.jar;do ln -s ../candidate/$f "$f"; done
+cp -r ../candidate/apiClasses .
+for f in deps morphe.jar android.jar compiled bin original.apk knot.jar;do ln -s ../candidate/$f "$f"; done
 ln -s ../candidate/old.mpp Hiro_Morphe_Patches_v1.0.593.mpp
 QUICK_GUEST=1 bash apply.sh original.apk
 bash "$q/add.sh"
 cp "$q/previous.java" probe/Boundary.java
 sed -i '/^keytool /d' assemble-probe.sh
 bash assemble-probe.sh
-adb install -t -g probe.apk
+adb install --no-incremental -t -g probe.apk
 function own_logs {
  local appid
  appid=$(adb shell pm list packages -U dev.hiro.dottest | tr -d '\r' | sed -n 's/^package:dev.hiro.dottest uid://p')
@@ -25,12 +26,13 @@ function own_logs {
 }
 own_logs
 bash audit.sh base 8191
+for kind in Speed List Stock Extra;do grep -F "KnotAudit: PASS $kind" "base-$kind.log"; done
 for failure in 'MISSED mutated chatId' 'MISSED request alias' 'MISSED zone and millisecond boundary' 'MISSED latest incoming INTEGER' 'MISSED watermark INTEGER' 'MISSED grouped INTEGER';do
  grep -F "$failure" base-Boundary.log
 done
 adb uninstall dev.hiro.dottest
 cd ../candidate
-adb install -t -g probe.apk
+adb install --no-incremental -t -g probe.apk
 own_logs
 bash audit.sh paired 8191
 bash "$q/mutate.sh"
