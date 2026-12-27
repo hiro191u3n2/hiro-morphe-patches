@@ -1,36 +1,27 @@
-name: Manager compatibility before release
+name: Exercise held-out row permutations and route round trips
 on:
   push:
     branches: [qa/knot-593-regression-20261227]
-    paths: ['.github/workflows/hiro-knot-regression.yml']
+    paths: ['maintenance/knot-qa/**', '.github/workflows/hiro-knot-regression.yml']
 permissions:
   contents: read
 jobs:
-  preview:
+  verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           sparse-checkout: |
+            releases/hiro-bundles/1.0.594
+            maintenance/knot-qa
             maintenance/publication
-            releases/hiro-bundles
-      - name: Test badge rules against staged versions before publication
-        run: |
-          curl -fsSL --retry 3 --retry-all-errors https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.594/Hiro_Morphe_Patches_v1.0.594.mpp -o current.mpp
-          echo 'e899dec1de5e5e23155b7e6f890d441ba5f85629d2aa73275646bcdb0cfadc89  current.mpp' | sha256sum -c -
-          zstd -q -d --long=26 --patch-from=current.mpp releases/hiro-bundles/1.0.595/delta.zst -o check.mpp
-          echo '6f266dfa5ea1fd0fbe3a586bba8915111cbeaf14851422fba60b31f028066e8f  check.mpp' | sha256sum -c -
-          echo 'aec2299eba904390142cc10f5a50b3623582eb07e9414e5bcd283595fe2c13b4  releases/hiro-bundles/1.0.595/source.zip' | sha256sum -c -
-          PYTHONPATH=maintenance/publication python3 - <<'PY'
-          import zipfile
-          from pathlib import Path
-          from verify_manager import verify
-          with zipfile.ZipFile('check.mpp') as dst,zipfile.ZipFile('current.mpp') as src:
-           assert set(dst.namelist())==set(src.namelist())
-           changed={n for n in dst.namelist() if n not in src.namelist() or src.read(n)!=dst.read(n)}
-           print('Delta entries',len(dst.namelist()),sorted(changed),flush=True)
-           assert changed=={'META-INF/MANIFEST.MF','extensions/knot_call_audio.mpe','extensions/knot_contact_marks.mpe','extensions/knot_chat_rows.mpe','extensions/knot_chat_dots.mpe'}
-          verify(Path("check.mpp").resolve(),"1.0.594","1.0.595",Path("CHANGELOG.md").read_text())
-          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Rebuild from published sources
+        run: bash maintenance/knot-qa/candidate.sh
+      - name: Test superseded callbacks, audio standby, and ABA transitions
+        run: bash maintenance/knot-qa/companion.sh
