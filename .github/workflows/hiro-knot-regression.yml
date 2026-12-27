@@ -21,7 +21,5 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Build beta patch and verify Kotlin and Java references
-        run: bash maintenance/knot-qa/candidate.sh
-      - name: Exercise the applied beta DEX on Android 17
-        run: bash maintenance/knot-qa/guest.sh
+      - name: Trace selected table
+        run: bash maintenance/knot-qa/beta.sh

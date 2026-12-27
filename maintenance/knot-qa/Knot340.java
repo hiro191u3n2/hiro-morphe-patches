@@ -32,6 +32,7 @@ public final class Knot340 {
    int n=-1;
    for(int j=0;j<ins.size();j++)if(ins.get(j) instanceof ReferenceInstruction &&
      ((ReferenceInstruction)ins.get(j)).getReference().toString().matches("Lapp/zipper/knot/VerifiedTable[0-9]*;->create\\(\\)Lapp/zipper/knot/LineVersion[$]Config;"))n=j;
+   for(int i=0;i<ins.size();i++)if(i>68 || ins.get(i) instanceof ReferenceInstruction && ((ReferenceInstruction)ins.get(i)).getReference().toString().contains("Table")) System.out.println("Cold340 "+i+" "+ins.get(i).getOpcode()+" "+(ins.get(i) instanceof ReferenceInstruction?((ReferenceInstruction)ins.get(i)).getReference():""));
    require(n>0&&ins.get(n+1).getOpcode()==MOVE_RESULT_OBJECT&&ins.get(n+2).getOpcode()==IF_EQZ&&ins.get(n+3).getOpcode()==CONST_4&&ins.get(n+4).getOpcode()==SPUT_BOOLEAN&&ins.get(n+5).getOpcode()==RETURN_OBJECT,"beta mapping gate");
    // v2 is the existing null fallback. v3 marks a verified LINE installation only.
    require(((OneRegisterInstruction)ins.get(n+4)).getRegisterA()==3&&ins.get(2).getOpcode()==CONST_4&&((OneRegisterInstruction)ins.get(2)).getRegisterA()==2&&((NarrowLiteralInstruction)ins.get(2)).getNarrowLiteral()==0,"mapping registers");
