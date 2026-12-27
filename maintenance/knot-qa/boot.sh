@@ -8,8 +8,14 @@ img=$(awk -F'|' '{gsub(/ /,"",$1); if ($1~/^system-images;android-37(\.0)?;googl
 test -n "$img"
 echo "$img"
 df -h .
-sdkmanager --install 'emulator' "$img" >/dev/null
-echo no | avdmanager create avd -f -n test37 -k "$img" >/dev/null
+sdkmanager --install 'emulator' 'cmdline-tools;22.0' "$img" >/dev/null
+export ANDROID_AVD_HOME="$RUNNER_TEMP/offline-avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | "$ANDROID_HOME/cmdline-tools/22.0/bin/avdmanager" create avd --name test37 --package "$img" --device pixel_5
+cat "$ANDROID_AVD_HOME/test37.ini"
+sed -i '/^disk\.dataPartition\.size/d' "$ANDROID_AVD_HOME/test37.avd/config.ini"
+echo disk.dataPartition.size=5G >> "$ANDROID_AVD_HOME/test37.avd/config.ini"
+emulator -list-avds
 adb start-server
 emulator -avd test37 -port 5554 -no-window -gpu swiftshader -no-audio -no-boot-anim -no-snapshot -cores 2 -memory 3072 -no-metrics >"$RUNNER_TEMP/bootlog" 2>&1 &
 emupid=$!
