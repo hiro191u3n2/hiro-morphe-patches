@@ -25,6 +25,7 @@ public final class Perf597 {
  static long bytes(){return Long.parseLong(Debug.getRuntimeStat("art.gc.bytes-allocated"));}
  static void series(String name,Batch fn)throws Exception{
   long[] cpu=new long[9],alloc=new long[9];
+  for(int round=0;round<(name.equals("scroll")?2:1);round++){
   long key=fn.run();
   for(int i=-4;i<9;i++){
    parents=0;
@@ -35,7 +36,8 @@ public final class Perf597 {
    if(i>=0){cpu[i]=t;alloc[i]=d;}
   }
   Arrays.sort(cpu);Arrays.sort(alloc);
-  Log.i(TAG,"BENCH597 "+name+" cpu="+cpu[4]+" bytes="+alloc[4]+" parents="+parents+" digest="+key+" ns="+Arrays.toString(cpu)+" alloc="+Arrays.toString(alloc));
+  Log.i(TAG,(round==0?"BENCH597 ":"WARM597 ")+name+" cpu="+cpu[4]+" bytes="+alloc[4]+" parents="+parents+" digest="+key+" ns="+Arrays.toString(cpu)+" alloc="+Arrays.toString(alloc));
+  }
  }
  public static void run(Activity a)throws Exception{
   boolean old=a.getIntent().getBooleanExtra("legacy",false);

@@ -137,22 +137,16 @@ final class ChatRows {
     private static final Object[] ORIGIN={0L}, EMPTY_ARGS={};
     private static View insetHost;
     private static int insetTop,insetBottom;
+    // Each parent accessor describes a separate path. Keep only the last
+    // complete intersection per path and per dispatch. Never reuse partial
+    // walks, or a clip from a differently sized row or remaining depth.
+    static final class Clip {
+        Object key;
+        int rowHeight,level;
+        float left,top,right,bottom;
+    }
+    private static final Clip[] clips={new Clip(),new Clip()};
     static final class Frame {
-        // Each of the two LayoutCoordinates parent accessors can follow a
-        // different chain. Cache even null results, but only for this dispatch.
-        int readMask;
-        Object upA,upB;
-        Object parent(Object child,Method accessor,int slot)throws Exception{
-            if(slot>=2)return accessor.invoke(child,EMPTY_ARGS);
-            int bit=1<<slot;
-            if((readMask&bit)!=0)return slot==0?upA:upB;
-            Object next=accessor.invoke(child,EMPTY_ARGS);
-            if(slot==0)upA=next;else upB=next;
-            readMask|=bit;
-            return next;
-        }
-        void release(){upA=upB=null;readMask=0;}
-
         float x,y,r,b;
         void read(Object node) throws Exception{
             long pos=(Long)localToWindow.invoke(node,ORIGIN);
@@ -176,6 +170,7 @@ final class ChatRows {
         if(source!=localToWindow)return;
         Class<?> type=source.getDeclaringClass();
         if(coordinateType!=type){
+            clips[0].key=clips[1].key=null;
             coordinateType=type;
             ArrayList<Method> accessors=new ArrayList<>();
             try{for(Method m:type.getMethods()){
@@ -188,26 +183,41 @@ final class ChatRows {
         int h=(int)g.dimensions;
         for(int i=0;i<parentMethods.length;i++){
             Method parent=parentMethods[i];
-            Frame cached=null;
-            Object child=node;
+            Clip memo=i<clips.length&&depth>0?clips[i]:null;
+            Object child=node,first=null;
+            int level=0;
+            float l=Float.NEGATIVE_INFINITY,t=l,r=Float.POSITIVE_INFINITY,b=r;
             for(int k=0;k<24;k++){
                 try{
-                    Object next=cached==null?parent.invoke(child,EMPTY_ARGS):cached.parent(child,parent,i);
-                    if(next==null||child==next||node==next)break;
+                    Object next=parent.invoke(child,EMPTY_ARGS);
+                    if(next==null){
+                        if(first!=null&&memo!=null){
+                            memo.key=first;memo.rowHeight=h;memo.level=level;
+                            memo.left=l;memo.right=r;memo.top=t;memo.bottom=b;
+                        }
+                        break;
+                    }
+                    if(child==next||node==next)break;
+                    if(first==null&&memo!=null&&next==memo.key&&memo.rowHeight==h&&memo.level==k){
+                        l=memo.left;r=memo.right;t=memo.top;b=memo.bottom;
+                        break;
+                    }
                     Frame f=frameOf(next);
                     if(!Float.isFinite(f.x)||!Float.isFinite(f.y)||!(f.r>f.x)||!(f.b>f.y)){
                        g.invalidParent=true;return;
                     }
-                    // Row-sized wrappers move with the item. Only a larger
-                    // ancestor can bound the scrolling viewport.
+                    // No ancestors below the first larger one clip this row.
                     if(f.b-f.y>h+1){
-                       g.clipLeft=Math.max(g.clipLeft,f.x);g.clipRight=Math.min(g.clipRight,f.r);
-                       g.clipTop=Math.max(g.clipTop,f.y);g.clipBottom=Math.min(g.clipBottom,f.b);
+                       if(first==null){first=next;level=k;}
+                       l=Math.max(l,f.x);r=Math.min(r,f.r);
+                       t=Math.max(t,f.y);b=Math.min(b,f.b);
                     }
-                    cached=f;child=next;
+                    child=next;
                 }catch(InvocationTargetException detached){g.invalidParent=true;return;}
                  catch(Exception unavailable){break;}
             }
+            g.clipLeft=Math.max(g.clipLeft,l);g.clipRight=Math.min(g.clipRight,r);
+            g.clipTop=Math.max(g.clipTop,t);g.clipBottom=Math.min(g.clipBottom,b);
         }
     }
     static final class Geometry {
@@ -279,7 +289,7 @@ final class ChatRows {
     static void end(){
         if(--depth!=0)return;
         insetHost=null;
-        for(int i=bounds.size()-1;i>=0;i--)framePool.get(i).release();
+        clips[0].key=clips[1].key=null;
         if(!measured.isEmpty())measured.clear();
         if(!bounds.isEmpty())bounds.clear();
     }

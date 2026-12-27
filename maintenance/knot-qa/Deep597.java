@@ -118,9 +118,19 @@ public class Deep597 {
       }}finally{ChatRows.end();}
     }
     expect(((Map)field(ChatRows.class,"bounds")).isEmpty()&&field(ChatRows.class,"insetHost")==null,"release host");
-    for(Object f:(List)field(ChatRows.class,"framePool")){
-       for(String n:new String[]{"upA","upB"}){Field k=f.getClass().getDeclaredField(n);k.setAccessible(true);expect(k.get(f)==null,"release parent");}
+    for(Object f:(Object[])field(ChatRows.class,"clips")){
+       Field k=f.getClass().getDeclaredField("key");k.setAccessible(true);expect(k.get(f)==null,"release path");
     }
+    // A shared ancestor may clip only the short row. Alternate the heights
+    // without ending the drawing pass to detect false cache hits.
+    wrap.detached=false;root.top=0;other.top=0;
+    wrap.height=h+6;wrap.top=Math.round(258*s);
+    ChatRows.begin();
+    try{for(int i=0;i<8;i++){
+       rows[i].height=h+((i&1)*10);
+       ChatRows.Geometry g=ChatRows.geometry(rows[i],ChatRows.localToWindow,ChatRows.size);
+       expect((g.measure(host)==2&&g.contains(Math.round(62*s),Math.round(222*s),Math.round(8*s)))==((i&1)==1),"height "+i);
+    }}finally{ChatRows.end();}
     Log.i("KnotAudit","QUANT verified="+checks+" contacts=16 rows=6400 parent replacement/observer burst/idle cleanup");
  }
 }
