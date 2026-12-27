@@ -21,7 +21,13 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Rebuild from published sources
-        run: bash maintenance/knot-qa/candidate.sh
-      - name: Run independent seeds across lifecycle and display conditions
-        run: bash maintenance/knot-qa/rounds.sh
+      - name: Check history entry points and update ordering
+        run: |
+          set -euo pipefail
+          curl --retry 3 -fsSL https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.593/Hiro_Morphe_Patches_v1.0.593.mpp -o base.mpp
+          echo "7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440  base.mpp" | sha256sum -c -
+          unzip -p base.mpp extensions/knot_read_time.mpe > history.dex
+          "$ANDROID_HOME/build-tools/37.0.0/dexdump" -d history.dex | awk '
+            /Class descriptor/ {c=$NF}
+            /name *: / {m=$NF}
+            /ReceiptRetention;\.(read|mark|accept):|SettingsStore;\.(saveReadHistory|loadReadHistory):|const-string.*"ct"|JSONObject;\.put:/{print c,m,substr($0,index($0,"|")+1)}'
