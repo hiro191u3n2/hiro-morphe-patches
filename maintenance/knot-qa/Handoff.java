@@ -21,7 +21,7 @@ public final class Handoff {
         Field f=type.getDeclaredField(name);f.setAccessible(true);return f;
     }
     public static void run(Activity a,int seed)throws Exception{
-        Handoff h=new Handoff();h.rows(a,seed);h.retry(a);h.cancel(a);h.identity(a);h.corruptMarks(a);h.presets(a);h.touch(a);h.retries(a);h.secondWindow(a);h.sources(a);h.delivery(a);
+        Handoff h=new Handoff();h.rows(a,seed);h.retry(a);h.cancel(a);h.identity(a);h.corruptMarks(a);h.presets(a);h.touch(a);h.retries(a);h.secondWindow(a);h.sources(a);h.delivery(a);h.corruption(a);
         Log.i("KnotAudit","HANDOFF seed="+seed+" checks="+h.checks+" failed="+h.errors);
         if(h.errors!=0)throw new AssertionError("HANDOFF "+h.errors);
     }
@@ -34,6 +34,38 @@ public final class Handoff {
     void focus(Activity a){ChatDots.live=ContactMarks.live=true;DotRows.foreground(a,true);MarkRows.foreground(a,true);}
     void sleep(){ChatDots.live=ContactMarks.live=false;DotRows.background();MarkRows.background();}
     void place(String id,Coord pos){MarkRows.placed(id,pos);DotRows.placed(id,pos);}
+    void corruption(Activity a)throws Exception{
+        check(!ReceiptRetention.accept(Long.MAX_VALUE),"future receipt");
+        check(!ReceiptRetention.accept(System.currentTimeMillis()+6L*86400000L),"six day receipt");
+        check(ReceiptRetention.accept(System.currentTimeMillis()+1000L),"small skew");
+        check(DotStore.evaluate(false,73L,Long.MAX_VALUE-3,0,false,0,1723000000000L,30)==DotStore.CLEAR,"deadline overflow");
+        ContactMarks.hint=Main.options.find("hiro_contact_hint");ContactMarks.hint.enabled=true;
+        SharedPreferences p=a.getSharedPreferences("extreme-mark",0);
+        p.edit().clear().putLong(A,Long.MAX_VALUE).putLong(B,Long.MIN_VALUE).commit();
+        check(!MarkState.readEstimates(p).contains(A),"invalid mark clock");
+        check(MarkState.change(p,A,716,-1)&&MarkState.change(p,B,717,1)&&p.getLong(A,0)==-716&&p.getLong(B,0)==717,"repair mark clock");
+        check(!MarkState.change(p,B,Long.MAX_VALUE,-1),"invalid mark input");
+        p.edit().clear().commit();
+        SharedPreferences s=a.getSharedPreferences("knot_gesture_shortcut",0);
+        String key=(String)field(ShortcutRegistration.class,"TOKEN").get(null);
+        Method issue=ShortcutRegistration.class.getDeclaredMethod("token",Context.class);
+        issue.setAccessible(true);
+        for(boolean wrongType:new boolean[]{true,false}){
+            SharedPreferences.Editor ed=s.edit().clear().putBoolean("other",true);
+            if(wrongType)ed.putInt(key,13);else ed.putString(key,"");
+            ed.commit();
+            boolean denied=false,repaired=false;
+            try{
+                denied=!ShortcutRegistration.authorized(a,new Intent().putExtra(key,""));
+                String v=(String)issue.invoke(null,a);
+                repaired=v!=null&&!v.isEmpty()&&v.equals(issue.invoke(null,a))&&s.getBoolean("other",false)
+                    &&ShortcutRegistration.authorized(a,new Intent().putExtra(key,v))
+                    &&!ShortcutRegistration.authorized(a,new Intent().putExtra(key,"old"));
+            }catch(ClassCastException|InvocationTargetException invalid){}
+            check(denied,"malformed shortcut "+wrongType);check(repaired,"shortcut recovery "+wrongType);
+        }
+        s.edit().clear().commit();
+    }
     void secondWindow(Activity a){
         for(String replacement:new String[]{"",B}){
             Coord c=new Coord(a);

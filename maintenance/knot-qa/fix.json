@@ -133,6 +133,10 @@
     [
       " AND COALESCE(contact_type,0)<>8",
       " AND CAST(COALESCE(contact_type,0) AS NUMERIC)<>8"
+    ],
+    [
+      "if(id<=0||sent<=0)return CLEAR;",
+      "if(id<=0||sent<=0||sent>253402300799999L)return CLEAR;"
     ]
   ],
   "runtime/app/zipper/knot/ContactMarks.java": [
@@ -201,6 +205,22 @@
     [
       "\"SELECT mid FROM contacts WHERE friend_type>0 AND coalesce(blocked_detail_type,0)<=0 AND mid IN (\"",
       "\"SELECT mid FROM contacts WHERE \"+ELIGIBLE+\" AND mid IN (\""
+    ],
+    [
+      "        try{return p.getLong(mid,0);}",
+      "        try{\n            long saved=p.getLong(mid,0);\n            return saved>=-LAST_MILLIS && saved<=LAST_MILLIS?saved:0L;\n        }"
+    ],
+    [
+      "    private static long savedTime(",
+      "    // Calendar operation timestamps are milliseconds, through year 9999.\n    private static final long LAST_MILLIS=253402300799999L;\n    private static long savedTime("
+    ],
+    [
+      "e.getValue() instanceof Long&&(Long)e.getValue()>0",
+      "e.getValue() instanceof Long&&(Long)e.getValue()>0&&(Long)e.getValue()<=LAST_MILLIS"
+    ],
+    [
+      "||time<=0||Math.abs(direction)!=1",
+      "||time<=0||time>LAST_MILLIS||Math.abs(direction)!=1"
     ]
   ],
   "extra/call_audio/app/zipper/knot/CallProfile.java": [
@@ -343,6 +363,14 @@
     [
       "receipt time, dot and recipient fixes.",
       "list resume, account and call route fixes."
+    ],
+    [
+      "('chat_rows','chat_dots','contact_marks','call_audio')",
+      "('chat_rows','chat_dots','contact_marks','call_audio','read_time','end_call_shortcut','efficiency')"
+    ],
+    [
+      "list resume, account and call route fixes.",
+      "list, receipt, member search and call fixes."
     ]
   ],
   "build.sh": [
@@ -353,6 +381,10 @@
     [
       "javac --release 17 -proc:none -g:none -cp morphe.jar -d out host/app/hiro/knot/patches/ReceiptCodec.java\njava --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED host/LinkCodec.java\n",
       "\n"
+    ],
+    [
+      "extra/read_time extra/call_audio; do",
+      "extra/read_time extra/end_call_shortcut extra/call_audio; do"
     ]
   ],
   "run.sh": [
@@ -377,12 +409,50 @@
     [
       "targets=[\"トークを開いた時に宛先を大きく表示\",\"トークリストに返信・既読・未読のドットを表示\",\"友だち・トークにブロックの推定と検知を表示\",\"既読履歴を5日間保存・受信メッセージに既読時刻を表示\",\"通話の送受話音量・声の補正を調整\"]",
       "targets=[\"トークリストに返信・既読・未読のドットを表示\",\"友だち・トークにブロックの推定と検知を表示\",\"通話の送受話音量・声の補正を調整\"]"
+    ],
+    [
+      "targets=[\"トークリストに返信・既読・未読のドットを表示\",\"友だち・トークにブロックの推定と検知を表示\",\"通話の送受話音量・声の補正を調整\"]",
+      "targets=[\"Knotの設定・検索・通知処理を軽量化\",\"ジェスチャーでLINE通話を終了\",\"トークリストに返信・既読・未読のドットを表示\",\"友だち・トークにブロックの推定と検知を表示\",\"既読履歴を5日間保存・受信メッセージに既読時刻を表示\",\"通話の送受話音量・声の補正を調整\"]"
     ]
   ],
   "runtime/app/zipper/knot/CalendarHint.java": [
     [
       "Object x=new JSONTokener(t).nextValue();",
       "JSONTokener input=new JSONTokener(t);\n            Object x=input.nextValue();\n            if(input.more())return 0;"
+    ]
+  ],
+  "extra/end_call_shortcut/app/zipper/knot/ShortcutRegistration.java": [
+    [
+      "    static boolean authorized(Context ctx, Intent intent) {\n        String token = ctx.getSharedPreferences(STORE, Context.MODE_PRIVATE).getString(TOKEN, null);\n        return token != null && token.equals(intent.getStringExtra(TOKEN));\n    }",
+      "    private static String savedToken(SharedPreferences store) {\n        try {\n            String value = store.getString(TOKEN, null);\n            return value == null || value.isEmpty() ? null : value;\n        } catch (ClassCastException invalid) {\n            return null;\n        }\n    }\n\n    static boolean authorized(Context ctx, Intent intent) {\n        if (intent == null) return false;\n        String token = savedToken(ctx.getSharedPreferences(STORE, Context.MODE_PRIVATE));\n        return token != null && token.equals(intent.getStringExtra(TOKEN));\n    }"
+    ],
+    [
+      "String token = store.getString(TOKEN, null);",
+      "String token = savedToken(store);"
+    ]
+  ],
+  "extra/read_time/app/zipper/knot/ReceiptRetention.java": [
+    [
+      "if (stamp <= now - WINDOW || stamp <= 0) return false;",
+      "// Reject malformed new events far outside the local retention window.\n        // A clock correction must not delete previously stored valid receipts.\n        if (stamp <= now - WINDOW || stamp <= 0 || stamp > now + WINDOW) return false;"
+    ],
+    [
+      "        JSONObject messages=room.optJSONObject(\"m\");",
+      "        if(at<=0 || at>253402300799999L)return false;\n        JSONObject messages=room.optJSONObject(\"m\");"
+    ],
+    [
+      "long timestamp = millis > 0L && millis <= Long.MAX_VALUE - WINDOW",
+      "long timestamp = millis > 0L && millis <= 253402300799999L"
+    ]
+  ],
+  "stock/runtime/app/zipper/knot/hooks/StockExtrasHooks.java": [
+    [
+      "                catch(Throwable failure){users=LineDBUtils.getChatMembers(id);}",
+      "                catch(Throwable failure){\n                    // A second failure must release the pending view on the main thread.\n                    try { users=LineDBUtils.getChatMembers(id); }\n                    catch(RuntimeException|LinkageError unavailable){users=null;}\n                }"
+    ],
+    [
+      "if(a==null||a.isFinishing()||a.isDestroyed()||!v.isAttachedToWindow()||!v.isShown())return;",
+      "if(list==null||a==null||a.isFinishing()||a.isDestroyed()||!v.isAttachedToWindow()||!v.isShown())return;"
     ]
   ]
 }

@@ -5,7 +5,7 @@ export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -Xmx1400m"
 mkdir -p saved-dex
 unzip -oq test-unsigned.apk 'classes*.dex' -d saved-dex
 for d in saved-dex/*.dex;do dexdump "$d" | grep 'Class descriptor' > "$d.txt";done
-for variant in expiry visit ordering route retry codec metadata rebind handoff idle late write preset drag ended redial wide label marktype backdot backmark ownerui holdvol notif aircut gate dbtext;do
+for variant in expiry visit ordering route retry codec metadata rebind handoff idle late write preset drag ended redial wide label marktype backdot backmark ownerui holdvol notif aircut gate dbtext markclock timer brokenkey receiptmax;do
  suite=Boundary
  case "$variant" in
     backdot) name=DotRows;part=runtime;why="second window dot";suite=Handoff;;
@@ -16,6 +16,10 @@ for variant in expiry visit ordering route retry codec metadata rebind handoff i
     aircut) name=CallAudioPanel;part=extra/call_audio;why="air threshold";suite=Handoff;;
     gate) name=MarkState;part=runtime;why="restart fence";suite=Handoff;;
     dbtext) name=DotStore;part=runtime;why="contact official TEXT";suite=Handoff;;
+    markclock) name=MarkState;part=runtime;why="repair mark clock";suite=Handoff;;
+    timer) name=DotStore;part=runtime;why="deadline overflow";suite=Handoff;;
+    brokenkey) name=ShortcutRegistration;part=extra/end_call_shortcut;why="shortcut recovery true";suite=Handoff;;
+    receiptmax) name=ReceiptRetention;part=extra/read_time;why="future receipt";suite=Handoff;;
     rebind) name=ChatRows;part=runtime;why="resume dot person";suite=Handoff;;
     handoff) name=MarkRows;part=runtime;why="await owner";suite=Handoff;;
     idle) name=MarkRows;part=runtime;why="unmarked idle";suite=Handoff;;
@@ -65,6 +69,10 @@ changes['notif']=('if(input.more())return 0;', '')
 changes['aircut']=('input.sampleRate>=16000','input.sampleRate>16000')
 changes['gate']=('if(switched)e.putBoolean','if(false)e.putBoolean')
 changes['dbtext']=('CAST(COALESCE(contact_type,0) AS NUMERIC)','COALESCE(contact_type,0)')
+changes['markclock']=('return saved>=-LAST_MILLIS && saved<=LAST_MILLIS?saved:0L;', 'return saved;')
+changes['timer']=('||sent>253402300799999L','')
+changes['brokenkey']=('String token = savedToken(store);','String token = store.getString(TOKEN, null);')
+changes['receiptmax']=(' || stamp > now + WINDOW','')
 a,b=changes[v]
 t=Path(src).read_text()
 assert t.count(a)==1
