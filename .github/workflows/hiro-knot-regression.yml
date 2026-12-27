@@ -23,3 +23,5 @@ jobs:
           java-version: 21
       - name: Rebuild from published sources
         run: bash maintenance/knot-qa/rebuild.sh
+      - name: Test the shipped DEX on API 37 and capture boundary failures
+        run: bash maintenance/knot-qa/base.sh

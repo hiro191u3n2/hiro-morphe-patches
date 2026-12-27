@@ -1,0 +1,145 @@
+package app.zipper.knot;
+import android.app.Activity;
+import android.content.*;
+import android.database.sqlite.SQLiteDatabase;
+import android.os.*;
+import android.util.Log;
+import android.view.View;
+import android.widget.FrameLayout;
+import org.json.JSONObject;
+import java.lang.reflect.*;
+import java.util.*;
+import java.text.SimpleDateFormat;
+
+public final class Boundary {
+    static final String A="u11111111111111111111111111111111",B="u22222222222222222222222222222222";
+    static final long N=1800000000000L,W=432000000L,S=87900000000000001L;
+    int checked,errors;
+    void check(boolean ok,String label) {
+        checked++;
+        if(!ok){errors++;if(errors<=20) Log.e("KnotAudit","MISSED "+label);}
+    }
+    public static void run(Activity a,int seed)throws Exception{
+        Boundary b=new Boundary();
+        b.history(seed);
+        b.cards(a);
+        b.messages(a);
+        Log.i("KnotAudit","Boundary seed="+seed+" checks="+b.checked+" mismatches="+b.errors);
+        if(b.errors!=0)throw new AssertionError("Boundary "+b.errors);
+    }
+    static JSONObject store(int count,long at)throws Exception{
+        JSONObject rows=new JSONObject(),room=new JSONObject().put("m",rows);
+        for(int i=1;i<=count;i++)rows.put(""+i,new JSONObject().put("r",new JSONObject()));
+        ReceiptRetention.mark(room,A,at,count);
+        return new JSONObject().put("c",new JSONObject().put("peer",room));
+    }
+    static JSONObject first(JSONObject root)throws Exception{
+        return root.getJSONObject("c").getJSONObject("peer").getJSONObject("m").getJSONObject("1").getJSONObject("r").getJSONObject(A);
+    }
+    void history(int seed)throws Exception{
+        JSONObject big=store(2048,N+839);
+        long[] cpu=new long[9],wall=new long[9];
+        for(int i=-3;i<cpu.length;i++){
+            long start=System.nanoTime(),t=Debug.threadCpuTimeNanos();
+            ReceiptRetention.Result result=ReceiptRetention.prune(big,N+999);
+            long cost=Debug.threadCpuTimeNanos()-t,elapsed=System.nanoTime()-start;
+            check(!result.changed&&big.getJSONObject("c").getJSONObject("peer").getJSONObject("m").length()==2048,"unexpected loss");
+            if(i>=0){cpu[i]=cost;wall[i]=elapsed;}
+        }
+        Arrays.sort(cpu);Arrays.sort(wall);
+        Log.i("KnotAudit","PRUNE 2048 cpuNS="+Arrays.toString(cpu)+" wallNS="+Arrays.toString(wall)+" jsonBytes="+big.toString().getBytes("UTF-8").length);
+        TimeZone original=TimeZone.getDefault();
+        Random random=new Random(seed);
+        int correct=0,early=0,late=0;
+        try{
+            for(int offset:new int[]{0,540,-540,345,-270,765,-60}){
+                for(int i=0;i<24;i++){
+                    TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+                    long at=N+random.nextInt(900000)*1000L+(i==0?0:i==1?999:random.nextInt(1000));
+                    JSONObject x=new JSONObject(store(1,at).toString());
+                    TimeZone.setDefault(new SimpleTimeZone(offset*60000,"test"));
+                    ReceiptRetention.Result r=ReceiptRetention.prune(x,at+W-1);
+                    boolean kept=x.getJSONObject("c").has("peer");
+                    ReceiptRetention.prune(x,at+W);
+                    boolean gone=!x.getJSONObject("c").has("peer");
+                    if(!kept)early++;if(!gone)late++;
+                    if(kept&&gone&&r.next==at+W)correct++;
+                }
+            }
+            Log.i("KnotAudit","HISTORY exact="+correct+"/168 early="+early+" late="+late);
+            check(correct==168,"zone and millisecond boundary");
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+            for(Object v:new Object[]{null,JSONObject.NULL,false,"broken",-7,0,42.5}){
+                JSONObject x=store(1,N);
+                first(x).put("tMs",v);
+                check(ReceiptRetention.prune(x,N+W-1).next==N+W,"legacy fallback "+v);
+                check(ReceiptRetention.prune(x,N+W).changed&&!x.getJSONObject("c").has("peer"),"legacy expiry "+v);
+            }
+        }finally{TimeZone.setDefault(original);}
+    }
+    public static final class Request implements Parcelable {
+        String id; boolean group;
+        Request(String id,boolean group){this.id=id;this.group=group;}
+        public String getChatId(){return id;}
+        public boolean isGroup(){return group;}
+        public int describeContents(){return 0;}
+        public void writeToParcel(Parcel p,int flags){p.writeString(id);p.writeInt(group?1:0);}
+        public static final Parcelable.Creator<Request> CREATOR=new Parcelable.Creator<Request>(){
+            public Request createFromParcel(Parcel p){return new Request(p.readString(),p.readInt()!=0);}
+            public Request[] newArray(int n){return new Request[n];}
+        };
+    }
+    void cards(Activity a)throws Exception{
+        Intent old=a.getIntent();
+        Class<?> cl=Class.forName("app.zipper.knot.RoomRecipient$Visit");
+        Constructor<?> ctor=cl.getDeclaredConstructor(Activity.class);ctor.setAccessible(true);
+        Method show=cl.getDeclaredMethod("show",FrameLayout.class,String.class);show.setAccessible(true);
+        Method close=cl.getDeclaredMethod("close");close.setAccessible(true);
+        Method read=RoomRecipient.class.getDeclaredMethod("chatId",Activity.class);read.setAccessible(true);
+        Field card=cl.getDeclaredField("card");card.setAccessible(true);
+        FrameLayout host=a.findViewById(android.R.id.content);
+        try{
+            for(String alias:new String[]{"chatId","chat_id","extra-chat-id"}){
+                Object visit=ctor.newInstance(a);
+                try{
+                    Intent i=new Intent().putExtra(alias,A);a.setIntent(i);
+                    show.invoke(visit,host,"Test");
+                    View panel=(View)card.get(visit);
+                    ((Runnable)visit).run();
+                    check(panel!=null&&panel.getParent()==host&&panel==card.get(visit),"kept "+alias);
+                    i.putExtra(alias,B);
+                    ((Runnable)visit).run();
+                    check(panel.getParent()==null&&card.get(visit)==null,"mutated "+alias);
+                }finally{close.invoke(visit);}
+                for(String value:new String[]{A,B}){
+                    a.setIntent(new Intent().putExtra(alias,value).putExtra("chatHistoryRequest",new Request(A,false)));
+                    check(Objects.equals(value.equals(A)?A:null,read.invoke(null,a)),"request alias "+alias+" "+value.equals(A));
+                }
+            }
+        }finally{a.setIntent(old);}
+    }
+    void messages(Activity a){
+        SharedPreferences p=a.getSharedPreferences("mixed_synthetic",0);
+        for(String type:new String[]{"INTEGER","TEXT"}){
+            p.edit().clear().commit();
+            try(SQLiteDatabase db=SQLiteDatabase.create(null)){
+                db.execSQL("CREATE TABLE chat_history(id INTEGER PRIMARY KEY,chat_id TEXT,from_mid TEXT,created_time "+type+",server_id TEXT,type INTEGER)");
+                db.execSQL("CREATE INDEX timeline ON chat_history(chat_id,created_time,id)");
+                db.execSQL("CREATE TABLE contacts(mid TEXT PRIMARY KEY,is_bot INTEGER)");
+                db.execSQL("CREATE TABLE chat(chat_id TEXT PRIMARY KEY)");
+                db.execSQL("INSERT INTO contacts VALUES(?,0)",new Object[]{A});
+                db.execSQL("INSERT INTO chat_history VALUES(1,?,?,?,?,0),(2,?,?,?,?,0)",new Object[]{A,B,N+999,S,A,A,N/1000+1,S+1});
+                DotStore.Snapshot snap=new DotStore.Snapshot(db,db,null,B,p,null);
+                check(snap.state(A,N+2000,30).color==0xff06c755,"latest incoming "+type);
+                Map<String,DotStore.State> results=new HashMap<>();
+                snap.grouped(Arrays.asList(A,B),N+2000,30,results);
+                check(results.get(A).color==0xff06c755,"grouped "+type);
+                db.execSQL("UPDATE chat_history SET from_mid=? WHERE id=1",new Object[]{A});
+                DotStore.markOpened(db,p,A,N+999);
+                check(p.getLong("o"+A,0)==S,"cutoff "+type);
+                DotStore.markOpened(db,p,A,N+1000);
+                check(p.getLong("o"+A,0)==S+1,"watermark "+type);
+            }finally{p.edit().clear().commit();}
+        }
+    }
+}
