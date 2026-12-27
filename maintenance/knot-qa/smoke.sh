@@ -8,7 +8,7 @@ python3 - <<'PY'
 import hashlib,subprocess,csv,json
 from pathlib import Path
 apps=['org.fossify.calendar','org.fossify.gallery','io.github.jd1378.otphelper','com.aurora.store']
-fixtures=["https://github.com/FossifyOrg/Calendar/releases/download/1.12.2/calendar-25-foss-release.apk","2825816d0a972bd85eb289e556221293fadecfd3179a4a2531bde6f89c6f0238","https://github.com/FossifyOrg/Gallery/releases/download/1.14.3/gallery-54-foss-x86_64-release.apk","b8c79529cd88edd87972a5d10e4deace6499cf45a4f31a4444535bc0bd4b6507","https://github.com/jd1378/otphelper/releases/download/v1.20.7/otp-helper--release-1.20.7--universal-55000-signed.apk","456c11810f4134fbacb00514836701b5dced8dc32e19dc87220884ef592b06f0","https://f-droid.org/repo/com.aurora.store_76.apk","fd9c75d90d0f4a7c132b9b4a5a2cf1992a45e03b8d8ff988b7dcfbc0db2c4d11"]
+fixtures=["https://github.com/FossifyOrg/Calendar/releases/download/1.12.2/calendar-25-foss-release.apk","2825816d0a972bd85eb289e556221293fadecfd3179a4a2531bde6f89c6f0238","https://github.com/FossifyOrg/Gallery/releases/download/1.14.3/gallery-52-foss-arm64-v8a-release.apk","9fd3e3ba6843825728872cc9e7ca236450fb207c69fe7423b7aeb83dca42da67","https://github.com/jd1378/otphelper/releases/download/v1.20.7/otp-helper--release-1.20.7--universal-55000-signed.apk","456c11810f4134fbacb00514836701b5dced8dc32e19dc87220884ef592b06f0","https://f-droid.org/repo/com.aurora.store_76.apk","fd9c75d90d0f4a7c132b9b4a5a2cf1992a45e03b8d8ff988b7dcfbc0db2c4d11"]
 
 call=subprocess.check_call
 for i,pkg in enumerate(apps):
@@ -17,13 +17,14 @@ for i,pkg in enumerate(apps):
  assert hashlib.sha256(Path(raw).read_bytes()).hexdigest()==fixtures[i*2+1]
  with open(pkg+'.log','w') as log:
   try:call(['java','-jar','morphe.jar','patch','--validate','--unsigned','--save-original=OFF','-p','Hiro_Morphe_Patches_v1.0.595.mpp','-o',pkg+'.out.apk','-r',pkg+'.json',raw],stdout=log,stderr=log)
-  except Exception:print("STAGE FAILED",pkg,Path(pkg+'.log').read_text()[-650:]);continue
+  except Exception:print("STAGE FAILED",pkg,Path(pkg+'.log').read_text()[-650:]);raise
  result=json.loads(Path(pkg+'.json').read_text())
  assert result["success"] and sorted(result["appliedPatches"])==sorted(set(v[2] for v in csv.reader(open("base.tsv"),delimiter="\t") if v[0]==pkg))
  print("STAGE",pkg,result["appliedPatches"])
 PY
 bash ../maintenance/knot-qa/boot.sh
 test "$(adb shell settings get global airplane_mode_on|tr -d '\r')" = 1
+adb shell getprop ro.product.cpu.abilist
 function start_check {
   local pkg="$1" variant="$2" cycle="$3"
   adb shell input keyevent KEYCODE_HOME

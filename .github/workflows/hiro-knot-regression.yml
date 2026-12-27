@@ -1,4 +1,4 @@
-name: Android repeat lifecycle stress and reinstall checks
+name: Compare supported offline app launches with original and patched APKs
 on:
   push:
     branches: [qa/knot-593-regression-20261227]
@@ -23,5 +23,5 @@ jobs:
           java-version: 21
       - name: Rebuild from published sources
         run: bash maintenance/knot-qa/candidate.sh
-      - name: Run independent seeds across lifecycle and display conditions
-        run: bash maintenance/knot-qa/rounds.sh
+      - name: Temporary guest offline installation, launch and force-stop
+        run: bash maintenance/knot-qa/smoke.sh
