@@ -17,11 +17,11 @@ public class Adapt implements Opcodes {
      if(i instanceof MethodInsnNode mth && mth.name.equals("apply")&&mth.owner.endsWith("/RecallInjection")){
        mth.owner=bridge;
      }
-     if(c.name.endsWith("ColdStartPatch") && i instanceof MethodInsnNode mth && mth.name.equals("selectMappings")){
+     if(c.name.endsWith("ColdStartPatch") && i instanceof LdcInsnNode constant && "mapping/Mappings".equals(constant.cst)){
        InsnList adjust=new InsnList();
        adjust.add(new VarInsnNode(ALOAD,0));
        adjust.add(call("nativeBetaMapping","(Lapp/morphe/patcher/patch/BytecodePatchContext;)V"));
-       m.instructions.insert(i,adjust);
+       m.instructions.insertBefore(i,adjust);
      }
      if(i instanceof FieldInsnNode f && f.getOpcode()==GETSTATIC && f.name.equals("MOBILE") && f.owner.endsWith("/FormFactor")){
       m.instructions.insertBefore(i,call("targets","(Ljava/util/List;)Ljava/util/List;"));
