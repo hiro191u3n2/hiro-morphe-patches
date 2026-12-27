@@ -31,6 +31,10 @@
     [
       "            long timestamp = format.parse(entry.optString(key)).getTime();",
       "            // Preserve the original display text and continue reading older histories.\n            Object exact = \"t\".equals(key) ? entry.opt(\"tMs\") : null;\n            long millis = exact instanceof Long || exact instanceof Integer ? ((Number)exact).longValue() : 0L;\n            long timestamp = millis > 0L && millis <= Long.MAX_VALUE - WINDOW\n                    ? millis : format.millis(entry.optString(key));"
+    ],
+    [
+      "    private static final class LegacyDates {",
+      "    // readMessage already decoded a millisecond varlong. Retain it before\n    // the stock formatter renders a seconds-only string for the UI.\n    public static void restoreTime(JSONObject reader,long time) throws org.json.JSONException {\n        if(time>0L&&time<=Long.MAX_VALUE-WINDOW)reader.put(\"tMs\",time);\n    }\n    public static long saveTime(SimpleDateFormat format,String text,JSONObject reader) {\n        Object raw=reader.opt(\"tMs\");\n        if(raw instanceof Long||raw instanceof Integer){\n            long value=((Number)raw).longValue();\n            if(value>0L&&value<=Long.MAX_VALUE-WINDOW)return value;\n        }\n        if(text==null||text.isEmpty())return 0L;\n        try { Date t=format.parse(text);return t==null?0L:t.getTime(); }\n        catch(ParseException invalid){return 0L;}\n    }\n\n    private static final class LegacyDates {"
     ]
   ],
   "runtime/app/zipper/knot/RoomRecipient.java": [
@@ -65,12 +69,16 @@
     [
       "            query=\"SELECT h.server_id,h.from_mid,h.created_time,\"+rc+\",\"+up+\",\"+unread+\" FROM chat_history h LEFT JOIN chat c ON c.chat_id=h.chat_id \"+\n                \"WHERE h.chat_id=? AND CAST(h.server_id AS INTEGER)>0 AND (h.type IS NULL OR h.type NOT IN (27,28,38)) \"+\n                \"ORDER BY h.created_time DESC,h.id DESC LIMIT 1\";",
       "            query=latest(\"SELECT ? AS peer\",\"h.chat_id AS chat,h.server_id AS sid,h.from_mid AS sender,\"+rc+\" AS reads\",\n                \"WHERE h.chat_id=(SELECT peer FROM args) AND CAST(h.server_id AS INTEGER)>0 AND (h.type IS NULL OR h.type NOT IN (27,28,38))\",\n                \"SELECT r.sid,r.sender,r.raw_time,r.reads,\"+up+\",\"+unread+\" FROM recent r LEFT JOIN chat c ON c.chat_id=r.chat LIMIT 1\");"
+    ],
+    [
+      "                results.put(mid,CLEAR);\n                if(personal!=null&&direct(mid)&&!mid.equals(account))directIds.add(mid);",
+      "                if(!direct(mid)||mid.equals(account))results.put(mid,CLEAR);\n                else if(personal!=null){results.put(mid,CLEAR);directIds.add(mid);}\n                else results.remove(mid); // no usable contact schema yet — incomplete read"
     ]
   ],
   "pack.py": [
     [
       " for part in [f.name for f in P('runtimeDex').iterdir() if f.is_dir()]:\n  updates['extensions/knot_'+part+'.mpe']=P('runtimeDex',part,'classes.dex').read_bytes()\n assert set(updates)=={'extensions/knot_'+part+'.mpe' for part in ('chat_rows','chat_dots','contact_marks','room_recipient','efficiency','direct_photo','fixed_talk_order','read_time')}",
-      " for part in ('chat_dots','room_recipient','read_time','contact_marks'):\n  updates['extensions/knot_'+part+'.mpe']=P('runtimeDex',part,'classes.dex').read_bytes()\n assert set(updates)=={'extensions/knot_'+part+'.mpe' for part in ('chat_dots','room_recipient','read_time','contact_marks')}"
+      " for part in ('chat_dots','room_recipient','read_time','contact_marks','call_audio'):\n  updates['extensions/knot_'+part+'.mpe']=P('runtimeDex',part,'classes.dex').read_bytes()\n assert set(updates)=={'app/hiro/knot/patches/ReceiptCodec.class','app/hiro/knot/patches/ReadTimePatch.class'} | {'extensions/knot_'+part+'.mpe' for part in ('chat_dots','room_recipient','read_time','contact_marks','call_audio')}"
     ],
     [
       " for name,value in [('Version',version),('Timestamp',stamp),('Description','Knot 3.3.1 history, list, camera and notification fixes.')]:",
@@ -84,7 +92,7 @@
     ],
     [
       "targets=[\"Knotの設定・検索・通知処理を軽量化\",\"トークの標準カメラで写真撮影を直接開く\",\"トークを開いた時に宛先を大きく表示\",\"トークリストに返信・既読・未読のドットを表示\",\"トークリストの順番を固定\",\"友だち・トークにブロックの推定と検知を表示\",\"既読履歴を5日間保存・受信メッセージに既読時刻を表示\"]",
-      "targets=[\"トークを開いた時に宛先を大きく表示\",\"トークリストに返信・既読・未読のドットを表示\",\"友だち・トークにブロックの推定と検知を表示\",\"既読履歴を5日間保存・受信メッセージに既読時刻を表示\"]"
+      "targets=[\"トークを開いた時に宛先を大きく表示\",\"トークリストに返信・既読・未読のドットを表示\",\"友だち・トークにブロックの推定と検知を表示\",\"既読履歴を5日間保存・受信メッセージに既読時刻を表示\",\"通話の送受話音量・声の補正を調整\"]"
     ]
   ],
   "run.sh": [
@@ -113,6 +121,62 @@
     [
       "    static void receivePremium(JSONObject json){\n        Set<String> next=keys(json);\n        enqueue(()->{\n            if(!ContactMarks.premium())return;\n            boolean same=hydrated&&lastLocks.equals(next);\n            hydrated=true;lastLocks=next;\n            String previous=owner;\n            if(!bindAccount()||!owner.equals(previous))return;",
       "    static void receivePremium(JSONObject json){\n        if(!ContactMarks.premium())return;\n        String source=sourceAccount();\n        if(source==null)return;\n        Set<String> next=keys(json);\n        enqueue(()->{\n            if(!ContactMarks.premium()||!bindAccount()||!source.equals(owner))return;\n            boolean same=hydrated&&lastLocks.equals(next);\n            hydrated=true;lastLocks=next;"
+    ]
+  ],
+  "extra/call_audio/app/zipper/knot/CallProfile.java": [
+    [
+      "        tx=number(\"tx\"); rx=number(\"rx\"); trim=peer==null ? 0 : VoicePcm.bound(prefs.getInt(\"peer.\"+peer,0));",
+      "        tx=number(\"tx\"); rx=number(\"rx\"); trim=peer==null ? 0 : VoicePcm.bound(readInt(\"peer.\"+peer,0));"
+    ],
+    [
+      "        String savedMode=prefs.getString(key(\"noiseMode\"),\"\");",
+      "        String savedMode=readString(key(\"noiseMode\"),\"\");"
+    ],
+    [
+      "        preset=prefs.getInt(key(prefix+\"preset\"),CUSTOM);",
+      "        preset=readInt(key(prefix+\"preset\"),CUSTOM);"
+    ],
+    [
+      "        txFlags=prefs.getInt(key(prefix+\"txFlags\"),0)&TX_MASK;",
+      "        txFlags=readInt(key(prefix+\"txFlags\"),0)&TX_MASK;"
+    ],
+    [
+      "        rxFlags=prefs.getInt(key(prefix+\"rxFlags\"),0)&RX_MASK;",
+      "        rxFlags=readInt(key(prefix+\"rxFlags\"),0)&RX_MASK;"
+    ],
+    [
+      "        strength=Math.max(1,Math.min(4,prefs.getInt(key(prefix+\"strength\"),2)));",
+      "        strength=Math.max(1,Math.min(4,readInt(key(prefix+\"strength\"),2)));"
+    ],
+    [
+      "            String mode=prefs.getString(key(prefix+\"noiseMode\"),\"off\");",
+      "            String mode=readString(key(prefix+\"noiseMode\"),\"off\");"
+    ],
+    [
+      "    private int number(String field){return VoicePcm.bound(prefs.getInt(key(field),0));}",
+      "    private int number(String field){return VoicePcm.bound(readInt(key(field),0));}"
+    ],
+    [
+      "    private boolean flag(String field){return prefs.getBoolean(key(field),false);}",
+      "    private boolean flag(String field){return readBoolean(key(field),false);}"
+    ],
+    [
+      "    private String key(String field){return routeKey+\".\"+field;}",
+      "    private String key(String field){return routeKey+\".\"+field;}\n    // A restored preference may have an older type. Never reuse the previous\n    // route's gain or flags because a different field failed to decode.\n    private int readInt(String key,int fallback){\n        try{return prefs.getInt(key,fallback);}catch(ClassCastException badType){return fallback;}\n    }\n    private boolean readBoolean(String key,boolean fallback){\n        try{return prefs.getBoolean(key,fallback);}catch(ClassCastException badType){return fallback;}\n    }\n    private String readString(String key,String fallback){\n        try{String v=prefs.getString(key,fallback);return v==null?fallback:v;}\n        catch(ClassCastException badType){return fallback;}\n    }"
+    ]
+  ],
+  "build.sh": [
+    [
+      "for folder in extra/direct_photo extra/fixed_talk_order extra/read_time; do",
+      "for folder in extra/direct_photo extra/fixed_talk_order extra/read_time extra/call_audio; do"
+    ],
+    [
+      "  emit \"$part\" \"$pattern\"",
+      "  if [[ $part == call_audio ]]; then pattern=CallProfile; fi\n  emit \"$part\" \"$pattern\""
+    ],
+    [
+      "python3 pack.py",
+      "javac --release 17 -proc:none -g:none -cp morphe.jar -d out host/app/hiro/knot/patches/ReceiptCodec.java\njava --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED host/LinkCodec.java\npython3 pack.py"
     ]
   ]
 }

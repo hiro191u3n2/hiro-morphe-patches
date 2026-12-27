@@ -21,19 +21,49 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Determine which receipt fields survive binary persistence
+      - name: Build distribution from the last published source and test input
+        run: bash maintenance/knot-qa/candidate.sh
+      - name: Offline API 37 tests
+        run: bash maintenance/knot-qa/test.sh
+      - name: Collect only MPP release inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: mpp-distribution
+          path: candidate/outgoing/
+          retention-days: 2
+          if-no-files-found: error
+  archive:
+    runs-on: ubuntu-24.04
+    needs: verify
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mpp-distribution
+          path: dist
+      - name: Verify source provenance and save content-addressed distribution inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl --retry 3 -fsSL https://github.com/2b-zipper/Knot/releases/download/v3.3.1/Knot-v3.3.1.apk -o original.apk
-          echo 'e625a6f7888f0251389b381b6294d1cb9379f0b9d8ee6966db57b82dee00b899  original.apk'|sha256sum -c -
-          unzip -q original.apk 'classes*.dex' -d dex
-          for d in dex/*.dex; do
-            "$ANDROID_HOME/build-tools/37.0.0/dexdump" -d "$d" | awk '
-              /Class descriptor/ {c=$NF}
-              /name *: / {m=$NF}
-              c ~ /knot\/SettingsStore;/ && /\|[0-9a-f]+:/ && m ~ /formatTime|parseTimeSafe|readMessage|writeMessage|readStringTable|writeStringTable/ { print m,substr($0,index($0,"|")+1) }'
+          set -euo pipefail
+          cd dist
+          python3 - <<'PY'
+          import hashlib,pathlib,json,zipfile
+          P=pathlib.Path
+          data=json.loads(P('proof.json').read_bytes())
+          assert data['version']=='1.0.594' and data['base']=='1.0.593'
+          assert data['base_sha256']=='7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440'
+          assert hashlib.sha256(P('source.zip').read_bytes()).hexdigest()==data['source_sha256']
+          assert hashlib.sha256(P('delta.zst').read_bytes()).hexdigest()==data['delta_sha256']
+          with zipfile.ZipFile('source.zip') as z:
+           assert z.testzip() is None
+           print(z.namelist())
+           assert not any(n.endswith(('.apk','.jks','.dex','.keystore','.mpp','.so','.class')) for n in z.namelist())
+          PY
+          cat proof.json manager-changes.tsv badges.md
+          for f in proof.json source.zip delta.zst manager-android-catalog.tsv manager-changes.tsv badges.md;do
+            id=$(python3 -c 'import base64,sys,json;print(json.dumps({"encoding":"base64","content":base64.b64encode(open(sys.argv[1],"rb").read()).decode()}))' "$f" | gh api --method POST "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq .sha)
+            test "$id" = "$(git hash-object "$f")"
+            echo "CHECKED $f $id"
           done
-          curl --retry 3 -fsSL https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.593/Hiro_Morphe_Patches_v1.0.593.mpp -o base.mpp
-          echo '7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440  base.mpp' | sha256sum -c -
-          cp base.mpp base.jar
-          jar tf base.jar | grep -Ei '(Knot.*Read|Receipt|Read.*Knot)' | head -55
-          for cls in $(jar tf base.jar|grep -Ei '(Knot.*Read|Receipt|Read.*Knot).*class$'|sed 's#/#.#g;s/\.class$//');do javap -private -c -cp base.jar "$cls" | grep -E '(static |invoke.*(apply|patch|execute|return|knot/patches))' | head -75;done

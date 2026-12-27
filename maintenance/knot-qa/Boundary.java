@@ -26,6 +26,8 @@ public final class Boundary {
         b.requests();
         b.messages(a);
         b.partial(a);
+        b.persistence();
+        b.preferences(a);
         Log.i("KnotAudit","Boundary seed="+seed+" checks="+b.checked+" mismatches="+b.errors);
         if(b.errors!=0)throw new AssertionError("Boundary "+b.errors);
     }
@@ -140,6 +142,70 @@ public final class Boundary {
         }
         Log.i("KnotAudit","ROUTING combinations="+cases+" errors="+incorrect);
         check(cases==1280&&incorrect==0,"route mismatch");
+    }
+    private static JSONObject binary(JSONObject msg,TimeZone from,TimeZone to)throws Exception{
+        Method out=SettingsStore.class.getDeclaredMethod("writeMessage",java.io.DataOutputStream.class,LinkedHashMap.class,SimpleDateFormat.class,JSONObject.class);
+        Method in=SettingsStore.class.getDeclaredMethod("readMessage",java.io.DataInputStream.class,String[].class,SimpleDateFormat.class);
+        out.setAccessible(true);in.setAccessible(true);
+        SimpleDateFormat f=new SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US);
+        f.setTimeZone(from);
+        LinkedHashMap<String,Integer> table=new LinkedHashMap<>();
+        java.io.ByteArrayOutputStream buf=new java.io.ByteArrayOutputStream();
+        out.invoke(null,new java.io.DataOutputStream(buf),table,f,msg);
+        f.setTimeZone(to);
+        java.io.DataInputStream raw=new java.io.DataInputStream(new java.io.ByteArrayInputStream(buf.toByteArray()));
+        JSONObject restored=(JSONObject)in.invoke(null,raw,table.keySet().toArray(new String[0]),f);
+        if(raw.available()!=0)throw new AssertionError("unused record data");
+        return restored;
+    }
+    void persistence()throws Exception{
+        TimeZone saved=TimeZone.getDefault(),utc=TimeZone.getTimeZone("UTC"),tokyo=TimeZone.getTimeZone("Asia/Tokyo");
+        int exact=0;
+        try{
+            TimeZone.setDefault(utc);
+            for(int i=0;i<24;i++){
+                long at=N+1731L*i+333;
+                JSONObject root=store(1,at);
+                JSONObject messages=root.getJSONObject("c").getJSONObject("peer").getJSONObject("m");
+                JSONObject old=messages.getJSONObject("1").put("sn","sender").put("c","body").put("ct","2027-01-15 08:00:00");
+                JSONObject restored=binary(binary(old,utc,tokyo),tokyo,utc);
+                messages.put("1",restored);
+                check("body".equals(restored.optString("c"))&&"sender".equals(restored.optString("sn")),"preserve message");
+                if(first(root).optLong("tMs")==at&&ReceiptRetention.prune(root,at+W-1).next==at+W&&ReceiptRetention.prune(root,at+W).changed)exact++;
+            }
+            Log.i("KnotAudit","BINARY exact="+exact+"/24");
+            check(exact==24,"binary timestamp");
+        }finally{TimeZone.setDefault(saved);}
+    }
+    void preferences(Activity a){
+        SharedPreferences p=a.getSharedPreferences("route_probe",0);
+        int faults=0;
+        try {
+            for(String field:new String[]{"tx","rx","noiseMode","clarity","echo","metrics","preset","strength","txFlags","rxFlags","peer"}){
+                SharedPreferences.Editor e=p.edit().clear().putInt("speaker.tx",5).putInt("wired.tx",2).putInt("wired.rx",-2)
+                  .putInt("wired.preset",0).putBoolean("wired.echo",true);
+                if(field.equals("noiseMode"))e.putInt("wired."+field,1);
+                else e.putString(field.equals("peer")?"peer."+CallProfile.digest(A):"wired."+field,"invalid");
+                e.commit();
+                try{
+                    CallProfile v=new CallProfile(p,A);
+                    v.select("speaker","old",true);
+                    v.select("wired","next",false);
+                    if(v.tx!=(field.equals("tx")?0:2)||v.rx!=(field.equals("rx")?0:-2)||v.speaker||v.echo==field.equals("echo"))faults++;
+                    v.save();
+                    v.select("speaker","old",true);
+                    if(v.tx!=5||!v.speaker)faults++;
+                }catch(ClassCastException ex){faults++;}
+            }
+        }finally{p.edit().clear().commit();}
+        Log.i("KnotAudit","AUDIO corrupt=11 problems="+faults);
+        check(faults==0,"route type fallback");
+        try(SQLiteDatabase db=SQLiteDatabase.create(null)){
+            Map<String,DotStore.State> rows=new HashMap<>();
+            DotStore.Snapshot snap=new DotStore.Snapshot(db,null,null,B,p,null);
+            snap.batch(Arrays.asList(A,B),N,30,rows);
+            check(!rows.containsKey(A)&&rows.containsKey(B),"missing contacts incomplete");
+        }
     }
     void partial(Activity a) {
         final Set<String> ids=new HashSet<>(Arrays.asList(A,B));
