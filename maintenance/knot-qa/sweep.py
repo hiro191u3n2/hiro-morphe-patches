@@ -31,7 +31,11 @@ def test(pkg,apk,indices):
   print('VERIFIED',pkg,num,names,flush=True)
 baseline=links('original.apk')
 print('ORIGINAL unresolved',baseline[:3])
-test('app.zipper.knot','original.apk',list(range(grid+1,21,4))+[[(8,9),(8,17),(9,17),(8,9,17)][grid],[(8,15),(9,15),(15,17),(8,9,15,17)][grid],[(8,9,15),(8,15,17),(9,15,17),(1,8,9,15,17)][grid]])
+import itertools
+changed=[8,9,15,17,19]
+combos=[c for n in range(2,len(changed)+1) for c in itertools.combinations(changed,n)]
+combos.append(tuple([1]+changed))
+test('app.zipper.knot','original.apk',list(range(grid+1,21,4))+combos[grid::4])
 apps=['org.fossify.calendar','org.fossify.gallery','io.github.jd1378.otphelper','com.aurora.store']
 fixtures=["https://github.com/FossifyOrg/Calendar/releases/download/1.12.2/calendar-25-foss-release.apk","2825816d0a972bd85eb289e556221293fadecfd3179a4a2531bde6f89c6f0238","https://github.com/FossifyOrg/Gallery/releases/download/1.14.3/gallery-52-foss-arm64-v8a-release.apk","9fd3e3ba6843825728872cc9e7ca236450fb207c69fe7423b7aeb83dca42da67","https://github.com/jd1378/otphelper/releases/download/v1.20.7/otp-helper--release-1.20.7--universal-55000-signed.apk","456c11810f4134fbacb00514836701b5dced8dc32e19dc87220884ef592b06f0","https://f-droid.org/repo/com.aurora.store_76.apk","fd9c75d90d0f4a7c132b9b4a5a2cf1992a45e03b8d8ff988b7dcfbc0db2c4d11"]
 call('curl','--retry','3','-fsSL',fixtures[2*grid],'-o','fixture.apk')
