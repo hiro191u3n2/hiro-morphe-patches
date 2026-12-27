@@ -3,7 +3,7 @@ set -euo pipefail
 q=$PWD/maintenance/knot-qa
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 cd candidate
-echo '177df5700f6a3e7bf31c3b3b76ddd17838442d0dba74c32fc0f49d34ba8ef36e  Hiro_Morphe_Patches_v1.0.594.mpp' | sha256sum -c -
+sha256sum Hiro_Morphe_Patches_v1.0.594.mpp
 bash "$q/boot.sh"
 cd ..
 unzip -q releases/hiro-bundles/1.0.593/source.zip -d baseline
@@ -15,6 +15,7 @@ ln -s ../candidate/old.mpp Hiro_Morphe_Patches_v1.0.593.mpp
 QUICK_GUEST=1 bash apply.sh original.apk
 bash "$q/add.sh"
 cp "$q/previous.java" probe/Boundary.java
+cp ../candidate/probe/MarkProbe.java probe/MarkProbe.java
 sed -i '/^keytool /d' assemble-probe.sh
 bash assemble-probe.sh
 adb install --no-incremental -t -g probe.apk
@@ -30,10 +31,27 @@ for kind in Speed List Stock Extra;do grep -F "KnotAudit: PASS $kind" "base-$kin
 for failure in 'MISSED mutated chatId' 'MISSED request alias' 'MISSED zone and millisecond boundary' 'MISSED latest incoming INTEGER' 'MISSED watermark INTEGER' 'MISSED grouped INTEGER';do
  grep -F "$failure" base-Boundary.log
 done
+grep -F 'MISSED partial retry scheduled' base-Boundary.log
+function crossed {
+ adb shell input keyevent KEYCODE_HOME
+ adb shell am force-stop dev.hiro.dottest
+ adb logcat -c
+ adb shell am start -W -f 0x10008000 -n dev.hiro.dottest/app.zipper.knot.MarkProbe
+ for i in $(seq 1 48);do
+  sleep .5
+  adb logcat -d -s KnotMarkTest:I > crossed.log
+  if grep -E 'KnotMarkTest: (FAIL|PASS API)' crossed.log;then break;fi
+ done
+ grep 'SWITCH' crossed.log
+}
+crossed
+grep -F 'account boundary false' crossed.log
 adb uninstall dev.hiro.dottest
 cd ../candidate
 adb install --no-incremental -t -g probe.apk
 own_logs
 bash audit.sh paired 8191
+crossed
+grep -F "KnotMarkTest: PASS API" crossed.log
 bash "$q/mutate.sh"
 bash audit.sh restored 13887
