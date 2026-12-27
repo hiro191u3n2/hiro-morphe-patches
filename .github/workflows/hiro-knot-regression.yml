@@ -1,29 +1,45 @@
-name: Independent Android 17 run for the staged bytes
+name: Read back public release channels
 on:
   push:
     branches: [qa/knot-performance-597-20261227]
-    paths: ['maintenance/knot-qa/**', '.github/workflows/hiro-knot-regression.yml']
+    paths: ['.github/workflows/hiro-knot-regression.yml']
 permissions:
   contents: read
 jobs:
-  classic:
+  verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 6
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            releases/hiro-bundles/1.0.596
-            maintenance/knot-qa
-            maintenance/publication
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - name: Build beta patch and verify Kotlin and Java references
-        run: bash maintenance/knot-qa/candidate.sh
-      - name: Check the staged digest before paired verification
-        run: echo 'b1caec27caaa32bce71545d3de1ddf5db360dc2c3937b40ac01cebb57d7e511f  candidate/Hiro_Morphe_Patches_v1.0.597.mpp' | sha256sum --check -
-      - name: Compare two versions in alternating order on one guest and retest 3.3.1
-        run: timeout 12m bash maintenance/knot-qa/paired.sh
+      - name: Verify the actual stable and development feeds, version history and download
+        run: |
+          set -euo pipefail
+          for b in main dev;do
+            for p in patches-bundle.json CHANGELOG.md;do
+             curl --max-time 60 -fsSL --retry 3 "https://raw.githubusercontent.com/hiro191u3n2/hiro-morphe-patches/$b/$p?readback=$GITHUB_RUN_ID" -o "$b-$p"
+            done
+          done
+          cmp main-CHANGELOG.md dev-CHANGELOG.md
+          cmp main-patches-bundle.json dev-patches-bundle.json
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          bundle=json.loads(Path("main-patches-bundle.json").read_bytes())
+          assert bundle['version']=='1.0.597'
+          assert bundle['download_url']=='https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.597/Hiro_Morphe_Patches_v1.0.597.mpp'
+          hdr=Path("main-CHANGELOG.md").read_text().split('# [1.0.596]')[0]
+          assert hdr.startswith('# [1.0.597]') and hdr.count('* `')==3
+          print("LIVE",bundle['version'],bundle['download_url'])
+          print(hdr)
+          PY
+          curl --max-time 60 -fsSL --retry 3 'https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.597/Hiro_Morphe_Patches_v1.0.597.mpp' -o delivered.mpp
+          echo 'b1caec27caaa32bce71545d3de1ddf5db360dc2c3937b40ac01cebb57d7e511f  delivered.mpp' | sha256sum -c -
+      - name: Read back fixed site status
+        run: |
+          python3 - <<'PY'
+          import urllib.request,json
+          for path in ('source','patches-bundle.json','CHANGELOG.md'):
+           try:
+            b=urllib.request.urlopen('https://hiro-morphe-patches.otoha10.chatgpt.site/'+path,timeout=15).read()
+            print("FIXED",path,json.loads(b)['version'] if path.endswith('json') or path=='source' else b.splitlines()[0].decode()[:100])
+           except Exception as e:print("FIXED ERROR",path,e)
+          PY
