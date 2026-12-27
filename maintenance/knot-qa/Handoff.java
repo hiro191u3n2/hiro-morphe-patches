@@ -21,7 +21,7 @@ public final class Handoff {
         Field f=type.getDeclaredField(name);f.setAccessible(true);return f;
     }
     public static void run(Activity a,int seed)throws Exception{
-        Handoff h=new Handoff();h.rows(a,seed);h.retry(a);h.cancel(a);h.identity(a);h.corruptMarks(a);h.presets(a);h.touch(a);h.retries(a);
+        Handoff h=new Handoff();h.rows(a,seed);h.retry(a);h.cancel(a);h.identity(a);h.corruptMarks(a);h.presets(a);h.touch(a);h.retries(a);h.secondWindow(a);h.sources(a);h.delivery(a);
         Log.i("KnotAudit","HANDOFF seed="+seed+" checks="+h.checks+" failed="+h.errors);
         if(h.errors!=0)throw new AssertionError("HANDOFF "+h.errors);
     }
@@ -34,6 +34,64 @@ public final class Handoff {
     void focus(Activity a){ChatDots.live=ContactMarks.live=true;DotRows.foreground(a,true);MarkRows.foreground(a,true);}
     void sleep(){ChatDots.live=ContactMarks.live=false;DotRows.background();MarkRows.background();}
     void place(String id,Coord pos){MarkRows.placed(id,pos);DotRows.placed(id,pos);}
+    void secondWindow(Activity a){
+        for(String replacement:new String[]{"",B}){
+            Coord c=new Coord(a);
+            focus(a);place(A,c);sleep();
+            View other=new View(a);
+            ChatDots.live=ContactMarks.live=true;
+            DotRows.root=new java.lang.ref.WeakReference<>(other);
+            MarkRows.root=new java.lang.ref.WeakReference<>(other);
+            place(replacement,c);
+            check(DotRows.modern.isEmpty()&&MarkRows.modern.isEmpty(),"second window isolation");
+            sleep();focus(a);
+            Set<String> expected=replacement.isEmpty()?Collections.emptySet():Collections.singleton(B);
+            check(expected.equals(DotRows.modern.keySet()),"second window dot");
+            check(expected.equals(MarkRows.modern.keySet()),"second window mark");
+            sleep();DotRows.saved.clear();MarkRows.saved.clear();
+        }
+    }
+    void sources(Activity a)throws Exception {
+        check(CalendarHint.direction("[\"HIDE\"][\"SHOW\"]")==0
+            &&CalendarHint.direction("{\"change\":\"HIDE\"}bad")==0,"trailing event");
+        check(CalendarHint.direction("\n {\"change\":\"SHOW\"}  ")==-1,"clean event");
+        SharedPreferences p=a.getSharedPreferences("restart-stale",0);
+        p.edit().clear().commit();MarkState.select(p,A);
+        check(!p.contains("await_premium"),"first snapshot");
+        MarkState.select(p,B);
+        p.edit().putLong(C,901L).commit();
+        Method clean=MarkState.class.getDeclaredMethod("clearSaved",SharedPreferences.class);
+        clean.setAccessible(true);clean.invoke(null,p);
+        MarkState.select(p,B);
+        check(p.getBoolean("await_premium",false)&&!p.contains(C)&&B.equals(p.getString("account","")),"restart fence");
+        p.edit().clear().commit();
+        for(String type:new String[]{"INTEGER","TEXT","BLOB"}){
+            try(SQLiteDatabase db=SQLiteDatabase.create(null)){
+                db.execSQL("CREATE TABLE contacts(mid TEXT PRIMARY KEY, is_bot "+type+", contact_type "+type+")");
+                db.execSQL("INSERT INTO contacts VALUES(?, '0','1'),(?,NULL,'8')",new Object[]{A,B});
+                DotStore.Snapshot s=new DotStore.Snapshot(db,db,null,C,p,null);
+                check(s.person(A),"contact personal "+type);
+                check(!s.person(B),"contact official "+type);
+                db.execSQL("UPDATE contacts SET is_bot='1' WHERE mid=?",new Object[]{A});
+                check(!s.person(A),"contact bot "+type);
+            }
+        }
+    }
+    void delivery(Activity a)throws Exception {
+        Method send;
+        try{send=DotStore.class.getDeclaredMethod("deliver",Map.class,int.class,String.class);}
+        catch(NoSuchMethodException legacy){send=DotRows.class.getDeclaredMethod("accept",Map.class,int.class,String.class);}
+        send.setAccessible(true);ChatDots.live=true;
+        DotRows.root=new java.lang.ref.WeakReference<>(a.getWindow().getDecorView());
+        DotProbe.set(LineDBUtils.class,"cachedMyMid",C);
+        DotRows.owner=B; DotRows.running=true; DotRows.fetching=Collections.singleton(A);
+        send.invoke(null,Collections.singletonMap(A,DotStore.NEW),DotRows.generation,B);
+        check(!DotRows.states.containsKey(A)&&!DotRows.running&&DotRows.pending!=0,"stale UI delivery");
+        DotRows.running=true;DotRows.fetching=Collections.singleton(A);
+        send.invoke(null,Collections.singletonMap(A,DotStore.NEW),DotRows.generation,C);
+        check(DotRows.states.get(A)==DotStore.NEW,"current UI delivery");
+        DotRows.background();ChatDots.live=false;
+    }
     void rows(Activity a,int seed)throws Exception{
         ContactMarks.app=ChatDots.app=a.getApplication();
         ContactMarks.hint=Main.options.find("hiro_contact_hint");ContactMarks.hint.enabled=true;
@@ -134,7 +192,9 @@ public final class Handoff {
         Handler main=CallAudioSession.MAIN;
         try{
             s.profile.select("speaker","speaker",true);
+            s.profile.tx=-7;s.profile.save();s.profile.tx=4;s.profile.previewVolume();
             s.refresh();
+            check(a.getSharedPreferences("knot_call_audio_v1",0).getInt("speaker.tx",99)==4,"interrupted volume");
             Runnable next=null;
             try{next=(Runnable)field(CallAudioSession.class,"retryRoute").get(s);}
             catch(NoSuchFieldException unsupported){}
@@ -217,6 +277,14 @@ public final class Handoff {
         MotionEvent e=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,64,0);
         try{v.onTouchEvent(e);}finally{e.recycle();}
     }
+    View findAir(View v) {
+        if(v instanceof Switch && String.valueOf(v.getContentDescription()).contains("高音域の推定補完"))return v;
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++){View b=findAir(g.getChildAt(i));if(b!=null)return b;}
+        }
+        return null;
+    }
     void touch(Activity a)throws Exception{
         SharedPreferences p=a.getSharedPreferences("knot_call_audio_v1",0);
         p.edit().clear().putInt("bt.tx",-8).putInt("speaker.tx",0).commit();
@@ -238,6 +306,25 @@ public final class Handoff {
             check(q.tx!=-8&&p.getInt("bt.tx",99)==q.tx,"new drag");
             Constructor<VoiceEndpoint> ec=VoiceEndpoint.class.getDeclaredConstructor(Object.class,int.class,int.class);ec.setAccessible(true);
             VoiceEndpoint ep=ec.newInstance(new Object(),48000,1);s.playback=ep;
+            View air=findAir((View)field(panel.getClass(),"body").get(panel));
+            Method draw=panel.getClass().getDeclaredMethod("render");draw.setAccessible(true);
+            VoiceEndpoint low=ec.newInstance(new Object(),8000,1),cut=ec.newInstance(new Object(),16000,1);
+            for(VoiceEndpoint part:new VoiceEndpoint[]{low,cut,ep,null}){
+                s.playback=part;draw.invoke(panel);
+                check(air!=null&&air.isEnabled()==(part!=low),"air threshold");
+            }
+            List<?> tasks=(List<?>)field(panel.getClass(),"bindOptions").get(panel);
+            // Keep all View access on the UI thread; only change the volatile endpoint off it.
+            java.util.concurrent.atomic.AtomicBoolean spin=new java.util.concurrent.atomic.AtomicBoolean(true);
+            Thread writer=new Thread(()->{while(spin.get()){s.playback=low;s.playback=null;}});
+            writer.start();
+            boolean safe=true;
+            try{
+                for(int i=0;i<1500;i++)for(Object action:tasks)((Runnable)action).run();
+            }catch(NullPointerException race){safe=false;}
+            finally{spin.set(false);writer.join(2000);s.playback=ep;}
+            check(safe&&!writer.isAlive(),"detach while painting");
+            Log.i("KnotAudit","AUDIO BIND frames=1500 safe="+safe);
             s.updateUi=()->{};q.metrics=true;s.metricsVisibility();
             Method render=panel.getClass().getDeclaredMethod("renderLive");render.setAccessible(true);
             TextView top=(TextView)field(panel.getClass(),"status").get(panel);

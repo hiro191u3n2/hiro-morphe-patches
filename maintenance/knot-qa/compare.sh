@@ -26,7 +26,7 @@ function own_logs {
 own_logs
 bash audit.sh base 17749
 for kind in Speed List Stock Extra Boundary;do grep -F "KnotAudit: PASS $kind" "base-$kind.log";done
-for issue in "resume dot person" "resume mark group" "swap dots" "swap marks" "await owner" "unmarked idle" "overlap retry" "cancel write" "owner write" "restore mode" "gesture route" "expired status" "closed panel retry" "nonstandard id" "route label" "mark repair" "invalid account isolation";do
+for issue in "resume dot person" "resume mark group" "swap dots" "swap marks" "await owner" "unmarked idle" "overlap retry" "cancel write" "owner write" "restore mode" "gesture route" "expired status" "closed panel retry" "nonstandard id" "route label" "mark repair" "invalid account isolation" "interrupted volume" "second window dot" "second window mark" "restart fence" "trailing event" "contact official TEXT" "stale UI delivery";do
  grep -F "MISSED $issue" base-Handoff.log
 done
 adb uninstall dev.hiro.dottest

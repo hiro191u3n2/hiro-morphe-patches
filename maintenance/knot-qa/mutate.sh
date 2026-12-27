@@ -5,9 +5,17 @@ export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -Xmx1400m"
 mkdir -p saved-dex
 unzip -oq test-unsigned.apk 'classes*.dex' -d saved-dex
 for d in saved-dex/*.dex;do dexdump "$d" | grep 'Class descriptor' > "$d.txt";done
-for variant in expiry visit ordering route retry codec metadata rebind handoff idle late write preset drag ended redial wide label marktype;do
+for variant in expiry visit ordering route retry codec metadata rebind handoff idle late write preset drag ended redial wide label marktype backdot backmark ownerui holdvol notif aircut gate dbtext;do
  suite=Boundary
  case "$variant" in
+    backdot) name=DotRows;part=runtime;why="second window dot";suite=Handoff;;
+    backmark) name=MarkRows;part=runtime;why="second window mark";suite=Handoff;;
+    ownerui) name=DotStore;part=runtime;why="stale UI delivery";suite=Handoff;;
+    holdvol) name=CallAudioSession;part=extra/call_audio;why="interrupted volume";suite=Handoff;;
+    notif) name=CalendarHint;part=runtime;why="trailing event";suite=Handoff;;
+    aircut) name=CallAudioPanel;part=extra/call_audio;why="air threshold";suite=Handoff;;
+    gate) name=MarkState;part=runtime;why="restart fence";suite=Handoff;;
+    dbtext) name=DotStore;part=runtime;why="contact official TEXT";suite=Handoff;;
     rebind) name=ChatRows;part=runtime;why="resume dot person";suite=Handoff;;
     handoff) name=MarkRows;part=runtime;why="await owner";suite=Handoff;;
     idle) name=MarkRows;part=runtime;why="unmarked idle";suite=Handoff;;
@@ -49,6 +57,14 @@ changes['redial']=('if(alive&&!retryPending){','if(alive&&!retryPending&&retryDe
 changes['wide']=("id.charAt(i)>127||Character.digit","Character.digit")
 changes['label']=("if(name!=null&&!name.isEmpty())routeName=name;","if(name==null)routeName=name;")
 changes['marktype']=("long prior=savedTime(p,mid);","long prior=p.getLong(mid,0);")
+changes['backdot']=('if(!saved.isEmpty()&&ChatRows.rebindPaused','if(!ChatDots.live&&!saved.isEmpty()&&ChatRows.rebindPaused')
+changes['backmark']=('if(!saved.isEmpty()&&ChatRows.rebindPaused','if(!ContactMarks.live&&!saved.isEmpty()&&ChatRows.rebindPaused')
+changes['ownerui']=('if(!account.equals(current)){','if(false){')
+changes['holdvol']=('profile.finishVolume();\n            routeUnknown=true;', 'routeUnknown=true;')
+changes['notif']=('if(input.more())return 0;', '')
+changes['aircut']=('input.sampleRate>=16000','input.sampleRate>16000')
+changes['gate']=('if(switched)e.putBoolean','if(false)e.putBoolean')
+changes['dbtext']=('CAST(COALESCE(contact_type,0) AS NUMERIC)','COALESCE(contact_type,0)')
 a,b=changes[v]
 t=Path(src).read_text()
 assert t.count(a)==1

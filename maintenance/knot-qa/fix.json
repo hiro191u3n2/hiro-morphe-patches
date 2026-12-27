@@ -1,318 +1,388 @@
 {
- "runtime/app/zipper/knot/ChatRows.java": [
-  [
-   "    static void dispatch(){",
-   "    // A recycled layout may change contact while its original window is paused.\n    // Only touch the snapshot owning that exact object. Never retain a view strongly.\n    static boolean rebindPaused(Map<View,Map<String,WeakReference<Object>>> windows,\n                                String id,Object coords){\n        if(windows.isEmpty())return false;\n        for(Map<String,WeakReference<Object>> rows:windows.values()){\n            boolean match=false;\n            for(Iterator<Map.Entry<String,WeakReference<Object>>> it=rows.entrySet().iterator();it.hasNext();){\n                Object value=it.next().getValue().get();\n                if(value==null)it.remove();\n                else if(value==coords){it.remove();match=true;}\n            }\n            if(match){\n                if(direct(id))rows.put(id,new WeakReference<>(coords));\n                return true;\n            }\n        }\n        return false;\n    }\n    static void dispatch(){dispatch(false);}\n    private static void dispatch(boolean layout){"
+  "runtime/app/zipper/knot/ChatRows.java": [
+    [
+      "    static void dispatch(){",
+      "    // A recycled layout may change contact while its original window is paused.\n    // Only touch the snapshot owning that exact object. Never retain a view strongly.\n    static boolean rebindPaused(Map<View,Map<String,WeakReference<Object>>> windows,\n                                String id,Object coords){\n        if(windows.isEmpty())return false;\n        for(Map<String,WeakReference<Object>> rows:windows.values()){\n            boolean match=false;\n            for(Iterator<Map.Entry<String,WeakReference<Object>>> it=rows.entrySet().iterator();it.hasNext();){\n                Object value=it.next().getValue().get();\n                if(value==null)it.remove();\n                else if(value==coords){it.remove();match=true;}\n            }\n            if(match){\n                if(direct(id))rows.put(id,new WeakReference<>(coords));\n                return true;\n            }\n        }\n        return false;\n    }\n    static void dispatch(){dispatch(false);}\n    private static void dispatch(boolean layout){"
+    ],
+    [
+      "wake=ChatRows::dispatch;",
+      "wake=()->dispatch(true);"
+    ],
+    [
+      "if(layers[i]!=null&&host(i)!=null)",
+      "if((wanted[i]||(layout&&dormant[i]))&&layers[i]!=null&&host(i)!=null)"
+    ],
+    [
+      "    static boolean rebindPaused(Map<View,Map<String,WeakReference<Object>>> windows,\n                                String id,Object coords){\n        if(windows.isEmpty())return false;\n        for(Map<String,WeakReference<Object>> rows:windows.values()){\n            boolean match=false;\n            for(Iterator<Map.Entry<String,WeakReference<Object>>> it=rows.entrySet().iterator();it.hasNext();){\n                Object value=it.next().getValue().get();\n                if(value==null)it.remove();\n                else if(value==coords){it.remove();match=true;}\n            }\n            if(match){\n                if(direct(id))rows.put(id,new WeakReference<>(coords));\n                return true;\n            }\n        }\n        return false;\n    }\n",
+      "    static boolean rebindPaused(Map<View,Map<WeakReference<Object>,String>> windows,\n                                String id,Object coords){\n        if(windows.isEmpty())return false;\n        for(Map<WeakReference<Object>,String> rows:windows.values()){\n            for(Iterator<WeakReference<Object>> it=rows.keySet().iterator();it.hasNext();){\n                WeakReference<Object> ref=it.next();\n                Object value=ref.get();\n                if(value==null)it.remove();\n                else if(value==coords){\n                    it.remove();\n                    rows.put(ref,direct(id)?id:null);\n                    return true;\n                }\n            }\n        }\n        return false;\n    }\n"
+    ],
+    [
+      "if(Character.digit(id.charAt(i),16)<0)",
+      "if(id.charAt(i)>127||Character.digit(id.charAt(i),16)<0)"
+    ]
   ],
-  [
-   "wake=ChatRows::dispatch;",
-   "wake=()->dispatch(true);"
+  "runtime/app/zipper/knot/DotRows.java": [
+    [
+      "if(!ChatDots.live||coords==null)return;",
+      "if(coords==null)return;\n        if(!ChatDots.live||root.get()==null){\n            ChatRows.rebindPaused(saved,mid,coords);\n            return;\n        }"
+    ],
+    [
+      "    static final Runnable recheck=()->{\n        if(weakRootActive()&&!initialComplete&&!running&&pending==0)request(80);",
+      "    static boolean retryDue;\n    static final Runnable recheck=()->{\n        if(!weakRootActive()||initialComplete)return;\n        if(running){retryDue=true;return;}\n        request(80);"
+    ],
+    [
+      "initialComplete=retried=false;",
+      "initialComplete=retried=retryDue=false;"
+    ],
+    [
+      "        if(!Objects.equals(account,owner)){",
+      "        if(retryDue){\n            retryDue=false;\n            if(!complete){full=dirty=true;changed.clear();}\n        }\n        if(!Objects.equals(account,owner)){"
+    ],
+    [
+      "WeakHashMap<View,Map<String,WeakReference<Object>>> saved",
+      "WeakHashMap<View,Map<WeakReference<Object>,String>> saved"
+    ],
+    [
+      "        Map<String,WeakReference<Object>> prior=saved.remove(decor);\n        if(prior!=null)for(Map.Entry<String,WeakReference<Object>> e:prior.entrySet()){\n            Object coords=e.getValue().get();\n            if(coords!=null)placed(e.getKey(),coords);\n        }",
+      "        Map<WeakReference<Object>,String> prior=saved.remove(decor);\n        if(prior!=null)for(Map.Entry<WeakReference<Object>,String> e:prior.entrySet()){\n            Object coords=e.getKey().get();\n            if(coords!=null&&e.getValue()!=null)placed(e.getValue(),coords);\n        }"
+    ],
+    [
+      "Map<String,WeakReference<Object>> snapshot=new HashMap<>();\n            for(Mark m:modern.values())snapshot.put(m.mid,m.coord);",
+      "Map<WeakReference<Object>,String> snapshot=new LinkedHashMap<>();\n            for(Mark m:modern.values())snapshot.put(m.coord,m.mid);"
+    ],
+    [
+      "        if(!ChatDots.live||root.get()==null){\n            ChatRows.rebindPaused(saved,mid,coords);\n            return;\n        }\n",
+      "        // A background layout can finish binding while a second window is visible.\n        if(!saved.isEmpty()&&ChatRows.rebindPaused(saved,mid,coords))return;\n        if(!ChatDots.live||root.get()==null)return;\n"
+    ]
   ],
-  [
-   "if(layers[i]!=null&&host(i)!=null)",
-   "if((wanted[i]||(layout&&dormant[i]))&&layers[i]!=null&&host(i)!=null)"
+  "runtime/app/zipper/knot/MarkRows.java": [
+    [
+      "if(!ContactMarks.live||coords==null)return;",
+      "if(coords==null)return;\n        if(!ContactMarks.live||root.get()==null){\n            ChatRows.rebindPaused(saved,mid,coords);\n            return;\n        }"
+    ],
+    [
+      "    static void foreground(Activity a,boolean show){\n        background();",
+      "    private static boolean awaiting;\n    private static volatile int visit;\n    static int visit(){return visit;}\n    static void ready(int token){\n        if(token!=visit||!awaiting||!ContactMarks.live)return;\n        awaiting=false;\n        render();\n    }\n    static void foreground(Activity a,boolean show){foreground(a,show,false);}\n    static void foreground(Activity a,boolean show,boolean verify){\n        background();\n        awaiting=show&&verify;"
+    ],
+    [
+      "    static void background(){",
+      "    static void background(){\n        visit++;awaiting=false;"
+    ],
+    [
+      "m.paint(MarkState.kind(m.mid));",
+      "m.paint(awaiting?0:MarkState.kind(m.mid));"
+    ],
+    [
+      "        for(Iterator<Mark> it=modern.values().iterator();it.hasNext();){\n            Mark m=it.next();if(!placeModern(m,v)){m.hide();byCoord.forget(m);it.remove();}\n        }\n        boolean shown=false,hidden=false;",
+      "        boolean shown=false,hidden=false;\n        for(Iterator<Mark> it=modern.values().iterator();it.hasNext();){\n            Mark m=it.next();\n            if(!placeModern(m,v)){m.hide();byCoord.forget(m);it.remove();}\n            else if(m.color!=0)shown=true;\n            else hidden=true;\n        }"
+    ],
+    [
+      "            if(visibility==1){m.hide();return true;}\n\n            paint(m);",
+      "            paint(m);\n            if(visibility==1){m.hide();return true;}"
+    ],
+    [
+      "shown=true;int before=m.color;paint(m);\n                if(m.color==0){m.hide();continue;}",
+      "int before=m.color;paint(m);\n                if(m.color==0){m.hide();continue;}\n                shown=true;"
+    ],
+    [
+      "ChatRows.hidden(1,hidden&&!shown&&modern.isEmpty());\n        ChatRows.need(1,shown||!modern.isEmpty());",
+      "ChatRows.hidden(1,hidden&&!shown);\n        ChatRows.need(1,shown);"
+    ],
+    [
+      "WeakHashMap<View,Map<String,WeakReference<Object>>> saved",
+      "WeakHashMap<View,Map<WeakReference<Object>,String>> saved"
+    ],
+    [
+      "        Map<String,WeakReference<Object>> prior=saved.remove(decor);\n        if(prior!=null)for(Map.Entry<String,WeakReference<Object>> e:prior.entrySet()){\n            Object coords=e.getValue().get();\n            if(coords!=null)placed(e.getKey(),coords);\n        }",
+      "        Map<WeakReference<Object>,String> prior=saved.remove(decor);\n        if(prior!=null)for(Map.Entry<WeakReference<Object>,String> e:prior.entrySet()){\n            Object coords=e.getKey().get();\n            if(coords!=null&&e.getValue()!=null)placed(e.getValue(),coords);\n        }"
+    ],
+    [
+      "Map<String,WeakReference<Object>> snapshot=new HashMap<>();\n            for(Mark m:modern.values())snapshot.put(m.mid,m.coord);",
+      "Map<WeakReference<Object>,String> snapshot=new LinkedHashMap<>();\n            for(Mark m:modern.values())snapshot.put(m.coord,m.mid);"
+    ],
+    [
+      "        if(!ContactMarks.live||root.get()==null){\n            ChatRows.rebindPaused(saved,mid,coords);\n            return;\n        }\n",
+      "        // A background layout can finish binding while a second window is visible.\n        if(!saved.isEmpty()&&ChatRows.rebindPaused(saved,mid,coords))return;\n        if(!ContactMarks.live||root.get()==null)return;\n"
+    ]
   ],
-  [
-   "    static boolean rebindPaused(Map<View,Map<String,WeakReference<Object>>> windows,\n                                String id,Object coords){\n        if(windows.isEmpty())return false;\n        for(Map<String,WeakReference<Object>> rows:windows.values()){\n            boolean match=false;\n            for(Iterator<Map.Entry<String,WeakReference<Object>>> it=rows.entrySet().iterator();it.hasNext();){\n                Object value=it.next().getValue().get();\n                if(value==null)it.remove();\n                else if(value==coords){it.remove();match=true;}\n            }\n            if(match){\n                if(direct(id))rows.put(id,new WeakReference<>(coords));\n                return true;\n            }\n        }\n        return false;\n    }\n",
-   "    static boolean rebindPaused(Map<View,Map<WeakReference<Object>,String>> windows,\n                                String id,Object coords){\n        if(windows.isEmpty())return false;\n        for(Map<WeakReference<Object>,String> rows:windows.values()){\n            for(Iterator<WeakReference<Object>> it=rows.keySet().iterator();it.hasNext();){\n                WeakReference<Object> ref=it.next();\n                Object value=ref.get();\n                if(value==null)it.remove();\n                else if(value==coords){\n                    it.remove();\n                    rows.put(ref,direct(id)?id:null);\n                    return true;\n                }\n            }\n        }\n        return false;\n    }\n"
+  "runtime/app/zipper/knot/DotStore.java": [
+    [
+      "            SharedPreferences.Editor editor=p.edit();\n            for(Map.Entry<String,Long> e:writes.entrySet())editor.putLong(e.getKey(),e.getValue());\n            writes=null;",
+      "            Map<String,Long> batch=writes;\n            writes=null;\n            if(signal!=null){\n                check();\n                if(!account.equals(LineDBUtils.getMyMid()))throw new OperationCanceledException();\n            }\n            SharedPreferences.Editor editor=p.edit();\n            for(Map.Entry<String,Long> e:batch.entrySet())editor.putLong(e.getKey(),e.getValue());\n            check();"
+    ],
+    [
+      "            try(SQLiteDatabase db=open(ChatDots.app,\"naver_line\");\n                SQLiteDatabase contacts=open(ChatDots.app,\"contact\")){\n                String self=LineDBUtils.getMyMid();\n                if(db!=null&&direct(self)){",
+      "            String self=null;\n            try{self=LineDBUtils.getMyMid();}catch(RuntimeException|LinkageError ignored){}\n            try(SQLiteDatabase db=direct(self)?open(ChatDots.app,\"naver_line\"):null;\n                SQLiteDatabase contacts=db==null?null:open(ChatDots.app,\"contact\")){\n                if(db!=null&&self.equals(LineDBUtils.getMyMid())){"
+    ],
+    [
+      "                }\n            }catch(Throwable ignored){}\n            if(signal.isCanceled()||generation",
+      "                    if(!self.equals(LineDBUtils.getMyMid())){map.clear();account=null;}\n                }\n            }catch(Throwable failure){map.clear();account=null;}\n            if(signal.isCanceled()||generation"
+    ],
+    [
+      "\n        if(m==null||m.length()!=33||m.charAt(0)!='u')return false;\n        for(int i=1;i<33;i++)if(Character.digit(m.charAt(i),16)<0)return false;\n        return true;",
+      "\n        return ChatRows.direct(m);"
+    ],
+    [
+      "            ChatDots.main.post(()->DotRows.accept(map,generation,resultOwner));\n        });\n    }",
+      "            ChatDots.main.post(()->deliver(map,generation,resultOwner));\n        });\n    }\n    static void deliver(Map<String,State> result,int token,String account){\n        if(token!=DotRows.generation||!ChatDots.live)return;\n        if(account!=null){\n            String current=null;\n            try{current=LineDBUtils.getMyMid();}catch(RuntimeException|LinkageError ignored){}\n            if(!account.equals(current)){\n                DotRows.accept(Collections.emptyMap(),token,null);\n                if(direct(current)&&DotRows.weakRootActive())DotRows.request(80);\n                return;\n            }\n        }\n        DotRows.accept(result,token,account);\n    }"
+    ],
+    [
+      "predicate.append(\" AND COALESCE(\").append(col).append(\",0)<=0\");",
+      "predicate.append(\" AND (COALESCE(\").append(col).append(\",0)<=0 OR \").append(col).append(\"='0')\");"
+    ],
+    [
+      " AND COALESCE(contact_type,0)<>8",
+      " AND CAST(COALESCE(contact_type,0) AS NUMERIC)<>8"
+    ]
   ],
-  [
-   "if(Character.digit(id.charAt(i),16)<0)",
-   "if(id.charAt(i)>127||Character.digit(id.charAt(i),16)<0)"
+  "runtime/app/zipper/knot/ContactMarks.java": [
+    [
+      "MarkRows.foreground(a,live);",
+      "MarkRows.foreground(a,live,true);"
+    ]
+  ],
+  "runtime/app/zipper/knot/MarkState.java": [
+    [
+      "enqueue(()->{refreshPosted.set(false);bindAccount(true);});",
+      "enqueue(()->{\n            refreshPosted.set(false);\n            int token=MarkRows.visit();\n            boolean valid=false;\n            try{valid=bindAccount(true)&&Objects.equals(owner,sourceAccount());}\n            finally{\n                if(!valid)clearVisible();\n                ContactMarks.main.post(()->MarkRows.ready(token));\n            }\n        });"
+    ],
+    [
+      "\n        if(id==null||id.length()!=33||id.charAt(0)!='u')return false;\n        for(int i=1;i<33;i++)if(Character.digit(id.charAt(i),16)<0)return false;\n        return true;",
+      "\n        return ChatRows.direct(id);"
+    ],
+    [
+      "    private static void clearSaved(SharedPreferences p){\n        String previous=p.getString(\"account\",null);",
+      "    private static String savedAccount(SharedPreferences p){\n        try{return p.getString(\"account\",null);}\n        catch(ClassCastException badOwner){return null;}\n    }\n    private static long savedTime(SharedPreferences p,String mid){\n        // A malformed value is never evidence of a block. Replace only that\n        // entry on the next verified event instead of dropping future events.\n        try{return p.getLong(mid,0);}\n        catch(ClassCastException badTimestamp){return 0L;}\n    }\n    private static void clearSaved(SharedPreferences p){\n        String previous=savedAccount(p);"
+    ],
+    [
+      "            String prior=cache.getString(\"account\",null);\n            if(prior!=null&&!self.equals(prior))",
+      "            String prior=savedAccount(cache);\n            if(cache.contains(\"account\")&&!self.equals(prior))"
+    ],
+    [
+      "if(!self.equals(p.getString(\"account\",null)))",
+      "if(!self.equals(savedAccount(p)))"
+    ],
+    [
+      "mid.equals(p.getString(\"account\",null))",
+      "mid.equals(savedAccount(p))"
+    ],
+    [
+      "long prior=p.getLong(mid,0);",
+      "long prior=savedTime(p,mid);"
+    ],
+    [
+      "Math.max(cache.getLong(mid,0),System.currentTimeMillis())",
+      "Math.max(savedTime(cache,mid),System.currentTimeMillis())"
+    ],
+    [
+      "        if(p.getAll().size()>(previous==null?0:1))p.edit().clear().putString(\"account\",previous).apply();",
+      "        boolean waiting=p.contains(\"await_premium\");\n        if(p.getAll().size()>(previous==null?0:1)+(waiting?1:0)){\n            SharedPreferences.Editor e=p.edit().clear().putString(\"account\",previous);\n            if(waiting)e.putBoolean(\"await_premium\",true);\n            e.apply();\n        }"
+    ],
+    [
+      "if(ContactMarks.premium()&&SettingsStore.isConfigured()&&!hydrated){",
+      "if(ContactMarks.premium()&&SettingsStore.isConfigured()&&!hydrated&&!cache.contains(\"await_premium\")){"
+    ],
+    [
+      "        if(!self.equals(savedAccount(p)))p.edit().clear().putString(\"account\",self).apply();",
+      "        if(self.equals(savedAccount(p)))return;\n        // A shared upstream snapshot may still belong to the previous owner on restart.\n        boolean switched=p.contains(\"account\")||p.contains(\"await_premium\");\n        SharedPreferences.Editor e=p.edit().clear().putString(\"account\",self);\n        if(switched)e.putBoolean(\"await_premium\",true);\n        e.apply();"
+    ],
+    [
+      "            boolean same=hydrated&&lastLocks.equals(next);",
+      "            if(cache.contains(\"await_premium\"))cache.edit().remove(\"await_premium\").apply();\n            boolean same=hydrated&&lastLocks.equals(next);"
+    ],
+    [
+      "    static boolean friend(String mid){",
+      "    private static final String ELIGIBLE=\"CAST(friend_type AS INTEGER)>0 AND (coalesce(blocked_detail_type,0)<=0 OR blocked_detail_type='0')\";\n    static boolean friend(String mid){"
+    ],
+    [
+      "\"SELECT friend_type,blocked_detail_type FROM contacts WHERE mid=? LIMIT 1\",new String[]{mid})){\n            return c.moveToFirst()&&c.getInt(0)>0&&c.getInt(1)<=0;",
+      "\"SELECT 1 FROM contacts WHERE mid=? AND \"+ELIGIBLE+\" LIMIT 1\",new String[]{mid})){\n            return c.moveToFirst();"
+    ],
+    [
+      "\"SELECT mid FROM contacts WHERE friend_type>0 AND coalesce(blocked_detail_type,0)<=0 AND mid IN (\"",
+      "\"SELECT mid FROM contacts WHERE \"+ELIGIBLE+\" AND mid IN (\""
+    ]
+  ],
+  "extra/call_audio/app/zipper/knot/CallProfile.java": [
+    [
+      "private String routeKey;",
+      "private String routeKey;\n    int routeGeneration;"
+    ],
+    [
+      "routeKey=key; routeName=name; speaker=onSpeaker;",
+      "routeGeneration++;\n        routeKey=key; routeName=name; speaker=onSpeaker;"
+    ],
+    [
+      "        txFlags=readInt(key(prefix+\"txFlags\"),0)&TX_MASK;\n        rxFlags=readInt(key(prefix+\"rxFlags\"),0)&RX_MASK;\n        strength=Math.max(1,Math.min(4,readInt(key(prefix+\"strength\"),2)));",
+      "        if(preset==CUSTOM){strength=2;txFlags=rxFlags=0;}\n        else defaults(preset);\n        txFlags=readInt(key(prefix+\"txFlags\"),txFlags)&TX_MASK;\n        rxFlags=readInt(key(prefix+\"rxFlags\"),rxFlags)&RX_MASK;\n        int savedStrength=readInt(key(prefix+\"strength\"),strength);\n        if(savedStrength>=1&&savedStrength<=4)strength=savedStrength;"
+    ],
+    [
+      "        clarity=false;\n        int basic=PEAK",
+      "        clarity=false;\n        defaults(choice);\n    }\n    private void defaults(int choice) {\n        int basic=PEAK"
+    ],
+    [
+      "        if (key.equals(routeKey)) return false;",
+      "        if (key.equals(routeKey)) {\n            // A refreshed device label does not start a new volume gesture.\n            if(name!=null&&!name.isEmpty())routeName=name;\n            return false;\n        }"
+    ],
+    [
+      "    boolean route(AudioManager manager, AudioDeviceInfo actual) {",
+      "    boolean awaitingDevice() {\n        return \"bluetooth\".equals(routeKey)||\"wired\".equals(routeKey);\n    }\n    boolean route(AudioManager manager, AudioDeviceInfo actual) {"
+    ]
+  ],
+  "extra/call_audio/app/zipper/knot/CallAudioPanel.java": [
+    [
+      "                    int db=v-12;",
+      "                    if(session.routeUnknown||(tracking&&dragRoute!=profile.routeGeneration)){\n                        renderVolumes();\n                        return;\n                    }\n                    int db=v-12;"
+    ],
+    [
+      "public void onStartTrackingTouch(SeekBar b){tracking=true;}\n                public void onStopTrackingTouch(SeekBar b){tracking=false;profile.finishVolume();}",
+      "private int dragRoute;\n                public void onStartTrackingTouch(SeekBar b){\n                    tracking=true;\n                    dragRoute=session.routeUnknown?-1:profile.routeGeneration;\n                }\n                public void onStopTrackingTouch(SeekBar b){\n                    tracking=false;\n                    if(dragRoute==profile.routeGeneration)profile.finishVolume();\n                    else renderVolumes();\n                }"
+    ],
+    [
+      "String a=m!=null && m.used?\"送話中\":\"送話待機中\", b=p!=null && p.used?\"受話中\":\"受話待機中\";",
+      "long now=System.nanoTime();\n            String a=m!=null && m.activeAt(now)?\"送話中\":\"送話待機中\", b=p!=null && p.activeAt(now)?\"受話中\":\"受話待機中\";"
+    ],
+    [
+      "m.describe()",
+      "m.describe(now)"
+    ],
+    [
+      "p.describe()",
+      "p.describe(now)"
+    ],
+    [
+      "if(session.playback==null) session.refresh();",
+      "if(session.playback==null||session.routeUnknown) session.refresh();"
+    ],
+    [
+      "route.setText(\"使用中の出力先　\"+profile.routeName);",
+      "route.setText(session.routeUnknown?\"出力先を再確認中\":\"使用中の出力先　\"+profile.routeName);"
+    ],
+    [
+      "if(session.alive){profile.tx=profile.rx=profile.trim=0;",
+      "if(session.alive&&!session.routeUnknown){profile.tx=profile.rx=profile.trim=0;"
+    ],
+    [
+      "if (binding || !session.alive) return;",
+      "if (binding || !session.alive) return;\n            if(session.routeUnknown){render();return;}"
+    ],
+    [
+      "if(binding || !session.alive)return;",
+      "if(binding || !session.alive)return;\n            if(session.routeUnknown){render();return;}"
+    ],
+    [
+      "if (index==(isMode?profile.preset:profile.strength-1)) return;",
+      "if (index==(isMode?profile.preset:profile.strength-1)) return;\n                if(session.routeUnknown){render();return;}"
+    ],
+    [
+      "if (bit==AIR) b.setEnabled(session.playback==null || session.playback.sampleRate>=16000);",
+      "if (bit==AIR) {\n                VoiceEndpoint input=session.playback;\n                b.setEnabled(input==null || input.sampleRate>=16000);\n            }"
+    ],
+    [
+      "if(session.playback==null||session.routeUnknown) session.refresh();",
+      "if(session.needsRoutingRefresh()) session.refresh();"
+    ]
+  ],
+  "extra/call_audio/app/zipper/knot/VoiceEndpoint.java": [
+    [
+      "    private volatile boolean measureTime;",
+      "    private volatile boolean measureTime;\n    volatile boolean watchActivity;"
+    ],
+    [
+      "if (!measureTime || elapsed<0) return;",
+      "if (!measureTime || elapsed<0) {\n            if(watchActivity)lastFrame=System.nanoTime();\n            return;\n        }"
+    ],
+    [
+      "    String describe() {\n        long stamp=lastFrame;\n        boolean live=used && stamp!=0 && System.nanoTime()-stamp<1_500_000_000L;",
+      "    boolean activeAt(long now) {\n        long stamp=lastFrame;\n        return used&&stamp!=0&&now-stamp<1_500_000_000L;\n    }\n    String describe(){return describe(System.nanoTime());}\n    String describe(long now) {\n        boolean live=activeAt(now);"
+    ]
+  ],
+  "extra/call_audio/app/zipper/knot/CallAudioSession.java": [
+    [
+      "    Runnable updateUi;",
+      "    Runnable updateUi;\n    boolean routeUnknown;\n    private final Runnable retryRoute=()->{if(alive&&routeUnknown)refresh();};"
+    ],
+    [
+      "        if(m!=null)m.collectMetrics(show);\n        if(p!=null)p.collectMetrics(show);",
+      "        boolean visible=alive&&updateUi!=null;\n        if(m!=null){m.watchActivity=visible;m.collectMetrics(show);}\n        if(p!=null){p.watchActivity=visible;p.collectMetrics(show);}"
+    ],
+    [
+      "            profile.finishVolume();",
+      "            MAIN.removeCallbacks(retryRoute);\n            profile.finishVolume();"
+    ],
+    [
+      "            routeChanged=profile.route(manager,routed);\n        } catch (RuntimeException ignored) {}",
+      "            routeChanged=profile.route(manager,routed);\n            if(routeUnknown){routeUnknown=false;MAIN.removeCallbacks(retryRoute);}\n        } catch (RuntimeException transientFailure) {\n            if(!routeUnknown){\n                routeUnknown=true;\n                profile.routeGeneration++;\n                MAIN.postDelayed(retryRoute,400);\n            }\n        }"
+    ],
+    [
+      "    private final Runnable retryRoute=()->{if(alive&&routeUnknown)refresh();};",
+      "    private boolean retryPending;\n    private int retryDelay=400;\n    private final Runnable retryRoute=()->{\n        retryPending=false;\n        if(alive&&routeUnknown)refresh();\n    };"
+    ],
+    [
+      "        alive=false;",
+      "        alive=false;\n        MAIN.removeCallbacks(retryRoute);"
+    ],
+    [
+      "if(routeUnknown){routeUnknown=false;MAIN.removeCallbacks(retryRoute);}",
+      "if(routeUnknown){routeUnknown=false;retryPending=false;retryDelay=400;MAIN.removeCallbacks(retryRoute);}"
+    ],
+    [
+      "                MAIN.postDelayed(retryRoute,400);",
+      "            }\n            // Route broadcasts can precede device availability. Keep one\n            // delayed check per active call and back off while unavailable.\n            if(alive&&!retryPending){\n                retryPending=MAIN.postDelayed(retryRoute,retryDelay);\n                retryDelay=Math.min(30000,retryDelay*2);"
+    ],
+    [
+      "    void metricsVisibility() {\n        boolean show=alive && updateUi!=null && profile.metrics;\n        VoiceEndpoint m=mic,p=playback;\n        boolean visible=alive&&updateUi!=null;\n        if(m!=null){m.watchActivity=visible;m.collectMetrics(show);}\n        if(p!=null){p.watchActivity=visible;p.collectMetrics(show);}\n    }\n    void refresh() {\n        VoiceEndpoint p=playback, m=mic;\n        AudioTrack track=p==null ? null : (AudioTrack)p.device;\n        if (track!=observed) {\n            if (observed!=null) try { observed.removeOnRoutingChangedListener(listener); } catch (RuntimeException ignored) {}\n            observed=track;\n            if (track!=null) try { track.addOnRoutingChangedListener(listener,MAIN); } catch (RuntimeException ignored) {}\n        }\n        if (!alive) {\n            MAIN.removeCallbacks(retryRoute);\n            profile.finishVolume();\n            hardwareEcho=false; hardwareNoise=false; ns.release(); aec.release();\n            if (updateUi!=null) updateUi.run();\n            updateUi=null;\n            return;\n        }\n        boolean routeChanged=false;\n        try {\n            AudioDeviceInfo routed=track==null ? null : track.getRoutedDevice();\n            routeChanged=profile.route(manager,routed);\n            if(routeUnknown){routeUnknown=false;retryPending=false;retryDelay=400;MAIN.removeCallbacks(retryRoute);}\n        } catch (RuntimeException transientFailure) {\n            if(!routeUnknown){\n                routeUnknown=true;\n                profile.routeGeneration++;\n            }\n            // Route broadcasts can precede device availability. Keep one\n            // delayed check per active call and back off while unavailable.\n            if(alive&&!retryPending){\n                retryPending=MAIN.postDelayed(retryRoute,retryDelay);\n                retryDelay=Math.min(30000,retryDelay*2);\n            }\n        }\n        if (paused!=profile.bypass) {\n            paused=profile.bypass;\n            routeChanged=true;\n        }\n        int session=0;\n        if (m!=null) try { session=((AudioRecord)m.device).getAudioSessionId(); } catch (RuntimeException ignored) {}\n        CallProfile.NoiseMode mode = profile.tuning.noiseMode;\n        boolean preferNeural = mode == CallProfile.NoiseMode.RNNOISE;\n        boolean useDevice = mode == CallProfile.NoiseMode.DEVICE || (preferNeural && m!=null && !m.supportsNeural());\n        hardwareNoise=ns.configure(session,useDevice);\n        if (m!=null) m.configureNoise(preferNeural,routeChanged,this::schedule);\n        if (p!=null) p.configureNoise((profile.tuning.rxFlags & StudioFlags.RXAI)!=0,routeChanged,this::schedule);\n        hardwareEcho=aec.configure(session,profile.tuning.cancel);\n        metricsVisibility();\n        if (updateUi!=null) updateUi.run();\n    }\n    void changed(){profile.save(); refresh();}\n}\n",
+      "    boolean needsRoutingRefresh() {\n        VoiceEndpoint p=playback;\n        return routeUnknown || p==null || observed==null || observed!=p.device;\n    }\n    void metricsVisibility() {\n        boolean show=alive && updateUi!=null && profile.metrics;\n        VoiceEndpoint m=mic,p=playback;\n        boolean visible=alive&&updateUi!=null;\n        if(m!=null){m.watchActivity=visible;m.collectMetrics(show);}\n        if(p!=null){p.watchActivity=visible;p.collectMetrics(show);}\n    }\n    void refresh() {\n        VoiceEndpoint p=playback, m=mic;\n        AudioTrack track=p==null ? null : (AudioTrack)p.device;\n        if (track!=observed) {\n            if (observed!=null) try { observed.removeOnRoutingChangedListener(listener); } catch (RuntimeException ignored) {}\n            observed=null;\n            if (track!=null) try {\n                track.addOnRoutingChangedListener(listener,MAIN);\n                observed=track;\n            } catch (RuntimeException ignored) {}\n        }\n        if (!alive) {\n            MAIN.removeCallbacks(retryRoute);\n            profile.finishVolume();\n            hardwareEcho=false; hardwareNoise=false; ns.release(); aec.release();\n            if (updateUi!=null) updateUi.run();\n            updateUi=null;\n            return;\n        }\n        boolean routeChanged=false;\n        try {\n            AudioDeviceInfo routed=track==null ? null : track.getRoutedDevice();\n            routeChanged=profile.route(manager,routed);\n            // Legacy group flags do not identify an individual headset.\n            // While waiting for its device ID do not save a gesture to the fallback key.\n            if(profile.awaitingDevice())deferRoute();\n            else if(routeUnknown){routeUnknown=false;retryPending=false;retryDelay=400;MAIN.removeCallbacks(retryRoute);}\n        } catch (RuntimeException transientFailure) {\n            deferRoute();\n        }\n        if (paused!=profile.bypass) {\n            paused=profile.bypass;\n            routeChanged=true;\n        }\n        int session=0;\n        if (m!=null) try { session=((AudioRecord)m.device).getAudioSessionId(); } catch (RuntimeException ignored) {}\n        CallProfile.NoiseMode mode = profile.tuning.noiseMode;\n        boolean preferNeural = mode == CallProfile.NoiseMode.RNNOISE;\n        boolean useDevice = mode == CallProfile.NoiseMode.DEVICE || (preferNeural && m!=null && !m.supportsNeural());\n        hardwareNoise=ns.configure(session,useDevice);\n        if (m!=null) m.configureNoise(preferNeural,routeChanged,this::schedule);\n        if (p!=null) p.configureNoise((profile.tuning.rxFlags & StudioFlags.RXAI)!=0,routeChanged,this::schedule);\n        hardwareEcho=aec.configure(session,profile.tuning.cancel);\n        metricsVisibility();\n        if (updateUi!=null) updateUi.run();\n    }\n    private void deferRoute() {\n        if(!routeUnknown){\n            profile.finishVolume();\n            routeUnknown=true;\n            profile.routeGeneration++;\n        }\n        if(alive&&!retryPending){\n            retryPending=MAIN.postDelayed(retryRoute,retryDelay);\n            retryDelay=Math.min(30000,retryDelay*2);\n        }\n    }\n    void changed(){profile.save(); refresh();}\n}\n"
+    ]
+  ],
+  "pack.py": [
+    [
+      " updates={f.relative_to('out').as_posix(): f.read_bytes() for f in P('out').rglob('*.class')}\n for part in ('chat_dots','room_recipient','read_time','contact_marks','call_audio'):\n  updates['extensions/knot_'+part+'.mpe']=P('runtimeDex',part,'classes.dex').read_bytes()\n assert set(updates)=={'app/hiro/knot/patches/ReceiptCodec.class','app/hiro/knot/patches/ReadTimePatch.class'} | {'extensions/knot_'+part+'.mpe' for part in ('chat_dots','room_recipient','read_time','contact_marks','call_audio')}\n for name,data in updates.items():\n  if name=='app/hiro/knot/patches/ReceiptCodec.class':\n   assert name not in old.namelist() and data.startswith(b'\\xca\\xfe\\xba\\xbe')\n  else:\n   assert data!=old.read(name),name\n",
+      " updates={}\n for part in ('chat_rows','chat_dots','contact_marks','call_audio'):\n  key='extensions/knot_'+part+'.mpe'\n  updates[key]=P('runtimeDex',part,'classes.dex').read_bytes()\n  assert updates[key]!=old.read(key),key\n"
+    ],
+    [
+      "receipt time, dot and recipient fixes.",
+      "list resume, account and call route fixes."
+    ]
+  ],
+  "build.sh": [
+    [
+      "if [[ $part == call_audio ]]; then pattern=CallProfile; fi",
+      "if [[ $part == call_audio ]]; then pattern='CallProfile|CallAudioPanel|CallAudioSession|VoiceEndpoint'; fi"
+    ],
+    [
+      "javac --release 17 -proc:none -g:none -cp morphe.jar -d out host/app/hiro/knot/patches/ReceiptCodec.java\njava --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED host/LinkCodec.java\n",
+      "\n"
+    ]
+  ],
+  "run.sh": [
+    [
+      "get https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.593/Hiro_Morphe_Patches_v1.0.593.mpp old.mpp",
+      "get https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.594/Hiro_Morphe_Patches_v1.0.594.mpp old.mpp"
+    ],
+    [
+      "7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440",
+      "e899dec1de5e5e23155b7e6f890d441ba5f85629d2aa73275646bcdb0cfadc89"
+    ],
+    [
+      "get() { curl -fsSL --retry 3 --retry-delay 1 \"$1\" -o \"$2\"; }",
+      "get() {\n  echo \"Loading $2\"\n  curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 --max-time 120 \"$1\" -o \"$2\"\n}"
+    ]
+  ],
+  "stage.py": [
+    [
+      "base='1.0.593'",
+      "base='1.0.594'"
+    ],
+    [
+      "targets=[\"トークを開いた時に宛先を大きく表示\",\"トークリストに返信・既読・未読のドットを表示\",\"友だち・トークにブロックの推定と検知を表示\",\"既読履歴を5日間保存・受信メッセージに既読時刻を表示\",\"通話の送受話音量・声の補正を調整\"]",
+      "targets=[\"トークリストに返信・既読・未読のドットを表示\",\"友だち・トークにブロックの推定と検知を表示\",\"通話の送受話音量・声の補正を調整\"]"
+    ]
+  ],
+  "runtime/app/zipper/knot/CalendarHint.java": [
+    [
+      "Object x=new JSONTokener(t).nextValue();",
+      "JSONTokener input=new JSONTokener(t);\n            Object x=input.nextValue();\n            if(input.more())return 0;"
+    ]
   ]
- ],
- "runtime/app/zipper/knot/DotRows.java": [
-  [
-   "if(!ChatDots.live||coords==null)return;",
-   "if(coords==null)return;\n        if(!ChatDots.live||root.get()==null){\n            ChatRows.rebindPaused(saved,mid,coords);\n            return;\n        }"
-  ],
-  [
-   "    static final Runnable recheck=()->{\n        if(weakRootActive()&&!initialComplete&&!running&&pending==0)request(80);",
-   "    static boolean retryDue;\n    static final Runnable recheck=()->{\n        if(!weakRootActive()||initialComplete)return;\n        if(running){retryDue=true;return;}\n        request(80);"
-  ],
-  [
-   "initialComplete=retried=false;",
-   "initialComplete=retried=retryDue=false;"
-  ],
-  [
-   "        if(!Objects.equals(account,owner)){",
-   "        if(retryDue){\n            retryDue=false;\n            if(!complete){full=dirty=true;changed.clear();}\n        }\n        if(!Objects.equals(account,owner)){"
-  ],
-  [
-   "WeakHashMap<View,Map<String,WeakReference<Object>>> saved",
-   "WeakHashMap<View,Map<WeakReference<Object>,String>> saved"
-  ],
-  [
-   "        Map<String,WeakReference<Object>> prior=saved.remove(decor);\n        if(prior!=null)for(Map.Entry<String,WeakReference<Object>> e:prior.entrySet()){\n            Object coords=e.getValue().get();\n            if(coords!=null)placed(e.getKey(),coords);\n        }",
-   "        Map<WeakReference<Object>,String> prior=saved.remove(decor);\n        if(prior!=null)for(Map.Entry<WeakReference<Object>,String> e:prior.entrySet()){\n            Object coords=e.getKey().get();\n            if(coords!=null&&e.getValue()!=null)placed(e.getValue(),coords);\n        }"
-  ],
-  [
-   "Map<String,WeakReference<Object>> snapshot=new HashMap<>();\n            for(Mark m:modern.values())snapshot.put(m.mid,m.coord);",
-   "Map<WeakReference<Object>,String> snapshot=new LinkedHashMap<>();\n            for(Mark m:modern.values())snapshot.put(m.coord,m.mid);"
-  ]
- ],
- "runtime/app/zipper/knot/MarkRows.java": [
-  [
-   "if(!ContactMarks.live||coords==null)return;",
-   "if(coords==null)return;\n        if(!ContactMarks.live||root.get()==null){\n            ChatRows.rebindPaused(saved,mid,coords);\n            return;\n        }"
-  ],
-  [
-   "    static void foreground(Activity a,boolean show){\n        background();",
-   "    private static boolean awaiting;\n    private static volatile int visit;\n    static int visit(){return visit;}\n    static void ready(int token){\n        if(token!=visit||!awaiting||!ContactMarks.live)return;\n        awaiting=false;\n        render();\n    }\n    static void foreground(Activity a,boolean show){foreground(a,show,false);}\n    static void foreground(Activity a,boolean show,boolean verify){\n        background();\n        awaiting=show&&verify;"
-  ],
-  [
-   "    static void background(){",
-   "    static void background(){\n        visit++;awaiting=false;"
-  ],
-  [
-   "m.paint(MarkState.kind(m.mid));",
-   "m.paint(awaiting?0:MarkState.kind(m.mid));"
-  ],
-  [
-   "        for(Iterator<Mark> it=modern.values().iterator();it.hasNext();){\n            Mark m=it.next();if(!placeModern(m,v)){m.hide();byCoord.forget(m);it.remove();}\n        }\n        boolean shown=false,hidden=false;",
-   "        boolean shown=false,hidden=false;\n        for(Iterator<Mark> it=modern.values().iterator();it.hasNext();){\n            Mark m=it.next();\n            if(!placeModern(m,v)){m.hide();byCoord.forget(m);it.remove();}\n            else if(m.color!=0)shown=true;\n            else hidden=true;\n        }"
-  ],
-  [
-   "            if(visibility==1){m.hide();return true;}\n\n            paint(m);",
-   "            paint(m);\n            if(visibility==1){m.hide();return true;}"
-  ],
-  [
-   "shown=true;int before=m.color;paint(m);\n                if(m.color==0){m.hide();continue;}",
-   "int before=m.color;paint(m);\n                if(m.color==0){m.hide();continue;}\n                shown=true;"
-  ],
-  [
-   "ChatRows.hidden(1,hidden&&!shown&&modern.isEmpty());\n        ChatRows.need(1,shown||!modern.isEmpty());",
-   "ChatRows.hidden(1,hidden&&!shown);\n        ChatRows.need(1,shown);"
-  ],
-  [
-   "WeakHashMap<View,Map<String,WeakReference<Object>>> saved",
-   "WeakHashMap<View,Map<WeakReference<Object>,String>> saved"
-  ],
-  [
-   "        Map<String,WeakReference<Object>> prior=saved.remove(decor);\n        if(prior!=null)for(Map.Entry<String,WeakReference<Object>> e:prior.entrySet()){\n            Object coords=e.getValue().get();\n            if(coords!=null)placed(e.getKey(),coords);\n        }",
-   "        Map<WeakReference<Object>,String> prior=saved.remove(decor);\n        if(prior!=null)for(Map.Entry<WeakReference<Object>,String> e:prior.entrySet()){\n            Object coords=e.getKey().get();\n            if(coords!=null&&e.getValue()!=null)placed(e.getValue(),coords);\n        }"
-  ],
-  [
-   "Map<String,WeakReference<Object>> snapshot=new HashMap<>();\n            for(Mark m:modern.values())snapshot.put(m.mid,m.coord);",
-   "Map<WeakReference<Object>,String> snapshot=new LinkedHashMap<>();\n            for(Mark m:modern.values())snapshot.put(m.coord,m.mid);"
-  ]
- ],
- "runtime/app/zipper/knot/DotStore.java": [
-  [
-   "            SharedPreferences.Editor editor=p.edit();\n            for(Map.Entry<String,Long> e:writes.entrySet())editor.putLong(e.getKey(),e.getValue());\n            writes=null;",
-   "            Map<String,Long> batch=writes;\n            writes=null;\n            if(signal!=null){\n                check();\n                if(!account.equals(LineDBUtils.getMyMid()))throw new OperationCanceledException();\n            }\n            SharedPreferences.Editor editor=p.edit();\n            for(Map.Entry<String,Long> e:batch.entrySet())editor.putLong(e.getKey(),e.getValue());\n            check();"
-  ],
-  [
-   "            try(SQLiteDatabase db=open(ChatDots.app,\"naver_line\");\n                SQLiteDatabase contacts=open(ChatDots.app,\"contact\")){\n                String self=LineDBUtils.getMyMid();\n                if(db!=null&&direct(self)){",
-   "            String self=null;\n            try{self=LineDBUtils.getMyMid();}catch(RuntimeException|LinkageError ignored){}\n            try(SQLiteDatabase db=direct(self)?open(ChatDots.app,\"naver_line\"):null;\n                SQLiteDatabase contacts=db==null?null:open(ChatDots.app,\"contact\")){\n                if(db!=null&&self.equals(LineDBUtils.getMyMid())){"
-  ],
-  [
-   "                }\n            }catch(Throwable ignored){}\n            if(signal.isCanceled()||generation",
-   "                    if(!self.equals(LineDBUtils.getMyMid())){map.clear();account=null;}\n                }\n            }catch(Throwable failure){map.clear();account=null;}\n            if(signal.isCanceled()||generation"
-  ],
-  [
-   "\n        if(m==null||m.length()!=33||m.charAt(0)!='u')return false;\n        for(int i=1;i<33;i++)if(Character.digit(m.charAt(i),16)<0)return false;\n        return true;",
-   "\n        return ChatRows.direct(m);"
-  ]
- ],
- "runtime/app/zipper/knot/ContactMarks.java": [
-  [
-   "MarkRows.foreground(a,live);",
-   "MarkRows.foreground(a,live,true);"
-  ]
- ],
- "runtime/app/zipper/knot/MarkState.java": [
-  [
-   "enqueue(()->{refreshPosted.set(false);bindAccount(true);});",
-   "enqueue(()->{\n            refreshPosted.set(false);\n            int token=MarkRows.visit();\n            boolean valid=false;\n            try{valid=bindAccount(true)&&Objects.equals(owner,sourceAccount());}\n            finally{\n                if(!valid)clearVisible();\n                ContactMarks.main.post(()->MarkRows.ready(token));\n            }\n        });"
-  ],
-  [
-   "\n        if(id==null||id.length()!=33||id.charAt(0)!='u')return false;\n        for(int i=1;i<33;i++)if(Character.digit(id.charAt(i),16)<0)return false;\n        return true;",
-   "\n        return ChatRows.direct(id);"
-  ],
-  [
-   "    private static void clearSaved(SharedPreferences p){\n        String previous=p.getString(\"account\",null);",
-   "    private static String savedAccount(SharedPreferences p){\n        try{return p.getString(\"account\",null);}\n        catch(ClassCastException badOwner){return null;}\n    }\n    private static long savedTime(SharedPreferences p,String mid){\n        // A malformed value is never evidence of a block. Replace only that\n        // entry on the next verified event instead of dropping future events.\n        try{return p.getLong(mid,0);}\n        catch(ClassCastException badTimestamp){return 0L;}\n    }\n    private static void clearSaved(SharedPreferences p){\n        String previous=savedAccount(p);"
-  ],
-  [
-   "            String prior=cache.getString(\"account\",null);\n            if(prior!=null&&!self.equals(prior))",
-   "            String prior=savedAccount(cache);\n            if(cache.contains(\"account\")&&!self.equals(prior))"
-  ],
-  [
-   "if(!self.equals(p.getString(\"account\",null)))",
-   "if(!self.equals(savedAccount(p)))"
-  ],
-  [
-   "mid.equals(p.getString(\"account\",null))",
-   "mid.equals(savedAccount(p))"
-  ],
-  [
-   "long prior=p.getLong(mid,0);",
-   "long prior=savedTime(p,mid);"
-  ],
-  [
-   "Math.max(cache.getLong(mid,0),System.currentTimeMillis())",
-   "Math.max(savedTime(cache,mid),System.currentTimeMillis())"
-  ]
- ],
- "extra/call_audio/app/zipper/knot/CallProfile.java": [
-  [
-   "private String routeKey;",
-   "private String routeKey;\n    int routeGeneration;"
-  ],
-  [
-   "routeKey=key; routeName=name; speaker=onSpeaker;",
-   "routeGeneration++;\n        routeKey=key; routeName=name; speaker=onSpeaker;"
-  ],
-  [
-   "        txFlags=readInt(key(prefix+\"txFlags\"),0)&TX_MASK;\n        rxFlags=readInt(key(prefix+\"rxFlags\"),0)&RX_MASK;\n        strength=Math.max(1,Math.min(4,readInt(key(prefix+\"strength\"),2)));",
-   "        if(preset==CUSTOM){strength=2;txFlags=rxFlags=0;}\n        else defaults(preset);\n        txFlags=readInt(key(prefix+\"txFlags\"),txFlags)&TX_MASK;\n        rxFlags=readInt(key(prefix+\"rxFlags\"),rxFlags)&RX_MASK;\n        int savedStrength=readInt(key(prefix+\"strength\"),strength);\n        if(savedStrength>=1&&savedStrength<=4)strength=savedStrength;"
-  ],
-  [
-   "        clarity=false;\n        int basic=PEAK",
-   "        clarity=false;\n        defaults(choice);\n    }\n    private void defaults(int choice) {\n        int basic=PEAK"
-  ],
-  [
-   "        if (key.equals(routeKey)) return false;",
-   "        if (key.equals(routeKey)) {\n            // A refreshed device label does not start a new volume gesture.\n            if(name!=null&&!name.isEmpty())routeName=name;\n            return false;\n        }"
-  ]
- ],
- "extra/call_audio/app/zipper/knot/CallAudioPanel.java": [
-  [
-   "                    int db=v-12;",
-   "                    if(session.routeUnknown||(tracking&&dragRoute!=profile.routeGeneration)){\n                        renderVolumes();\n                        return;\n                    }\n                    int db=v-12;"
-  ],
-  [
-   "public void onStartTrackingTouch(SeekBar b){tracking=true;}\n                public void onStopTrackingTouch(SeekBar b){tracking=false;profile.finishVolume();}",
-   "private int dragRoute;\n                public void onStartTrackingTouch(SeekBar b){\n                    tracking=true;\n                    dragRoute=session.routeUnknown?-1:profile.routeGeneration;\n                }\n                public void onStopTrackingTouch(SeekBar b){\n                    tracking=false;\n                    if(dragRoute==profile.routeGeneration)profile.finishVolume();\n                    else renderVolumes();\n                }"
-  ],
-  [
-   "String a=m!=null && m.used?\"送話中\":\"送話待機中\", b=p!=null && p.used?\"受話中\":\"受話待機中\";",
-   "long now=System.nanoTime();\n            String a=m!=null && m.activeAt(now)?\"送話中\":\"送話待機中\", b=p!=null && p.activeAt(now)?\"受話中\":\"受話待機中\";"
-  ],
-  [
-   "m.describe()",
-   "m.describe(now)"
-  ],
-  [
-   "p.describe()",
-   "p.describe(now)"
-  ],
-  [
-   "if(session.playback==null) session.refresh();",
-   "if(session.playback==null||session.routeUnknown) session.refresh();"
-  ],
-  [
-   "route.setText(\"使用中の出力先　\"+profile.routeName);",
-   "route.setText(session.routeUnknown?\"出力先を再確認中\":\"使用中の出力先　\"+profile.routeName);"
-  ],
-  [
-   "if(session.alive){profile.tx=profile.rx=profile.trim=0;",
-   "if(session.alive&&!session.routeUnknown){profile.tx=profile.rx=profile.trim=0;"
-  ],
-  [
-   "if (binding || !session.alive) return;",
-   "if (binding || !session.alive) return;\n            if(session.routeUnknown){render();return;}"
-  ],
-  [
-   "if(binding || !session.alive)return;",
-   "if(binding || !session.alive)return;\n            if(session.routeUnknown){render();return;}"
-  ],
-  [
-   "if (index==(isMode?profile.preset:profile.strength-1)) return;",
-   "if (index==(isMode?profile.preset:profile.strength-1)) return;\n                if(session.routeUnknown){render();return;}"
-  ]
- ],
- "extra/call_audio/app/zipper/knot/VoiceEndpoint.java": [
-  [
-   "    private volatile boolean measureTime;",
-   "    private volatile boolean measureTime;\n    volatile boolean watchActivity;"
-  ],
-  [
-   "if (!measureTime || elapsed<0) return;",
-   "if (!measureTime || elapsed<0) {\n            if(watchActivity)lastFrame=System.nanoTime();\n            return;\n        }"
-  ],
-  [
-   "    String describe() {\n        long stamp=lastFrame;\n        boolean live=used && stamp!=0 && System.nanoTime()-stamp<1_500_000_000L;",
-   "    boolean activeAt(long now) {\n        long stamp=lastFrame;\n        return used&&stamp!=0&&now-stamp<1_500_000_000L;\n    }\n    String describe(){return describe(System.nanoTime());}\n    String describe(long now) {\n        boolean live=activeAt(now);"
-  ]
- ],
- "extra/call_audio/app/zipper/knot/CallAudioSession.java": [
-  [
-   "    Runnable updateUi;",
-   "    Runnable updateUi;\n    boolean routeUnknown;\n    private final Runnable retryRoute=()->{if(alive&&routeUnknown)refresh();};"
-  ],
-  [
-   "        if(m!=null)m.collectMetrics(show);\n        if(p!=null)p.collectMetrics(show);",
-   "        boolean visible=alive&&updateUi!=null;\n        if(m!=null){m.watchActivity=visible;m.collectMetrics(show);}\n        if(p!=null){p.watchActivity=visible;p.collectMetrics(show);}"
-  ],
-  [
-   "            profile.finishVolume();",
-   "            MAIN.removeCallbacks(retryRoute);\n            profile.finishVolume();"
-  ],
-  [
-   "            routeChanged=profile.route(manager,routed);\n        } catch (RuntimeException ignored) {}",
-   "            routeChanged=profile.route(manager,routed);\n            if(routeUnknown){routeUnknown=false;MAIN.removeCallbacks(retryRoute);}\n        } catch (RuntimeException transientFailure) {\n            if(!routeUnknown){\n                routeUnknown=true;\n                profile.routeGeneration++;\n                MAIN.postDelayed(retryRoute,400);\n            }\n        }"
-  ],
-  [
-   "    private final Runnable retryRoute=()->{if(alive&&routeUnknown)refresh();};",
-   "    private boolean retryPending;\n    private int retryDelay=400;\n    private final Runnable retryRoute=()->{\n        retryPending=false;\n        if(alive&&routeUnknown)refresh();\n    };"
-  ],
-  [
-   "        alive=false;",
-   "        alive=false;\n        MAIN.removeCallbacks(retryRoute);"
-  ],
-  [
-   "if(routeUnknown){routeUnknown=false;MAIN.removeCallbacks(retryRoute);}",
-   "if(routeUnknown){routeUnknown=false;retryPending=false;retryDelay=400;MAIN.removeCallbacks(retryRoute);}"
-  ],
-  [
-   "                MAIN.postDelayed(retryRoute,400);",
-   "            }\n            // Route broadcasts can precede device availability. Keep one\n            // delayed check per active call and back off while unavailable.\n            if(alive&&!retryPending){\n                retryPending=MAIN.postDelayed(retryRoute,retryDelay);\n                retryDelay=Math.min(30000,retryDelay*2);"
-  ]
- ],
- "pack.py": [
-  [
-   " updates={f.relative_to('out').as_posix(): f.read_bytes() for f in P('out').rglob('*.class')}\n for part in ('chat_dots','room_recipient','read_time','contact_marks','call_audio'):\n  updates['extensions/knot_'+part+'.mpe']=P('runtimeDex',part,'classes.dex').read_bytes()\n assert set(updates)=={'app/hiro/knot/patches/ReceiptCodec.class','app/hiro/knot/patches/ReadTimePatch.class'} | {'extensions/knot_'+part+'.mpe' for part in ('chat_dots','room_recipient','read_time','contact_marks','call_audio')}\n for name,data in updates.items():\n  if name=='app/hiro/knot/patches/ReceiptCodec.class':\n   assert name not in old.namelist() and data.startswith(b'\\xca\\xfe\\xba\\xbe')\n  else:\n   assert data!=old.read(name),name\n",
-   " updates={}\n for part in ('chat_rows','chat_dots','contact_marks','call_audio'):\n  key='extensions/knot_'+part+'.mpe'\n  updates[key]=P('runtimeDex',part,'classes.dex').read_bytes()\n  assert updates[key]!=old.read(key),key\n"
-  ],
-  [
-   "receipt time, dot and recipient fixes.",
-   "list resume, account and call route fixes."
-  ]
- ],
- "build.sh": [
-  [
-   "if [[ $part == call_audio ]]; then pattern=CallProfile; fi",
-   "if [[ $part == call_audio ]]; then pattern='CallProfile|CallAudioPanel|CallAudioSession|VoiceEndpoint'; fi"
-  ],
-  [
-   "javac --release 17 -proc:none -g:none -cp morphe.jar -d out host/app/hiro/knot/patches/ReceiptCodec.java\njava --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED host/LinkCodec.java\n",
-   "\n"
-  ]
- ],
- "run.sh": [
-  [
-   "get https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.593/Hiro_Morphe_Patches_v1.0.593.mpp old.mpp",
-   "get https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.594/Hiro_Morphe_Patches_v1.0.594.mpp old.mpp"
-  ],
-  [
-   "7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440",
-   "e899dec1de5e5e23155b7e6f890d441ba5f85629d2aa73275646bcdb0cfadc89"
-  ],
-  [
-   "get() { curl -fsSL --retry 3 --retry-delay 1 \"$1\" -o \"$2\"; }",
-   "get() {\n  echo \"Loading $2\"\n  curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 --max-time 120 \"$1\" -o \"$2\"\n}"
-  ]
- ],
- "stage.py": [
-  [
-   "base='1.0.593'",
-   "base='1.0.594'"
-  ],
-  [
-   "targets=[\"トークを開いた時に宛先を大きく表示\",\"トークリストに返信・既読・未読のドットを表示\",\"友だち・トークにブロックの推定と検知を表示\",\"既読履歴を5日間保存・受信メッセージに既読時刻を表示\",\"通話の送受話音量・声の補正を調整\"]",
-   "targets=[\"トークリストに返信・既読・未読のドットを表示\",\"友だち・トークにブロックの推定と検知を表示\",\"通話の送受話音量・声の補正を調整\"]"
-  ]
- ]
 }
