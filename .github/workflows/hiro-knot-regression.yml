@@ -1,4 +1,4 @@
-name: Contact state and session A-B and isolated controls
+name: Android lifecycle retest with mark recovery
 on:
   push:
     branches: [qa/knot-593-regression-20261227]
@@ -23,5 +23,5 @@ jobs:
           java-version: 21
       - name: Rebuild from published sources
         run: bash maintenance/knot-qa/candidate.sh
-      - name: Same guest measurements, isolated controls and restoration
-        run: bash maintenance/knot-qa/compare.sh
+      - name: Run independent seeds across lifecycle and display conditions
+        run: bash maintenance/knot-qa/rounds.sh
