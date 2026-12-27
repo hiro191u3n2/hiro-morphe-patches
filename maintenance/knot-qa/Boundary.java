@@ -25,6 +25,7 @@ public final class Boundary {
         b.cards(a);
         b.requests();
         b.messages(a);
+        b.partial(a);
         Log.i("KnotAudit","Boundary seed="+seed+" checks="+b.checked+" mismatches="+b.errors);
         if(b.errors!=0)throw new AssertionError("Boundary "+b.errors);
     }
@@ -139,6 +140,43 @@ public final class Boundary {
         }
         Log.i("KnotAudit","ROUTING combinations="+cases+" errors="+incorrect);
         check(cases==1280&&incorrect==0,"route mismatch");
+    }
+    void partial(Activity a) {
+        final Set<String> ids=new HashSet<>(Arrays.asList(A,B));
+        DotRows.background();
+        boolean live=ChatDots.live;
+        ChatDots.live=true;
+        DotRows.root=new java.lang.ref.WeakReference<>(a.getWindow().getDecorView());
+        DotRows.observer=new FileObserver(a.getCacheDir().getPath()){public void onEvent(int e,String p){}};
+        try {
+            Map<String,DotStore.State> both=new HashMap<>();
+            both.put(A,DotStore.NEW);both.put(B,DotStore.LATE);
+            String account="u33333333333333333333333333333333";
+            int token=DotRows.generation;
+            DotRows.fetching=ids;
+            DotRows.accept(both,token,account);
+            check(DotRows.initialComplete&&!ChatDots.main.hasCallbacks(DotRows.recheck),"initial read");
+            DotRows.fetching=ids;
+            DotRows.accept(Collections.singletonMap(A,DotStore.NEW),token,account);
+            check(DotRows.states.get(A)==DotStore.NEW&&!DotRows.states.containsKey(B),"partial stale cleared");
+            check(!DotRows.initialComplete&&DotRows.retried&&ChatDots.main.hasCallbacks(DotRows.recheck),"partial retry scheduled");
+            ChatDots.main.removeCallbacks(DotRows.recheck);
+            DotRows.recheck.run();
+            check(DotRows.pending!=0&&DotRows.full,"partial reload");
+            ChatDots.main.removeCallbacks(DotRows.load);DotRows.pending=0;DotRows.full=false;
+            DotRows.fetching=ids;
+            DotRows.accept(Collections.singletonMap(A,DotStore.NEW),token,account);
+            check(!ChatDots.main.hasCallbacks(DotRows.recheck),"no busy retry");
+            DotRows.fetching=ids;
+            DotRows.accept(both,token,account);
+            check(DotRows.initialComplete&&DotRows.states.get(B)==DotStore.LATE,"partial recovered");
+            DotRows.fetching=ids;
+            DotRows.accept(Collections.emptyMap(),token,account);
+            check(ChatDots.main.hasCallbacks(DotRows.recheck),"second outage");
+            DotRows.background();
+            DotRows.accept(both,token,account);
+            check(DotRows.states.isEmpty()&&!ChatDots.main.hasCallbacks(DotRows.recheck),"no background retry");
+        } finally { DotRows.background();ChatDots.live=live; }
     }
     void messages(Activity a){
         SharedPreferences p=a.getSharedPreferences("mixed_synthetic",0);

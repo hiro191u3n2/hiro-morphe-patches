@@ -14,21 +14,56 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            releases/hiro-bundles/1.0.594
+            releases/hiro-bundles/1.0.593
             maintenance/knot-qa
             maintenance/publication
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-      - name: Check target package, name and code using assembled distribution
+      - name: Build distribution from the last published source and test input
+        run: bash maintenance/knot-qa/candidate.sh
+      - name: Offline API 37 tests
+        run: bash maintenance/knot-qa/test.sh
+      - name: Collect only MPP release inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: mpp-distribution
+          path: candidate/outgoing/
+          retention-days: 2
+          if-no-files-found: error
+  archive:
+    runs-on: ubuntu-24.04
+    needs: verify
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mpp-distribution
+          path: dist
+      - name: Verify source provenance and save content-addressed distribution inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          curl --retry 3 -fsSL https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.593/Hiro_Morphe_Patches_v1.0.593.mpp -o base.mpp
-          curl --retry 3 -fsSL https://github.com/MorpheApp/morphe-desktop/releases/download/v2.8.0/morphe-desktop-2.8.0-all.jar -o desktop.jar
-          echo "75553a93e8fe8e12032a0e0ce1129191a8acd6e8198362e43dc2611214e5ead0  desktop.jar" | sha256sum -c -
-          zstd -q -d --long=26 --patch-from=base.mpp releases/hiro-bundles/1.0.594/delta.zst -o patch.mpp
-          echo "177df5700f6a3e7bf31c3b3b76ddd17838442d0dba74c32fc0f49d34ba8ef36e  patch.mpp" | sha256sum -c -
-          unzip -Z1 patch.mpp | grep -E '(QuickSearchRecentsPatch|DiscordSendButtonPatch|AmazonReviewPatch).class'
-          javac -d . maintenance/knot-qa/SelectionGuards.java
-          java -Xverify:all -cp .:desktop.jar:patch.mpp SelectionGuards
+          cd dist
+          python3 - <<'PY'
+          import hashlib,pathlib,json,zipfile
+          P=pathlib.Path
+          data=json.loads(P('proof.json').read_bytes())
+          assert data['version']=='1.0.594' and data['base']=='1.0.593'
+          assert data['base_sha256']=='7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440'
+          assert hashlib.sha256(P('source.zip').read_bytes()).hexdigest()==data['source_sha256']
+          assert hashlib.sha256(P('delta.zst').read_bytes()).hexdigest()==data['delta_sha256']
+          with zipfile.ZipFile('source.zip') as z:
+           assert z.testzip() is None
+           print(z.namelist())
+           assert not any(n.endswith(('.apk','.jks','.dex','.keystore','.mpp','.so','.class')) for n in z.namelist())
+          PY
+          cat proof.json manager-changes.tsv badges.md
+          for f in proof.json source.zip delta.zst manager-android-catalog.tsv manager-changes.tsv badges.md;do
+            id=$(python3 -c 'import base64,sys,json;print(json.dumps({"encoding":"base64","content":base64.b64encode(open(sys.argv[1],"rb").read()).decode()}))' "$f" | gh api --method POST "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq .sha)
+            test "$id" = "$(git hash-object "$f")"
+            echo "CHECKED $f $id"
+          done

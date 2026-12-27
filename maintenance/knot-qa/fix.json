@@ -70,7 +70,7 @@
   "pack.py": [
     [
       " for part in [f.name for f in P('runtimeDex').iterdir() if f.is_dir()]:\n  updates['extensions/knot_'+part+'.mpe']=P('runtimeDex',part,'classes.dex').read_bytes()\n assert set(updates)=={'extensions/knot_'+part+'.mpe' for part in ('chat_rows','chat_dots','contact_marks','room_recipient','efficiency','direct_photo','fixed_talk_order','read_time')}",
-      " for part in ('chat_dots','room_recipient','read_time'):\n  updates['extensions/knot_'+part+'.mpe']=P('runtimeDex',part,'classes.dex').read_bytes()\n assert set(updates)=={'extensions/knot_'+part+'.mpe' for part in ('chat_dots','room_recipient','read_time')}"
+      " for part in ('chat_dots','room_recipient','read_time','contact_marks'):\n  updates['extensions/knot_'+part+'.mpe']=P('runtimeDex',part,'classes.dex').read_bytes()\n assert set(updates)=={'extensions/knot_'+part+'.mpe' for part in ('chat_dots','room_recipient','read_time','contact_marks')}"
     ],
     [
       " for name,value in [('Version',version),('Timestamp',stamp),('Description','Knot 3.3.1 history, list, camera and notification fixes.')]:",
@@ -84,13 +84,35 @@
     ],
     [
       "targets=[\"Knotの設定・検索・通知処理を軽量化\",\"トークの標準カメラで写真撮影を直接開く\",\"トークを開いた時に宛先を大きく表示\",\"トークリストに返信・既読・未読のドットを表示\",\"トークリストの順番を固定\",\"友だち・トークにブロックの推定と検知を表示\",\"既読履歴を5日間保存・受信メッセージに既読時刻を表示\"]",
-      "targets=[\"トークを開いた時に宛先を大きく表示\",\"トークリストに返信・既読・未読のドットを表示\",\"既読履歴を5日間保存・受信メッセージに既読時刻を表示\"]"
+      "targets=[\"トークを開いた時に宛先を大きく表示\",\"トークリストに返信・既読・未読のドットを表示\",\"友だち・トークにブロックの推定と検知を表示\",\"既読履歴を5日間保存・受信メッセージに既読時刻を表示\"]"
     ]
   ],
   "run.sh": [
     [
       "get https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.592/Hiro_Morphe_Patches_v1.0.592.mpp old.mpp\nsha256sum -c <<'EOF'\ne625a6f7888f0251389b381b6294d1cb9379f0b9d8ee6966db57b82dee00b899  original.apk\n4a24ea2dd334b5697bda86acc9d92d7e2d93fbc8db8d1743dfc3885f6089b11c  old.mpp",
       "get https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.593/Hiro_Morphe_Patches_v1.0.593.mpp old.mpp\nsha256sum -c <<'EOF'\ne625a6f7888f0251389b381b6294d1cb9379f0b9d8ee6966db57b82dee00b899  original.apk\n7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440  old.mpp"
+    ]
+  ],
+  "probe/MarkProbe.java": [
+    [
+      "        check(MarkState.friend(A)&&!MarkState.friend(B),\"friend relation\");",
+      "        check(MarkState.friend(A)&&!MarkState.friend(B),\"friend relation\");\n        for(boolean premium:new boolean[]{false,true}){\n            java.util.concurrent.CountDownLatch gate=new java.util.concurrent.CountDownLatch(1);\n            MarkState.enqueue(()->{try{gate.await(5,java.util.concurrent.TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}});\n            try{\n                if(premium) {\n                    MarkState.refreshAccount();\n                    MarkState.receivePremium(new JSONObject().put(A,T+500));\n                } else MarkState.event(A,1,T+500);\n                set(LineDBUtils.class,\"cachedMyMid\",B);\n            }finally{gate.countDown();}\n            settle();\n            int leaked=MarkState.kind(A);\n            boolean persisted=getSharedPreferences(MarkState.CACHE,0).contains(A);\n            Log.i(LOG,\"SWITCH premium=\"+premium+\" marker=\"+leaked+\" written=\"+persisted);\n            check(B.equals(MarkState.owner),\"account switched\");\n            check(leaked==0&&!persisted,\"account boundary \"+premium);\n            set(LineDBUtils.class,\"cachedMyMid\",ME);\n            MarkState.refreshAccount();settle();\n        }"
+    ]
+  ],
+  "runtime/app/zipper/knot/DotRows.java": [
+    [
+      "        if(account==null&&initialComplete){\n            // Re-arm just once for a transient failed DB open after a successful read.\n            initialComplete=false;retried=false;\n        }\n        if(account!=null&&result.keySet().containsAll(fetching)&&observer!=null){",
+      "        boolean complete=account!=null&&observer!=null&&result.keySet().containsAll(fetching);\n        if(!complete&&initialComplete){\n            // A scalar query can fail for only one visible row. Treat the\n            // missing row like a failed open, with one retry per outage.\n            initialComplete=false;retried=false;\n        }\n        if(complete){"
+    ]
+  ],
+  "runtime/app/zipper/knot/MarkState.java": [
+    [
+      "    static void event(String mid,int direction,long time){\n        if(!ContactMarks.normal()||!direct(mid)||direction==0)return;\n        enqueue(()->{\n            if(!bindAccount()||mid.equals(owner)||!ContactMarks.normal())return;",
+      "    private static String sourceAccount(){\n        try{\n            String value=LineDBUtils.getMyMid();\n            return direct(value)?value:null;\n        }catch(RuntimeException|LinkageError unavailable){return null;}\n    }\n    static void event(String mid,int direction,long time){\n        if(!ContactMarks.normal()||!direct(mid)||direction==0)return;\n        String source=sourceAccount();\n        if(source==null)return;\n        enqueue(()->{\n            if(!bindAccount()||!source.equals(owner)||mid.equals(owner)||!ContactMarks.normal())return;"
+    ],
+    [
+      "    static void receivePremium(JSONObject json){\n        Set<String> next=keys(json);\n        enqueue(()->{\n            if(!ContactMarks.premium())return;\n            boolean same=hydrated&&lastLocks.equals(next);\n            hydrated=true;lastLocks=next;\n            String previous=owner;\n            if(!bindAccount()||!owner.equals(previous))return;",
+      "    static void receivePremium(JSONObject json){\n        if(!ContactMarks.premium())return;\n        String source=sourceAccount();\n        if(source==null)return;\n        Set<String> next=keys(json);\n        enqueue(()->{\n            if(!ContactMarks.premium()||!bindAccount()||!source.equals(owner))return;\n            boolean same=hydrated&&lastLocks.equals(next);\n            hydrated=true;lastLocks=next;"
     ]
   ]
 }
