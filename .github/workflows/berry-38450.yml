@@ -1,28 +1,82 @@
-name: Berry Browser compatibility checks
+name: Check Berry release bytes and Manager selections
 on:
   push:
     branches: [qa/berry-38450-20261227]
 permissions:
   contents: read
 jobs:
-  baseline:
+  check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
-      - name: Check the released bundle and the pinned patcher for local compatibility tests
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a4d44083762c1e18d9194b3299bed18db76cd3c
+          persist-credentials: false
+          sparse-checkout: |
+            maintenance/publication
+            releases/hiro-bundles/1.0.598
+      - name: Check stable and dev Manager source files and released bytes
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 'https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.597/Hiro_Morphe_Patches_v1.0.597.mpp' -o old.mpp
-          curl -fsSL --retry 3 https://github.com/MorpheApp/morphe-desktop/releases/download/v2.7.0/morphe-desktop-2.7.0-all.jar -o morphe.jar
-          echo '7d6a28a58bd772f80646f6c4aa3bf5fae7836ded0702705750a5bd5d6144b583  morphe.jar' | sha256sum -c -
-          echo 'b1caec27caaa32bce71545d3de1ddf5db360dc2c3937b40ac01cebb57d7e511f  old.mpp' | sha256sum -c -
-          unzip -p old.mpp META-INF/hiro-publication/manager-catalog.tsv | grep berrybrowser
-          "$JAVA_HOME_21_X64/bin/java" -cp morphe.jar -version
-      - uses: actions/upload-artifact@v4
-        with:
-          name: berry-compatibility-baseline
-          retention-days: 1
-          compression-level: 0
-          path: |
-            morphe.jar
-            old.mpp
+          mkdir -p public
+          for ref in main dev; do
+            for file in CHANGELOG.md patches-bundle.json; do
+              curl -fsSL --retry 2 --max-time 45 "https://raw.githubusercontent.com/hiro191u3n2/hiro-morphe-patches/$ref/$file?verify=$GITHUB_RUN_ID" -o "$ref-$file"
+              cmp "$file" "$ref-$file"
+            done
+          done
+          echo "Stable and development feeds and history agree"
+          curl -fsSL --retry 2 "$(jq -r .download_url patches-bundle.json)" -o actual.mpp
+          echo '7c48aae954baf9f2ed5acb698aad1d3729078f7efeb457a04fd365e715d2158e  actual.mpp' | sha256sum -c -
+      - name: Verify single selections, clones and skipped versions using Manager
+        run: |
+          set -euo pipefail
+          src="https://raw.githubusercontent.com/MorpheApp/morphe-manager/66428e5cb214b9c7490720c65953331ff40b8e7f/app/src/main/java/app/morphe/manager/util"
+          for name in ChangelogParser VersionUtils; do curl -fsSL --retry 2 "$src/$name.kt" -o "$name.kt"; done
+          echo "dcc92d623e0cf9bb2acabfafdf5bfde1f459f7a8e8a8e363699fafe58c6adc11  ChangelogParser.kt" | sha256sum -c -
+          echo "5e4f363ec1285e57d131ded2f3e2ebcac938af5a7ef3e9816f267cc00c6dc3b7  VersionUtils.kt" | sha256sum -c -
+          cat > Test.kt <<'KT'
+          import app.morphe.manager.util.*
+          import java.io.File
+          fun main(){
+            val dir = File("releases/hiro-bundles/1.0.598")
+            val names = File(dir, "manager-android-catalog.tsv").readLines().filter { it.startsWith("jp.ejimax.berrybrowser\t") }.map { it.split('\t').last() }
+            val updates = File(dir, "manager-changes.tsv").readLines().map{it.split('\t').last()}
+            check(names.size == 7 && updates.size == 5)
+            var count=0
+            val stable=ChangelogParser.parse(File("main-CHANGELOG.md").readText())
+            for (dev in listOf(false,true)) {
+              val releases = if (dev) ChangelogParser.parse(File("dev-CHANGELOG.md").readText(), stopAfterFirstStable=true) else stable
+              for(v in listOf("1.0.525","1.0.596","1.0.597","1.0.598")) {
+                val entries=ChangelogParser.entriesSince(releases,v,if (dev) stable else emptyList())
+                for(label in listOf("Berry Browser","ベリーブラウザ","Berry 2")) {
+                  for(pkg in listOf("jp.ejimax.berrybrowser","jp.ejimax.berrybrowser.clone")) {
+                    for(mask in 0..127){
+                      val selection=names.filterIndexed{i,_ -> (mask and (1 shl i))!=0}.toSet()
+                      val subject=ChangelogSubject(setOf(label),selection,pkg)
+                      val got=isNewerVersion(v,"1.0.598") && ChangelogParser.hasChangesFor(entries,v,subject)
+                      val expected=v!="1.0.598" && selection.any{it in updates}
+                      check(got==expected){"$pkg $v $selection $got $expected"}
+                      count++
+                    }
+                  }
+                }
+              }
+            }
+            println("Berry selections and clone checks passed: $count")
+          }
+          KT
+          kotlinc ChangelogParser.kt VersionUtils.kt maintenance/publication/{HostConfig,BuildConfig}.kt Test.kt -include-runtime -d Test.jar
+          java -jar Test.jar
+      - name: Check fixed Site and both historic descriptor paths
+        run: |
+          set -euo pipefail
+          url=https://hiro-morphe-patches.otoha10.chatgpt.site
+          for file in patches-bundle.json source CHANGELOG.md; do
+            curl -fLsS --max-time 30 --retry 2 "$url/$file?readback=$GITHUB_RUN_ID" -o "site-$file"
+          done
+          cmp patches-bundle.json site-source
+          cmp patches-bundle.json site-patches-bundle.json
+          cmp CHANGELOG.md site-CHANGELOG.md
+          echo "Matched both Site descriptor routes and changelog"
