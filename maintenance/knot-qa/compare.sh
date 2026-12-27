@@ -23,7 +23,7 @@ function own_logs {
  local appid
  appid=$(adb shell pm list packages -U dev.hiro.dottest | tr -d '\r' | sed -n 's/^package:dev.hiro.dottest uid://p')
  [[ "$appid" =~ ^[0-9]+$ ]]
- sed -i "s/adb logcat -d /adb logcat --uid=$appid -d /" audit.sh verify-probe.sh
+ sed -i -E "s/adb logcat (--uid=[0-9]+ )?-d /adb logcat --uid=$appid -d /" audit.sh verify-probe.sh
 }
 own_logs
 bash audit.sh base 8191
@@ -54,4 +54,7 @@ bash audit.sh paired 8191
 crossed
 grep -F "KnotMarkTest: PASS API" crossed.log
 bash "$q/mutate.sh"
+own_logs
 bash audit.sh restored 13887
+crossed
+grep -F "KnotMarkTest: PASS API" crossed.log
