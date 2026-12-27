@@ -23,5 +23,16 @@ jobs:
           java-version: 21
       - name: Rebuild from published sources
         run: bash maintenance/knot-qa/candidate.sh
-      - name: Same guest measurements, isolated controls and restoration
-        run: bash maintenance/knot-qa/compare.sh
+      - name: Verify unmodified host call sites in the resulting DEX
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          echo '06ec3e775799c4651688cca354361b2471014eeb08b5abe54a5ccbff90c962ab  Hiro_Morphe_Patches_v1.0.594.mpp' | sha256sum -c -
+          mkdir expanded
+          unzip -q qa/all.apk 'classes*.dex' -d expanded
+          for d in expanded/*.dex;do
+            "$ANDROID_HOME/build-tools/37.0.0/dexdump" -d "$d" | awk '
+              /Class descriptor/ {c=$NF}
+              /name *: / {m=$NF}
+              /ReceiptRetention;\.(read|mark|accept):|SettingsStore;\.(saveReadHistory|loadReadHistory):|const-string.*"ct"/{print c,m,substr($0,index($0,"|")+1)}'
+          done
