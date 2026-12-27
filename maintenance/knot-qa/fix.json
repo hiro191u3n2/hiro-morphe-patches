@@ -80,11 +80,15 @@
     ],
     [
       "            SQLiteDatabase db=ownedRanges=open(ChatDots.app,\"read_notification\");\n            if(db!=null&&Schema.of(db,account).columns(db,\"read_message_range\").contains(\"to_msg_id\"))ranges=db;",
-      "            SQLiteDatabase db=ownedRanges=open(ChatDots.app,\"read_notification\");\n            if(db==null&&ChatDots.app!=null&&ChatDots.app.getDatabasePath(\"read_notification\").isFile()){\n                rangeUnavailable=true;\n                throw new IllegalStateException(\"Read database unavailable\");\n            }\n            if(db!=null&&Schema.of(db,account).columns(db,\"read_message_range\").contains(\"to_msg_id\"))ranges=db;"
+      "            SQLiteDatabase db=ownedRanges=open(ChatDots.app,\"read_notification\");\n            if(db==null&&ChatDots.app!=null&&ChatDots.app.getDatabasePath(\"read_notification\").isFile()){\n                rangeUnavailable=true;\n                throw new IllegalStateException(\"Read database unavailable\");\n            }\n            if(db!=null){\n                rangeUnavailable=true;\n                if(Schema.of(db,account).columns(db,\"read_message_range\").contains(\"to_msg_id\"))ranges=db;\n                rangeUnavailable=false;\n            }"
     ],
     [
       "                return c.moveToFirst();\n            }catch(Exception ignored){}\n            return false;\n        }",
       "                return c.moveToFirst();\n            }\n            return false;\n        }"
+    ],
+    [
+      "            try(Cursor c=db.rawQuery(\"PRAGMA table_info(\"+name+\")\",null)){\n                while(c.moveToNext())names.add(c.getString(1));\n            }catch(Exception ignored){return Collections.emptySet();}",
+      "            // A failed metadata query is not an absent optional column. Abort\n            // this snapshot before persisting an inferred read state.\n            try(Cursor c=db.rawQuery(\"PRAGMA table_info(\"+name+\")\",null)){\n                while(c.moveToNext())names.add(c.getString(1));\n            }"
     ]
   ],
   "pack.py": [

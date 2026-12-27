@@ -29,6 +29,7 @@ public final class Boundary {
         b.persistence();
         b.preferences(a);
         b.recovery(a);
+        b.metadata(a);
         Log.i("KnotAudit","Boundary seed="+seed+" checks="+b.checked+" mismatches="+b.errors);
         if(b.errors!=0)throw new AssertionError("Boundary "+b.errors);
     }
@@ -239,6 +240,38 @@ public final class Boundary {
             s.batch(Collections.singletonList(A),N+3600000L,30,out);
             check(out.containsKey(A)&&out.get(A).color==0xffff9200,"range query recovered");
         }finally{DotRows.background();ChatDots.live=live;p.edit().clear().apply();}
+    }
+    void metadata(Activity a) {
+        SharedPreferences p=a.getSharedPreferences("metadata_probe",0);
+        boolean[] armed={false},tripped={false};
+        try(SQLiteDatabase db=SQLiteDatabase.create((database,driver,table,query)->{
+            if(armed[0] && query.toString().contains("table_info(chat)")){
+                armed[0]=false;tripped[0]=true;
+                throw new android.database.sqlite.SQLiteException("transient schema read");
+            }
+            return new android.database.sqlite.SQLiteCursor(driver,table,query);
+        })){
+            db.execSQL("CREATE TABLE chat_history(id INTEGER PRIMARY KEY,chat_id TEXT,from_mid TEXT,created_time INTEGER,server_id INTEGER,type INTEGER)");
+            db.execSQL("CREATE TABLE contacts(mid TEXT PRIMARY KEY,is_bot INTEGER)");
+            db.execSQL("CREATE TABLE chat(chat_id TEXT PRIMARY KEY,read_up INTEGER,message_count INTEGER,read_message_count INTEGER)");
+            db.execSQL("INSERT INTO contacts VALUES(?,0)",new Object[]{A});
+            db.execSQL("INSERT INTO chat_history VALUES(1,?,?,?,?,0)",new Object[]{A,A,N,S});
+            db.execSQL("INSERT INTO chat VALUES(?,?,1,1)",new Object[]{A,S});
+            p.edit().clear().commit();
+            armed[0]=true;
+            Map<String,DotStore.State> rows=new HashMap<>();
+            try{
+                new DotStore.Snapshot(db,db,null,B,p,null).batch(Collections.singletonList(A),N,30,rows);
+            }catch(android.database.sqlite.SQLiteException expected){
+                if(!tripped[0])throw expected;
+            }
+            check(tripped[0],"metadata interruption reached");
+            check(rows.isEmpty()&&p.getAll().isEmpty(),"metadata write barrier");
+            for(int k=0;k<2;k++){
+                DotStore.State s=new DotStore.Snapshot(db,db,null,B,p,null).state(A,N,30);
+                check(s.color==0&&p.getLong("o"+A,0)==S&&!p.contains("n"+A),"metadata recovered");
+            }
+        }finally{p.edit().clear().commit();}
     }
     void partial(Activity a) {
         final Set<String> ids=new HashSet<>(Arrays.asList(A,B));
