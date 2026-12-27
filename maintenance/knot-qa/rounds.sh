@@ -3,7 +3,7 @@ set -euo pipefail
 q=$PWD/maintenance/knot-qa
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 cd candidate
-sha256sum Hiro_Morphe_Patches_v1.0.594.mpp
+sha256sum Hiro_Morphe_Patches_v1.0.595.mpp
 bash "$q/boot.sh"
 javac -proc:none -cp morphe.jar -d bin "$q/TargetCheck.java"
 # Keep one data directory across normal, interrupt and stress tests.
@@ -18,19 +18,19 @@ install_probe
 sha256sum probe.apk > probe.check
 for phase in normal fault stress fresh;do
  case "$phase" in
-  normal) seed=20813;;
-  fault) seed=371103; adb shell cmd uimode night yes; adb shell settings put system font_scale 1.3
+  normal) seed=92303;;
+  fault) seed=427139; adb shell cmd uimode night yes; adb shell settings put system font_scale 1.3
      adb shell am force-stop dev.hiro.dottest
      adb shell input keyevent 223
      sleep 2; adb shell input keyevent 224; adb shell wm dismiss-keyguard;;
-  stress) seed=465143;adb shell cmd uimode night no;adb shell settings put system font_scale 1.0
+  stress) seed=815151;adb shell cmd uimode night no;adb shell settings put system font_scale 1.0
      adb shell input keyevent KEYCODE_HOME; adb shell wm density 440; sleep 5;;
-  fresh) seed=988177; adb shell input keyevent KEYCODE_HOME; adb uninstall dev.hiro.dottest; install_probe; adb shell wm density reset
+  fresh) seed=1395311; adb shell input keyevent KEYCODE_HOME; adb uninstall dev.hiro.dottest; install_probe; adb shell wm density reset
      adb shell settings put system font_scale 1.1; sleep 2;;
  esac
  echo "ROUND $phase seed=$seed"
  sha256sum -c probe.check
- java -Xverify:all -cp bin:morphe.jar TargetCheck Hiro_Morphe_Patches_v1.0.594.mpp "$seed" > "$phase.tsv"
+ java -Xverify:all -cp bin:morphe.jar TargetCheck Hiro_Morphe_Patches_v1.0.595.mpp "$seed" > "$phase.tsv"
  tail -n1 "$phase.tsv"
  adb shell input keyevent KEYCODE_HOME
  bash verify-probe.sh
