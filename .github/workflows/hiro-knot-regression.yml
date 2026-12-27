@@ -1,36 +1,34 @@
-name: Manager compatibility before release
+name: Knot distribution regression
 on:
   push:
     branches: [qa/knot-593-regression-20261227]
-    paths: ['.github/workflows/hiro-knot-regression.yml']
+    paths: ['maintenance/knot-qa/**', '.github/workflows/hiro-knot-regression.yml']
 permissions:
   contents: read
 jobs:
-  preview:
+  verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           sparse-checkout: |
+            releases/hiro-bundles/1.0.593
+            maintenance/knot-qa
             maintenance/publication
-            releases/hiro-bundles
-      - name: Test badge rules against staged versions before publication
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Determine which receipt fields survive binary persistence
         run: |
-          curl -fsSL --retry 3 https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.593/Hiro_Morphe_Patches_v1.0.593.mpp -o current.mpp
-          echo '7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440  current.mpp' | sha256sum -c -
-          zstd -q -d --long=26 --patch-from=current.mpp releases/hiro-bundles/1.0.594/delta.zst -o check.mpp
-          echo 'e899dec1de5e5e23155b7e6f890d441ba5f85629d2aa73275646bcdb0cfadc89  check.mpp' | sha256sum -c -
-          echo 'dc6d7d8e5bbfe9862efb2bff49ace805d534f175eec9a7d8d2ba1e8eee3af3c3  releases/hiro-bundles/1.0.594/source.zip' | sha256sum -c -
-          PYTHONPATH=maintenance/publication python3 - <<'PY'
-          import zipfile
-          from pathlib import Path
-          from verify_manager import verify
-          with zipfile.ZipFile('check.mpp') as dst,zipfile.ZipFile('current.mpp') as src:
-           assert set(dst.namelist())==set(src.namelist())|{'app/hiro/knot/patches/ReceiptCodec.class'}
-           changed={n for n in dst.namelist() if n not in src.namelist() or src.read(n)!=dst.read(n)}
-           print('Delta entries',len(dst.namelist()),sorted(changed),flush=True)
-           assert changed=={'META-INF/MANIFEST.MF','extensions/knot_call_audio.mpe','extensions/knot_contact_marks.mpe','app/hiro/knot/patches/ReadTimePatch.class','app/hiro/knot/patches/ReceiptCodec.class','extensions/knot_chat_dots.mpe','extensions/knot_room_recipient.mpe','extensions/knot_read_time.mpe'}
-          verify(Path("check.mpp").resolve(),"1.0.593","1.0.594",Path("CHANGELOG.md").read_text())
-          PY
+          curl --retry 3 -fsSL https://github.com/2b-zipper/Knot/releases/download/v3.3.1/Knot-v3.3.1.apk -o original.apk
+          echo 'e625a6f7888f0251389b381b6294d1cb9379f0b9d8ee6966db57b82dee00b899  original.apk'|sha256sum -c -
+          unzip -q original.apk 'classes*.dex' -d dex
+          for d in dex/*.dex; do
+            "$ANDROID_HOME/build-tools/37.0.0/dexdump" -d "$d" | awk '
+              /Class descriptor/ {c=$NF}
+              /name *: / {m=$NF}
+              c ~ /knot\/SettingsStore;/ && m ~ /^.(loadReadHistory|saveReadHistory|readReadHistory|writeReadHistory).$/ {print m,substr($0,1,220)}'
+          done
