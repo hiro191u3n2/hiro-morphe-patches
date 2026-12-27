@@ -5,11 +5,12 @@ export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -Xmx1400m"
 mkdir -p saved-dex
 unzip -oq test-unsigned.apk 'classes*.dex' -d saved-dex
 for d in saved-dex/*.dex;do dexdump "$d" | grep 'Class descriptor' > "$d.txt";done
-for variant in expiry visit ordering route retry;do
+for variant in expiry visit ordering route retry codec;do
  case "$variant" in
     expiry) name=ReceiptRetention;part=extra/read_time;why="zone and millisecond boundary";;
     visit) name=RoomRecipient;part=runtime;why="mutated chatId";;
     ordering) name=DotStore;part=runtime;why="latest incoming INTEGER";;
+    codec) name=ReceiptRetention;part=extra/read_time;why="binary timestamp";;
     retry) name=DotRows;part=runtime;why="partial retry scheduled";;
     route) name=ChatDots;part=runtime;why="route mismatch";;
  esac
@@ -25,6 +26,7 @@ v,src,dst=sys.argv[1:]
 changes={'expiry':('if (timestamp <= now - WINDOW)','if (timestamp < now - WINDOW)'),
 'visit':('if(!TextUtils.equals(displayedId,chatId(room))||','if(now!=displayedIntent && !TextUtils.equals(displayedId,chatId(room))||'),
 'ordering':('ORDER BY time_ms DESC,local_id DESC','ORDER BY raw_time DESC,local_id DESC'),
+'codec':('reader.put("tMs",time);','reader.put("tMs",time/1000*1000);'),
 'retry':('if(!complete&&initialComplete){','if(account==null&&initialComplete){'),
 'route':('if(requested!=null&&!requested.equals(value))return null;','if(false)return null;')}
 a,b=changes[v]

@@ -31,7 +31,7 @@ for kind in Speed List Stock Extra;do grep -F "KnotAudit: PASS $kind" "base-$kin
 for failure in 'MISSED mutated chatId' 'MISSED request alias' 'MISSED zone and millisecond boundary' 'MISSED latest incoming INTEGER' 'MISSED watermark INTEGER' 'MISSED grouped INTEGER';do
  grep -F "$failure" base-Boundary.log
 done
-grep -F 'MISSED partial retry scheduled' base-Boundary.log
+for x in 'partial retry scheduled' 'binary timestamp' 'route type fallback' 'missing contacts incomplete';do grep -F "MISSED $x" base-Boundary.log; done
 function crossed {
  adb shell input keyevent KEYCODE_HOME
  adb shell am force-stop dev.hiro.dottest
