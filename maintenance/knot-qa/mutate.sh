@@ -5,8 +5,17 @@ export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -Xmx1400m"
 mkdir -p saved-dex
 unzip -oq test-unsigned.apk 'classes*.dex' -d saved-dex
 for d in saved-dex/*.dex;do dexdump "$d" | grep 'Class descriptor' > "$d.txt";done
-for variant in expiry visit ordering route retry codec metadata;do
+for variant in expiry visit ordering route retry codec metadata rebind handoff idle late write preset drag ended;do
+ suite=Boundary
  case "$variant" in
+    rebind) name=ChatRows;part=runtime;why="resume dot person";suite=Handoff;;
+    handoff) name=MarkRows;part=runtime;why="await owner";suite=Handoff;;
+    idle) name=MarkRows;part=runtime;why="unmarked idle";suite=Handoff;;
+    late) name=DotRows;part=runtime;why="overlap retry";suite=Handoff;;
+    write) name=DotStore;part=runtime;why="owner write";suite=Handoff;;
+    preset) name=CallProfile;part=extra/call_audio;why="restore mode";suite=Handoff;;
+    drag) name=CallAudioPanel;part=extra/call_audio;why="gesture route";suite=Handoff;;
+    ended) name=VoiceEndpoint;part=extra/call_audio;why="expired status";suite=Handoff;;
     expiry) name=ReceiptRetention;part=extra/read_time;why="zone and millisecond boundary";;
     visit) name=RoomRecipient;part=runtime;why="mutated chatId";;
     ordering) name=DotStore;part=runtime;why="latest incoming INTEGER";;
@@ -31,6 +40,7 @@ changes={'expiry':('if (timestamp <= now - WINDOW)','if (timestamp < now - WINDO
 'codec':('reader.put("tMs",time);','reader.put("tMs",time/1000*1000);'),
 'retry':('if(!complete&&initialComplete){','if(account==null&&initialComplete){'),
 'route':('if(requested!=null&&!requested.equals(value))return null;','if(false)return null;')}
+changes.update({"rebind":["rows.put(ref,direct(id)?id:null);","rows.put(ref,null);"],"handoff":["awaiting=show&&verify;","awaiting=false;"],"idle":["ChatRows.need(1,shown);","ChatRows.need(1,shown||!modern.isEmpty());"],"late":["if(running){retryDue=true;return;}","if(running)return;"],"write":["if(!account.equals(LineDBUtils.getMyMid()))throw new OperationCanceledException();","if(false)throw new OperationCanceledException();"],"preset":["rxFlags=readInt(key(prefix+\"rxFlags\"),rxFlags)","rxFlags=readInt(key(prefix+\"rxFlags\"),0)"],"drag":["tracking&&dragRoute!=profile.routeGeneration","false"],"ended":["return used&&stamp!=0&&now-stamp<1_500_000_000L;","return used;"]})
 a,b=changes[v]
 t=Path(src).read_text()
 assert t.count(a)==1
@@ -53,11 +63,12 @@ PY
  adb install --no-incremental -t -g "$d/signed.apk"
  adb shell am force-stop dev.hiro.dottest
  adb logcat -c
- adb shell am start -W -f 0x10008000 -n dev.hiro.dottest/app.zipper.knot.AuditProbe --ez legacy false --es suite Boundary --ei seed 8191
- probe_pid=$(adb shell pidof -s dev.hiro.dottest|tr -d '\r');test -n "$probe_pid"
+ adb shell am start -W -f 0x10008000 -n dev.hiro.dottest/app.zipper.knot.AuditProbe --ez legacy false --es suite "$suite" --ei seed 17749
+ appid=$(adb shell pm list packages -U dev.hiro.dottest | tr -d '\r' | sed -n 's/^package:dev.hiro.dottest uid://p')
+ [[ "$appid" =~ ^[0-9]+$ ]]
  for i in $(seq 1 60);do
   sleep .4
-  adb logcat -d --pid="$probe_pid" -s KnotAudit:I AndroidRuntime:E > "$d/observed.log"
+  adb logcat -d --uid="$appid" -s KnotAudit:I AndroidRuntime:E > "$d/observed.log"
   if grep -Eq 'KnotAudit: (PASS|FAIL)|FATAL EXCEPTION' "$d/observed.log";then break;fi
  done
  grep -F "MISSED $why" "$d/observed.log" || { tail -30 "$d/observed.log";exit 1; }
