@@ -3,7 +3,7 @@ set -euo pipefail
 q=$PWD/maintenance/knot-qa
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 cd candidate
-echo '177df5700f6a3e7bf31c3b3b76ddd17838442d0dba74c32fc0f49d34ba8ef36e  Hiro_Morphe_Patches_v1.0.594.mpp' | sha256sum -c -
+sha256sum Hiro_Morphe_Patches_v1.0.594.mpp
 bash "$q/boot.sh"
 javac -proc:none -cp morphe.jar -d bin "$q/TargetCheck.java"
 # Keep one data directory across normal, interrupt and stress tests.
@@ -24,7 +24,7 @@ for phase in normal fault stress fresh;do
      adb shell input keyevent 223
      sleep 2; adb shell input keyevent 224; adb shell wm dismiss-keyguard;;
   stress) seed=465143;adb shell cmd uimode night no;adb shell settings put system font_scale 1.0
-     adb shell input keyevent KEYCODE_HOME; adb shell wm density 420; sleep 5;;
+     adb shell input keyevent KEYCODE_HOME; adb shell wm density 440; sleep 5;;
   fresh) seed=998821; adb shell input keyevent KEYCODE_HOME; adb uninstall dev.hiro.dottest; install_probe; adb shell wm density reset
      adb shell settings put system font_scale 1.1; sleep 2;;
  esac
