@@ -6,17 +6,15 @@ cd candidate
 echo '177df5700f6a3e7bf31c3b3b76ddd17838442d0dba74c32fc0f49d34ba8ef36e  Hiro_Morphe_Patches_v1.0.594.mpp' | sha256sum -c -
 bash "$q/boot.sh"
 javac -proc:none -cp morphe.jar -d bin "$q/TargetCheck.java"
-sed -i 's/adb install -t/adb install -r -t/;s/adb logcat -d -s/adb logcat -d -s/' verify-probe.sh
-# AndroidRuntime also reports unrelated system processes. Always require the
-# app's own final success record and keep a process-specific crash log.
-python3 - <<'PY'
-from pathlib import Path
-for path in ('audit.sh','verify-probe.sh'):
- p=Path(path)
- t=p.read_text().replace('adb logcat -d -s','adb logcat -d --pid="$probe_pid" -s')
- t='\n'.join(l+('\n probe_pid=$(adb shell pidof -s dev.hiro.dottest | tr -d "\\r"); test -n "$probe_pid"' if 'am start -W' in l else '') for l in t.splitlines())+'\n'
- p.write_text(t)
-PY
+# Keep one data directory across normal, interrupt and stress tests.
+sed -i '/^adb install /d; s/am start -W /am start -W -f 0x10008000 /' verify-probe.sh audit.sh
+function install_probe {
+ adb install --no-incremental -t -g probe.apk
+ appid=$(adb shell pm list packages -U dev.hiro.dottest | tr -d '\r' | sed -n 's/^package:dev.hiro.dottest uid://p')
+ [[ "$appid" =~ ^[0-9]+$ ]]
+ sed -i -E "s/adb logcat (--uid=[0-9]+ )?-d /adb logcat --uid=$appid -d /" audit.sh verify-probe.sh
+}
+install_probe
 sha256sum probe.apk > probe.check
 for phase in normal fault stress fresh;do
  case "$phase" in
@@ -26,14 +24,15 @@ for phase in normal fault stress fresh;do
      adb shell input keyevent 223
      sleep 2; adb shell input keyevent 224; adb shell wm dismiss-keyguard;;
   stress) seed=465143;adb shell cmd uimode night no;adb shell settings put system font_scale 1.0
-     adb shell wm density 420; sleep 2;;
-  fresh) seed=998821; adb uninstall dev.hiro.dottest; adb shell wm density reset
+     adb shell input keyevent KEYCODE_HOME; adb shell wm density 420; sleep 5;;
+  fresh) seed=998821; adb shell input keyevent KEYCODE_HOME; adb uninstall dev.hiro.dottest; install_probe; adb shell wm density reset
      adb shell settings put system font_scale 1.1; sleep 2;;
  esac
  echo "ROUND $phase seed=$seed"
  sha256sum -c probe.check
  java -Xverify:all -cp bin:morphe.jar TargetCheck Hiro_Morphe_Patches_v1.0.594.mpp "$seed" > "$phase.tsv"
  tail -n1 "$phase.tsv"
+ adb shell input keyevent KEYCODE_HOME
  bash verify-probe.sh
  bash audit.sh "$phase" "$seed"
  if [[ "$phase" = stress ]]; then
