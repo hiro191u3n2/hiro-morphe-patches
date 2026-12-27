@@ -21,7 +21,5 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Check actual binding registers and mapping schema
-        run: |
-          bash maintenance/knot-qa/prep.sh
-          bash maintenance/knot-qa/cold.sh
+      - name: Compile and inspect the beta
+        run: bash maintenance/knot-qa/beta.sh
