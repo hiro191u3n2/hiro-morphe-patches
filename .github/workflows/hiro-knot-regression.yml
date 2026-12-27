@@ -1,45 +1,25 @@
-name: Read back public release channels
+name: Knot 594 original Android baseline
 on:
   push:
     branches: [qa/knot-593-regression-20261227]
-    paths: ['.github/workflows/hiro-knot-regression.yml']
+    paths: ['maintenance/knot-qa/**', '.github/workflows/hiro-knot-regression.yml']
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 30
     steps:
-      - name: Verify the actual stable and development feeds, version history and download
-        run: |
-          set -euo pipefail
-          for b in main dev;do
-            for p in patches-bundle.json CHANGELOG.md;do
-             curl --max-time 60 -fsSL --retry 3 "https://raw.githubusercontent.com/hiro191u3n2/hiro-morphe-patches/$b/$p?readback=$GITHUB_RUN_ID" -o "$b-$p"
-            done
-          done
-          cmp main-CHANGELOG.md dev-CHANGELOG.md
-          cmp main-patches-bundle.json dev-patches-bundle.json
-          python3 - <<'PY'
-          from pathlib import Path
-          import json
-          bundle=json.loads(Path("main-patches-bundle.json").read_bytes())
-          assert bundle['version']=='1.0.594'
-          assert bundle['download_url']=='https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.594/Hiro_Morphe_Patches_v1.0.594.mpp'
-          hdr=Path("main-CHANGELOG.md").read_text().split('# [1.0.593]')[0]
-          assert hdr.startswith('# [1.0.594]') and hdr.count('* `')==5
-          print("LIVE",bundle['version'],bundle['download_url'])
-          print(hdr)
-          PY
-          curl --max-time 60 -fsSL --retry 3 'https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.594/Hiro_Morphe_Patches_v1.0.594.mpp' -o delivered.mpp
-          echo 'e899dec1de5e5e23155b7e6f890d441ba5f85629d2aa73275646bcdb0cfadc89  delivered.mpp' | sha256sum -c -
-      - name: Read back fixed site status
-        run: |
-          python3 - <<'PY'
-          import urllib.request,json
-          for path in ('source','patches-bundle.json','CHANGELOG.md'):
-           try:
-            b=urllib.request.urlopen('https://hiro-morphe-patches.otoha10.chatgpt.site/'+path,timeout=15).read()
-            print("FIXED",path,json.loads(b)['version'] if path.endswith('json') or path=='source' else b.splitlines()[0].decode()[:100])
-           except Exception as e:print("FIXED ERROR",path,e)
-          PY
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            releases/hiro-bundles/1.0.594
+            maintenance/knot-qa
+            maintenance/publication
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Run published artifact with synthetic contacts and audio controls
+        run: bash maintenance/knot-qa/original.sh
