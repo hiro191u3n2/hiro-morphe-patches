@@ -1,4 +1,4 @@
-name: Knot distribution regression
+name: Verify published selection compatibility and offline regressions
 on:
   push:
     branches: [qa/knot-593-regression-20261227]
@@ -7,6 +7,10 @@ permissions:
   contents: read
 jobs:
   verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -17,53 +21,33 @@ jobs:
             releases/hiro-bundles/1.0.593
             maintenance/knot-qa
             maintenance/publication
+            releases/hiro-bundles/1.0.483/source
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-      - name: Build distribution from the last published source and test input
+      - name: Rebuild with verified inputs
         run: bash maintenance/knot-qa/candidate.sh
-      - name: Offline API 37 tests
-        run: bash maintenance/knot-qa/test.sh
-      - name: Collect only MPP release inputs
-        uses: actions/upload-artifact@v4
-        with:
-          name: mpp-distribution
-          path: candidate/outgoing/
-          retention-days: 2
-          if-no-files-found: error
-  archive:
-    runs-on: ubuntu-24.04
-    needs: verify
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: mpp-distribution
-          path: dist
-      - name: Verify source provenance and save content-addressed distribution inputs
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify every target version and recovery
+        working-directory: candidate
         run: |
-          set -euo pipefail
-          cd dist
-          python3 - <<'PY'
-          import hashlib,pathlib,json,zipfile
-          P=pathlib.Path
-          data=json.loads(P('proof.json').read_bytes())
-          assert data['version']=='1.0.594' and data['base']=='1.0.593'
-          assert data['base_sha256']=='7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440'
-          assert hashlib.sha256(P('source.zip').read_bytes()).hexdigest()==data['source_sha256']
-          assert hashlib.sha256(P('delta.zst').read_bytes()).hexdigest()==data['delta_sha256']
-          with zipfile.ZipFile('source.zip') as z:
-           assert z.testzip() is None
-           print(z.namelist())
-           assert not any(n.endswith(('.apk','.jks','.dex','.keystore','.mpp','.so','.class')) for n in z.namelist())
-          PY
-          cat proof.json manager-changes.tsv badges.md
-          for f in proof.json source.zip delta.zst manager-android-catalog.tsv manager-changes.tsv badges.md;do
-            id=$(python3 -c 'import base64,sys,json;print(json.dumps({"encoding":"base64","content":base64.b64encode(open(sys.argv[1],"rb").read()).decode()}))' "$f" | gh api --method POST "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq .sha)
-            test "$id" = "$(git hash-object "$f")"
-            echo "CHECKED $f $id"
-          done
+          javac -proc:none -cp morphe.jar -d bin ../maintenance/knot-qa/TargetCheck.java
+          java -Xverify:all -cp bin:morphe.jar TargetCheck Hiro_Morphe_Patches_v1.0.594.mpp 37279${{ matrix.slice }}
+      - name: Apply individual patches and overlapping selections
+        working-directory: candidate
+        env:
+          JAVA_TOOL_OPTIONS: '-XX:ActiveProcessorCount=2 -Xmx2200m'
+        run: python3 ../maintenance/knot-qa/sweep.py ${{ matrix.slice }}
+      - name: Exercise shared manifest transformations
+        if: matrix.slice == 1
+        working-directory: candidate
+        run: |
+          m=Hiro_Morphe_Patches_v1.0.594.mpp
+          javac -proc:none -encoding UTF-8 -cp "$m:morphe.jar" -d bin ../releases/hiro-bundles/1.0.483/source/ManifestTest.java
+          java -cp "bin:$m:morphe.jar" app.hiro.lockfree.patches.ManifestTest
+      - name: Exercise package-name and version validators
+        if: matrix.slice == 2
+        working-directory: candidate
+        run: |
+          javac -d bin ../maintenance/knot-qa/SelectionGuards.java
+          java -Xverify:all -cp bin:morphe.jar:Hiro_Morphe_Patches_v1.0.594.mpp SelectionGuards
