@@ -1,43 +1,29 @@
-name: Manager compatibility before release
+name: Independent Android 17 run for the staged bytes
 on:
   push:
     branches: [qa/knot-performance-597-20261227]
-    paths: ['.github/workflows/hiro-knot-regression.yml']
+    paths: ['maintenance/knot-qa/**', '.github/workflows/hiro-knot-regression.yml']
 permissions:
   contents: read
 jobs:
-  preview:
+  classic:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           sparse-checkout: |
-            maintenance/publication
+            releases/hiro-bundles/1.0.596
             maintenance/knot-qa
-            releases/hiro-bundles
-      - name: Test badge rules against staged versions before publication
-        run: |
-          curl -fsSL --retry 3 --retry-all-errors https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.596/Hiro_Morphe_Patches_v1.0.596.mpp -o current.mpp
-          echo '5ed9496204893ee170c47e7f5f7a155bf402fab2d3ff35134f89b68c8f14e0e1  current.mpp' | sha256sum -c -
-          echo 'b81d1d01bf1eb1f23d1048ac604b0762c29c5c15b9f7ccd9530774ea97932f85  releases/hiro-bundles/1.0.597/delta.zst' | sha256sum -c -
-          zstd -q -d --long=26 --patch-from=current.mpp releases/hiro-bundles/1.0.597/delta.zst -o check.mpp
-          echo 'b1caec27caaa32bce71545d3de1ddf5db360dc2c3937b40ac01cebb57d7e511f  check.mpp' | sha256sum -c -
-          echo 'f3468ee0c55b18881e9acfcd9331fe1b070214450c2db3d3f28e7a52ddc7fd42  releases/hiro-bundles/1.0.597/source.zip' | sha256sum -c -
-          PYTHONPATH=maintenance/publication python3 - <<'PY'
-          import zipfile
-          from pathlib import Path
-          from verify_manager import verify
-          with zipfile.ZipFile('check.mpp') as dst,zipfile.ZipFile('current.mpp') as src:
-           assert set(dst.namelist())==set(src.namelist())
-           changed={n for n in dst.namelist() if n not in src.namelist() or src.read(n)!=dst.read(n)}
-           print('Delta entries',len(dst.namelist()),sorted(changed),flush=True)
-           assert changed=={'META-INF/MANIFEST.MF','extensions/knot_chat_rows.mpe','extensions/knot_chat_dots.mpe','extensions/knot_efficiency.mpe'}
-          import subprocess
-          rel='releases/hiro-bundles/1.0.597/'
-          badges=subprocess.check_output(['python3','maintenance/publication/bundle_badges.py',rel+'manager-android-catalog.tsv',rel+'manager-changes.tsv'],text=True)
-          assert Path(rel+'manager-entry.md').read_text().strip().endswith(badges.strip())
-          assert len(badges.strip().splitlines())==3
-          verify(Path("check.mpp").resolve(),"1.0.596","1.0.597",Path("CHANGELOG.md").read_text())
-          PY
+            maintenance/publication
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build beta patch and verify Kotlin and Java references
+        run: bash maintenance/knot-qa/candidate.sh
+      - name: Check the staged digest before paired verification
+        run: echo 'b1caec27caaa32bce71545d3de1ddf5db360dc2c3937b40ac01cebb57d7e511f  candidate/Hiro_Morphe_Patches_v1.0.597.mpp' | sha256sum --check -
+      - name: Compare two versions in alternating order on one guest and retest 3.3.1
+        run: timeout 12m bash maintenance/knot-qa/paired.sh
