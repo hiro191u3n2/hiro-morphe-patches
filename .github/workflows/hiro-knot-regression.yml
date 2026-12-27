@@ -30,5 +30,10 @@ jobs:
             "$ANDROID_HOME/build-tools/37.0.0/dexdump" -d "$d" | awk '
               /Class descriptor/ {c=$NF}
               /name *: / {m=$NF}
-              c ~ /knot\/SettingsStore;/ && /invoke-|const-string|field@/ && m ~ /[Rr]ead|[Ww]rite|[Hh]istory|[Rr]eceipt|[Ss]ave/ { print m,substr($0,index($0,"|")+1) }'
+              c ~ /knot\/SettingsStore;/ && /\|[0-9a-f]+:/ && m ~ /formatTime|parseTimeSafe|readMessage|writeMessage|readStringTable|writeStringTable/ { print m,substr($0,index($0,"|")+1) }'
           done
+          curl --retry 3 -fsSL https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.593/Hiro_Morphe_Patches_v1.0.593.mpp -o base.mpp
+          echo '7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440  base.mpp' | sha256sum -c -
+          cp base.mpp base.jar
+          jar tf base.jar | grep -Ei '(Knot.*Read|Receipt|Read.*Knot)' | head -55
+          for cls in $(jar tf base.jar|grep -Ei '(Knot.*Read|Receipt|Read.*Knot).*class$'|sed 's#/#.#g;s/\.class$//');do javap -private -c -cp base.jar "$cls" | grep -E '(static |invoke.*(apply|patch|execute|return|knot/patches))' | head -75;done
