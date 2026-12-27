@@ -23,6 +23,7 @@ public final class Boundary {
         Boundary b=new Boundary();
         b.history(seed);
         b.cards(a);
+        b.requests();
         b.messages(a);
         Log.i("KnotAudit","Boundary seed="+seed+" checks="+b.checked+" mismatches="+b.errors);
         if(b.errors!=0)throw new AssertionError("Boundary "+b.errors);
@@ -118,6 +119,27 @@ public final class Boundary {
             }
         }finally{a.setIntent(old);}
     }
+    void requests(){
+        int incorrect=0,cases=0;
+        String group="c"+A.substring(1);
+        String[] ids={null,A,B,group};
+        for(String model:ids)for(String x:ids)for(String y:ids)for(String z:ids)for(int p=0;p<5;p++){
+            String req=new String[]{null,A,B,"",group}[p];
+            Intent i=new Intent();
+            if(x!=null)i.putExtra("chatId",x);
+            if(y!=null)i.putExtra("chat_id",y);
+            if(z!=null)i.putExtra("extra-chat-id",z);
+            if(p>0)i.putExtra("chatHistoryRequest",new Request(req,p==4));
+            Set<String> unique=new HashSet<>(Arrays.asList(model,x,y,z,req));unique.remove(null);
+            String target=p<3&&unique.size()==1?unique.iterator().next():null;
+            String dot=A.equals(target)||B.equals(target)?target:null;
+            cases++;
+            if(!Objects.equals(target,RoomRecipient.resolveId(i,null,model))||
+                !Objects.equals(dot,ChatDots.resolveId(i,null,model)))incorrect++;
+        }
+        Log.i("KnotAudit","ROUTING combinations="+cases+" errors="+incorrect);
+        check(cases==1280&&incorrect==0,"route mismatch");
+    }
     void messages(Activity a){
         SharedPreferences p=a.getSharedPreferences("mixed_synthetic",0);
         for(String type:new String[]{"INTEGER","TEXT"}){
@@ -139,6 +161,12 @@ public final class Boundary {
                 check(p.getLong("o"+A,0)==S,"cutoff "+type);
                 DotStore.markOpened(db,p,A,N+1000);
                 check(p.getLong("o"+A,0)==S+1,"watermark "+type);
+                db.execSQL("INSERT INTO chat_history VALUES(3,?,?,?,?,0),(4,?,?,?,?,0)",new Object[]{A,A,N+2000,S+2,A,A,N/1000+2,S+3});
+                DotStore.markOpened(db,p,A,N+2000);
+                check(p.getLong("o"+A,0)==S+3,"tie "+type);
+                db.execSQL("INSERT INTO chat_history VALUES(5,?,?,?,?,0)",new Object[]{A,A,N+2001,S+4});
+                DotStore.markOpened(db,p,A,N+2001);
+                check(p.getLong("o"+A,0)==S+4,"reverse "+type);
             }finally{p.edit().clear().commit();}
         }
     }

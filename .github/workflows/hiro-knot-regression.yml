@@ -21,7 +21,35 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Rebuild from published sources
-        run: bash maintenance/knot-qa/rebuild.sh
-      - name: Test the shipped DEX on API 37 and capture boundary failures
-        run: bash maintenance/knot-qa/base.sh
+      - name: Build distribution from the last published source and test input
+        run: bash maintenance/knot-qa/candidate.sh
+      - name: Offline API 37 tests
+        run: bash maintenance/knot-qa/test.sh
+      - name: Collect only MPP release inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: mpp-distribution
+          path: candidate/outgoing/
+          retention-days: 2
+          if-no-files-found: error
+  archive:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: maintenance/knot-qa
+      - uses: actions/download-artifact@v4
+        with:
+          name: mpp-distribution
+          path: maintenance/knot-qa/out
+      - name: Save verified release inputs on a separate staging branch
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          cd maintenance/knot-qa/out
+          git add -f -- proof.json source.zip delta.zst* manager-android-catalog.tsv manager-changes.tsv badges.md
+          git commit -m 'Stage verified MPP release inputs [skip ci]'
+          git push origin HEAD:refs/heads/qa/verified-$GITHUB_RUN_ID

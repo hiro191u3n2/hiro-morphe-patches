@@ -1,0 +1,96 @@
+{
+  "extra/read_time/app/zipper/knot/ReceiptRetention.java": [
+    [
+      "        long seconds = (stamp / 1000L) * 1000L;\n        return seconds > Long.MAX_VALUE - WINDOW ? Long.MAX_VALUE : seconds + WINDOW;",
+      "        return stamp > Long.MAX_VALUE - WINDOW ? Long.MAX_VALUE : stamp + WINDOW;"
+    ],
+    [
+      "            long due = expires(stamp);",
+      "            long due = expires(stamp / 1000L * 1000L);\n            // Stock may update a message under an existing key. This hook has\n            // no room parameter, so do not trust per-room deadlines past it.\n            roomDue.clear();"
+    ],
+    [
+      "        SimpleDateFormat format = null;",
+      "        LegacyDates format = new LegacyDates();"
+    ],
+    [
+      "            if (format == null) {\n                format = new SimpleDateFormat(\"yyyy-MM-dd HH:mm:ss\", Locale.getDefault());\n                format.setLenient(false);\n            }",
+      ""
+    ],
+    [
+      "            reads.put(reader,new JSONObject().put(\"n\",name).put(\"t\",time));",
+      "            reads.put(reader,new JSONObject().put(\"n\",name).put(\"t\",time).put(\"tMs\",at));"
+    ],
+    [
+      "            Deadline old = roomDue.get(room);\n            long due = expires(at);\n            // Only a complete room sweep can establish the first deadline. An individual\n            // mark may bring an existing deadline forward but must not hide older readers.\n            if (old != null && due < old.due) old.due = due;",
+      "            // Content may have changed without a key insertion.\n            roomDue.remove(room);\n            long due = expires(at);"
+    ],
+    [
+      "    private static boolean retain(JSONObject entry, String key, SimpleDateFormat format, long now, Result result) {",
+      "    private static final class LegacyDates {\n        private SimpleDateFormat parser;\n        long millis(String value) throws ParseException {\n            if (parser == null) {\n                parser = new SimpleDateFormat(\"yyyy-MM-dd HH:mm:ss\", Locale.getDefault());\n                parser.setLenient(false);\n            }\n            return parser.parse(value).getTime();\n        }\n    }\n\n    private static boolean retain(JSONObject entry, String key, LegacyDates format, long now, Result result) {"
+    ],
+    [
+      "            long timestamp = format.parse(entry.optString(key)).getTime();",
+      "            // Preserve the original display text and continue reading older histories.\n            Object exact = \"t\".equals(key) ? entry.opt(\"tMs\") : null;\n            long millis = exact instanceof Long || exact instanceof Integer ? ((Number)exact).longValue() : 0L;\n            long timestamp = millis > 0L && millis <= Long.MAX_VALUE - WINDOW\n                    ? millis : format.millis(entry.optString(key));"
+    ]
+  ],
+  "runtime/app/zipper/knot/RoomRecipient.java": [
+    [
+      "                // An Activity can be reused before its previous one-second card\n                // disappears. Only re-resolve the target when the intent changes.\n                Intent now=room.getIntent();\n                if(now!=displayedIntent){\n                    if(displayedId==null||!displayedId.equals(chatId(room))){close();return;}\n                    displayedIntent=now;\n                }",
+      "                // Both the extras and the live model can change in place.\n                Intent now=room.getIntent();\n                if(!TextUtils.equals(displayedId,chatId(room))||\n                        (displayedId==null && now!=displayedIntent)){close();return;}\n                displayedIntent=now;"
+    ],
+    [
+      "        String current = null, requested = null;",
+      "        String current = null;"
+    ],
+    [
+      "        try {\n            Intent intent = a.getIntent();\n            if (intent == null) return current;\n            String key = cfg == null ? \"chatHistoryRequest\" : cfg.chatJump.requestExtraKey;\n            Object req = intent.getParcelableExtra(key);\n            if (req != null) {\n                if (Boolean.TRUE.equals(req.getClass().getMethod(\"isGroup\").invoke(req))) return null;\n                String getter = cfg == null ? \"getChatId\" : cfg.chatJump.requestChatIdMethod;\n                requested = (String) req.getClass().getMethod(getter).invoke(req);\n                if (TextUtils.isEmpty(requested)) return null;\n            } else {\n                for (String k : new String[]{\"chatId\",\"chat_id\",\"extra-chat-id\"}) {\n                    String value = intent.getStringExtra(k);\n                    if (TextUtils.isEmpty(value)) continue;\n                    if (requested != null && !requested.equals(value)) return null;\n                    requested = value;\n                }\n            }\n        } catch (ReflectiveOperationException | RuntimeException | LinkageError invalid) { return null; }\n        if (current != null && requested != null && !current.equals(requested)) return null;\n        return current != null ? current : requested;\n    }",
+      "        return resolveId(a.getIntent(),cfg,current);\n    }\n\n    private static final String[] CHAT_KEYS={\"chatId\",\"chat_id\",\"extra-chat-id\"};\n    private static volatile Accessors lastAccessors;\n    private static final class Accessors {\n        final Class<?> type;\n        final String getter;\n        final Method group, id;\n        Accessors(Class<?> t, String name) throws ReflectiveOperationException {\n            type=t;getter=name;\n            group=t.getMethod(\"isGroup\");\n            id=t.getMethod(name);\n        }\n    }\n    // Each extension must also be selectable on its own. Cache only methods,\n    // never the request, profile, or the result of a previous resolution.\n    static String resolveId(Intent intent, LineVersion$Config cfg, String current) {\n        String requested = null;\n        try {\n            if (intent != null) {\n                String key=cfg==null?\"chatHistoryRequest\":cfg.chatJump.requestExtraKey;\n                if (key==null||key.isEmpty())key=\"chatHistoryRequest\";\n                if (intent.hasExtra(key)) {\n                    Object request=intent.getParcelableExtra(key);\n                    if (request==null) return null;\n                    String getter=cfg==null?\"getChatId\":cfg.chatJump.requestChatIdMethod;\n                    if (getter==null||getter.isEmpty())getter=\"getChatId\";\n                    Accessors api=lastAccessors;\n                    if(api==null||api.type!=request.getClass()||!api.getter.equals(getter))\n                        lastAccessors=api=new Accessors(request.getClass(),getter);\n                    if (!Boolean.FALSE.equals(api.group.invoke(request)))return null;\n                    requested=(String)api.id.invoke(request);\n                    if(requested==null||requested.isEmpty())return null;\n                }\n                for (String alias:CHAT_KEYS) {\n                    if(!intent.hasExtra(alias))continue;\n                    String value=intent.getStringExtra(alias);\n                    if(value==null||value.isEmpty())return null;\n                    if(requested!=null&&!requested.equals(value))return null;\n                    requested=value;\n                }\n            }\n        } catch (ReflectiveOperationException | RuntimeException | LinkageError invalid) {return null;}\n        if(current!=null&&requested!=null&&!current.equals(requested))return null;\n        return current!=null?current:requested;\n    }"
+    ]
+  ],
+  "runtime/app/zipper/knot/ChatDots.java": [
+    [
+      "            Intent intent=a.getIntent();\n            String requested=intent==null?null:intent.getStringExtra(\"chatId\");\n            String alternate=intent==null?null:intent.getStringExtra(\"chat_id\");\n            if(requested==null)requested=alternate;\n            else if(alternate!=null&&!alternate.equals(requested))return null;",
+      "            Intent intent=a.getIntent();"
+    ],
+    [
+      "            return validated(requested,modelId);\n        }catch(Throwable ignored){return null;}\n    }",
+      "            return resolveId(intent,cfg,modelId);\n        }catch(Throwable ignored){return null;}\n    }\n    private static final String[] CHAT_KEYS={\"chatId\",\"chat_id\",\"extra-chat-id\"};\n    private static volatile Accessors lastAccessors;\n    private static final class Accessors {\n        final Class<?> type;\n        final String getter;\n        final Method group, id;\n        Accessors(Class<?> t, String name) throws ReflectiveOperationException {\n            type=t;getter=name;\n            group=t.getMethod(\"isGroup\");\n            id=t.getMethod(name);\n        }\n    }\n    // Each extension must also be selectable on its own. Cache only methods,\n    // never the request, profile, or the result of a previous resolution.\n    static String resolveId(Intent intent, LineVersion$Config cfg, String current) {\n        String requested = null;\n        try {\n            if (intent != null) {\n                String key=cfg==null?\"chatHistoryRequest\":cfg.chatJump.requestExtraKey;\n                if (key==null||key.isEmpty())key=\"chatHistoryRequest\";\n                if (intent.hasExtra(key)) {\n                    Object request=intent.getParcelableExtra(key);\n                    if (request==null) return null;\n                    String getter=cfg==null?\"getChatId\":cfg.chatJump.requestChatIdMethod;\n                    if (getter==null||getter.isEmpty())getter=\"getChatId\";\n                    Accessors api=lastAccessors;\n                    if(api==null||api.type!=request.getClass()||!api.getter.equals(getter))\n                        lastAccessors=api=new Accessors(request.getClass(),getter);\n                    if (!Boolean.FALSE.equals(api.group.invoke(request)))return null;\n                    requested=(String)api.id.invoke(request);\n                    if(requested==null||requested.isEmpty())return null;\n                }\n                for (String alias:CHAT_KEYS) {\n                    if(!intent.hasExtra(alias))continue;\n                    String value=intent.getStringExtra(alias);\n                    if(value==null||value.isEmpty())return null;\n                    if(requested!=null&&!requested.equals(value))return null;\n                    requested=value;\n                }\n            }\n        } catch (ReflectiveOperationException | RuntimeException | LinkageError invalid) {return null;}\n        return validated(requested,current);\n    }"
+    ]
+  ],
+  "runtime/app/zipper/knot/DotStore.java": [
+    [
+      "    static void markOpened(SQLiteDatabase db,SharedPreferences p,String mid,long at){\n        // The classifier accepts epoch seconds and milliseconds. A later reply\n        // must not be cleared by an earlier open still waiting on the worker.\n        try(Cursor c=db.rawQuery(\"SELECT server_id FROM chat_history WHERE chat_id=? AND from_mid=? \"+\n            \"AND (CASE WHEN CAST(created_time AS INTEGER)<100000000000 THEN CAST(created_time AS INTEGER)*1000 \"+\n            \"ELSE CAST(created_time AS INTEGER) END)<=CAST(? AS INTEGER) AND CAST(server_id AS INTEGER)>0 \"+\n            \"ORDER BY created_time DESC,id DESC LIMIT 1\",\n            new String[]{mid,mid,Long.toString(at)})){\n            if(c.moveToFirst())advance(p,\"o\"+mid,c.getLong(0));\n        }\n    }",
+      "    // Pick the newest in native order and one competing candidate. INTEGER\n    // timelines can place all millisecond rows ahead of all second rows.\n    // For modern decimal TEXT the raw prefix is chronological, except a\n    // whole second can tie its 000 millisecond form. Bound the second seek\n    // to that prefix. Only the two finalists need a normalized comparison.\n    private static final String MILLIS=\"CASE WHEN CAST(h.created_time AS INTEGER)<100000000000 \"+\n            \"THEN CAST(h.created_time AS INTEGER)*1000 ELSE CAST(h.created_time AS INTEGER) END\";\n    static String latest(String args,String columns,String source,String result) {\n        String common=\"SELECT \"+columns+\",h.created_time AS raw_time,h.id AS local_id,\"+\n                MILLIS+\" AS time_ms FROM chat_history h \"+source;\n        String order=\" ORDER BY h.created_time DESC,h.id DESC LIMIT 1\";\n        return \"WITH args AS (\"+args+\"), top_row AS (\"+common+order+\"), \"+\n            \"alternate AS (\"+common+\" AND h.created_time < (SELECT CASE WHEN typeof(raw_time)='text' \"+\n            \"THEN substr(raw_time,1,10)||'!' ELSE 100000000000 END FROM top_row)\"+order+\"), \"+\n            \"recent AS (SELECT * FROM top_row UNION ALL SELECT * FROM alternate ORDER BY time_ms DESC,local_id DESC LIMIT 1) \"+\n            result;\n    }\n    private static final String LAST_INCOMING=latest(\"SELECT ? AS peer,? AS cutoff\",\"h.server_id AS sid\",\n            \"WHERE h.chat_id=(SELECT peer FROM args) AND h.from_mid=(SELECT peer FROM args) AND \"+\n            MILLIS+\"<=CAST((SELECT cutoff FROM args) AS INTEGER) AND CAST(h.server_id AS INTEGER)>0\",\n            \"SELECT sid FROM recent\");\n    static void markOpened(SQLiteDatabase db,SharedPreferences p,String mid,long at){\n        // Preserve the original cutoff even on a retry.\n        try(Cursor c=db.rawQuery(LAST_INCOMING,new String[]{mid,Long.toString(at)})){\n            if(c.moveToFirst())advance(p,\"o\"+mid,c.getLong(0));\n        }\n    }"
+    ],
+    [
+      "            query=\"SELECT h.server_id,h.from_mid,h.created_time,\"+rc+\",\"+up+\",\"+unread+\" FROM chat_history h LEFT JOIN chat c ON c.chat_id=h.chat_id \"+\n                \"WHERE h.chat_id=? AND CAST(h.server_id AS INTEGER)>0 AND (h.type IS NULL OR h.type NOT IN (27,28,38)) \"+\n                \"ORDER BY h.created_time DESC,h.id DESC LIMIT 1\";",
+      "            query=latest(\"SELECT ? AS peer\",\"h.chat_id AS chat,h.server_id AS sid,h.from_mid AS sender,\"+rc+\" AS reads\",\n                \"WHERE h.chat_id=(SELECT peer FROM args) AND CAST(h.server_id AS INTEGER)>0 AND (h.type IS NULL OR h.type NOT IN (27,28,38))\",\n                \"SELECT r.sid,r.sender,r.raw_time,r.reads,\"+up+\",\"+unread+\" FROM recent r LEFT JOIN chat c ON c.chat_id=r.chat LIMIT 1\");"
+    ]
+  ],
+  "pack.py": [
+    [
+      " for part in [f.name for f in P('runtimeDex').iterdir() if f.is_dir()]:\n  updates['extensions/knot_'+part+'.mpe']=P('runtimeDex',part,'classes.dex').read_bytes()\n assert set(updates)=={'extensions/knot_'+part+'.mpe' for part in ('chat_rows','chat_dots','contact_marks','room_recipient','efficiency','direct_photo','fixed_talk_order','read_time')}",
+      " for part in ('chat_dots','room_recipient','read_time'):\n  updates['extensions/knot_'+part+'.mpe']=P('runtimeDex',part,'classes.dex').read_bytes()\n assert set(updates)=={'extensions/knot_'+part+'.mpe' for part in ('chat_dots','room_recipient','read_time')}"
+    ],
+    [
+      " for name,value in [('Version',version),('Timestamp',stamp),('Description','Knot 3.3.1 history, list, camera and notification fixes.')]:",
+      " for name,value in [('Version',version),('Timestamp',stamp),('Description','Knot 3.3.1 receipt time, dot and recipient fixes.')]:"
+    ]
+  ],
+  "stage.py": [
+    [
+      "data=dict(version=P('version').read_text().strip(),base='1.0.592',base_sha256=digest(P('old.mpp')),sha256=digest(f),upload_bytes=f.stat().st_size,delta_sha256=digest(P('delta.zst')),source_sha256=digest(out/'source.zip'),sdk=37)",
+      "data=dict(version=P('version').read_text().strip(),base='1.0.593',base_sha256=digest(P('old.mpp')),sha256=digest(f),upload_bytes=f.stat().st_size,delta_sha256=digest(P('delta.zst')),source_sha256=digest(out/'source.zip'),sdk=37)"
+    ],
+    [
+      "targets=[\"Knotの設定・検索・通知処理を軽量化\",\"トークの標準カメラで写真撮影を直接開く\",\"トークを開いた時に宛先を大きく表示\",\"トークリストに返信・既読・未読のドットを表示\",\"トークリストの順番を固定\",\"友だち・トークにブロックの推定と検知を表示\",\"既読履歴を5日間保存・受信メッセージに既読時刻を表示\"]",
+      "targets=[\"トークを開いた時に宛先を大きく表示\",\"トークリストに返信・既読・未読のドットを表示\",\"既読履歴を5日間保存・受信メッセージに既読時刻を表示\"]"
+    ]
+  ],
+  "run.sh": [
+    [
+      "get https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.592/Hiro_Morphe_Patches_v1.0.592.mpp old.mpp\nsha256sum -c <<'EOF'\ne625a6f7888f0251389b381b6294d1cb9379f0b9d8ee6966db57b82dee00b899  original.apk\n4a24ea2dd334b5697bda86acc9d92d7e2d93fbc8db8d1743dfc3885f6089b11c  old.mpp",
+      "get https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.593/Hiro_Morphe_Patches_v1.0.593.mpp old.mpp\nsha256sum -c <<'EOF'\ne625a6f7888f0251389b381b6294d1cb9379f0b9d8ee6966db57b82dee00b899  original.apk\n7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440  old.mpp"
+    ]
+  ]
+}
