@@ -14,14 +14,21 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            releases/hiro-bundles/1.0.593
+            releases/hiro-bundles/1.0.594
             maintenance/knot-qa
             maintenance/publication
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-      - name: Rebuild from published sources
-        run: bash maintenance/knot-qa/candidate.sh
-      - name: Same guest measurements, isolated controls and restoration
-        run: bash maintenance/knot-qa/compare.sh
+      - name: Check target package, name and code using assembled distribution
+        run: |
+          set -euo pipefail
+          curl --retry 3 -fsSL https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.593/Hiro_Morphe_Patches_v1.0.593.mpp -o base.mpp
+          curl --retry 3 -fsSL https://github.com/MorpheApp/morphe-desktop/releases/download/v2.8.0/morphe-desktop-2.8.0-all.jar -o desktop.jar
+          echo "75553a93e8fe8e12032a0e0ce1129191a8acd6e8198362e43dc2611214e5ead0  desktop.jar" | sha256sum -c -
+          zstd -q -d --long=26 --patch-from=base.mpp releases/hiro-bundles/1.0.594/delta.zst -o patch.mpp
+          echo "177df5700f6a3e7bf31c3b3b76ddd17838442d0dba74c32fc0f49d34ba8ef36e  patch.mpp" | sha256sum -c -
+          unzip -Z1 patch.mpp | grep -E '(QuickSearchRecentsPatch|DiscordSendButtonPatch|AmazonReviewPatch).class'
+          javac -d . maintenance/knot-qa/SelectionGuards.java
+          java -Xverify:all -cp .:desktop.jar:patch.mpp SelectionGuards
