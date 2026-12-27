@@ -53,6 +53,12 @@ public final class Handoff {
             check(MarkRows.modern.keySet().equals(want),"resume mark "+(id.isEmpty()?"group":"person"));
             sleep();DotRows.saved.clear();MarkRows.saved.clear();
         }
+        Coord left=new Coord(a),right=new Coord(a);
+        focus(a);place(A,left);place(B,right);sleep();
+        place("",left);place(A,right);place(B,left);focus(a);
+        check(DotRows.modern.size()==2&&DotRows.modern.get(A).coord.get()==right&&DotRows.modern.get(B).coord.get()==left,"swap dots");
+        check(MarkRows.modern.size()==2&&MarkRows.modern.get(A).coord.get()==right&&MarkRows.modern.get(B).coord.get()==left,"swap marks");
+        sleep();DotRows.saved.clear();MarkRows.saved.clear();
         Coord c=new Coord(a);focus(a);place(A,c);sleep();
         ContactMarks.live=true;
         new ContactMarks().onActivityResumed(a);

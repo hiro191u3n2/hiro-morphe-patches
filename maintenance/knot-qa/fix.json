@@ -11,6 +11,10 @@
   [
    "if(layers[i]!=null&&host(i)!=null)",
    "if((wanted[i]||(layout&&dormant[i]))&&layers[i]!=null&&host(i)!=null)"
+  ],
+  [
+   "    static boolean rebindPaused(Map<View,Map<String,WeakReference<Object>>> windows,\n                                String id,Object coords){\n        if(windows.isEmpty())return false;\n        for(Map<String,WeakReference<Object>> rows:windows.values()){\n            boolean match=false;\n            for(Iterator<Map.Entry<String,WeakReference<Object>>> it=rows.entrySet().iterator();it.hasNext();){\n                Object value=it.next().getValue().get();\n                if(value==null)it.remove();\n                else if(value==coords){it.remove();match=true;}\n            }\n            if(match){\n                if(direct(id))rows.put(id,new WeakReference<>(coords));\n                return true;\n            }\n        }\n        return false;\n    }\n",
+   "    static boolean rebindPaused(Map<View,Map<WeakReference<Object>,String>> windows,\n                                String id,Object coords){\n        if(windows.isEmpty())return false;\n        for(Map<WeakReference<Object>,String> rows:windows.values()){\n            for(Iterator<WeakReference<Object>> it=rows.keySet().iterator();it.hasNext();){\n                WeakReference<Object> ref=it.next();\n                Object value=ref.get();\n                if(value==null)it.remove();\n                else if(value==coords){\n                    it.remove();\n                    rows.put(ref,direct(id)?id:null);\n                    return true;\n                }\n            }\n        }\n        return false;\n    }\n"
   ]
  ],
  "runtime/app/zipper/knot/DotRows.java": [
@@ -29,6 +33,18 @@
   [
    "        if(!Objects.equals(account,owner)){",
    "        if(retryDue){\n            retryDue=false;\n            if(!complete){full=dirty=true;changed.clear();}\n        }\n        if(!Objects.equals(account,owner)){"
+  ],
+  [
+   "WeakHashMap<View,Map<String,WeakReference<Object>>> saved",
+   "WeakHashMap<View,Map<WeakReference<Object>,String>> saved"
+  ],
+  [
+   "        Map<String,WeakReference<Object>> prior=saved.remove(decor);\n        if(prior!=null)for(Map.Entry<String,WeakReference<Object>> e:prior.entrySet()){\n            Object coords=e.getValue().get();\n            if(coords!=null)placed(e.getKey(),coords);\n        }",
+   "        Map<WeakReference<Object>,String> prior=saved.remove(decor);\n        if(prior!=null)for(Map.Entry<WeakReference<Object>,String> e:prior.entrySet()){\n            Object coords=e.getKey().get();\n            if(coords!=null&&e.getValue()!=null)placed(e.getValue(),coords);\n        }"
+  ],
+  [
+   "Map<String,WeakReference<Object>> snapshot=new HashMap<>();\n            for(Mark m:modern.values())snapshot.put(m.mid,m.coord);",
+   "Map<WeakReference<Object>,String> snapshot=new LinkedHashMap<>();\n            for(Mark m:modern.values())snapshot.put(m.coord,m.mid);"
   ]
  ],
  "runtime/app/zipper/knot/MarkRows.java": [
@@ -63,6 +79,18 @@
   [
    "ChatRows.hidden(1,hidden&&!shown&&modern.isEmpty());\n        ChatRows.need(1,shown||!modern.isEmpty());",
    "ChatRows.hidden(1,hidden&&!shown);\n        ChatRows.need(1,shown);"
+  ],
+  [
+   "WeakHashMap<View,Map<String,WeakReference<Object>>> saved",
+   "WeakHashMap<View,Map<WeakReference<Object>,String>> saved"
+  ],
+  [
+   "        Map<String,WeakReference<Object>> prior=saved.remove(decor);\n        if(prior!=null)for(Map.Entry<String,WeakReference<Object>> e:prior.entrySet()){\n            Object coords=e.getValue().get();\n            if(coords!=null)placed(e.getKey(),coords);\n        }",
+   "        Map<WeakReference<Object>,String> prior=saved.remove(decor);\n        if(prior!=null)for(Map.Entry<WeakReference<Object>,String> e:prior.entrySet()){\n            Object coords=e.getKey().get();\n            if(coords!=null&&e.getValue()!=null)placed(e.getValue(),coords);\n        }"
+  ],
+  [
+   "Map<String,WeakReference<Object>> snapshot=new HashMap<>();\n            for(Mark m:modern.values())snapshot.put(m.mid,m.coord);",
+   "Map<WeakReference<Object>,String> snapshot=new LinkedHashMap<>();\n            for(Mark m:modern.values())snapshot.put(m.coord,m.mid);"
   ]
  ],
  "runtime/app/zipper/knot/DotStore.java": [
@@ -215,6 +243,10 @@
   [
    "7c1138e6453e73967fdad43f40978ae9ee8d171a212aa56bb8f26ff43fbad440",
    "e899dec1de5e5e23155b7e6f890d441ba5f85629d2aa73275646bcdb0cfadc89"
+  ],
+  [
+   "get() { curl -fsSL --retry 3 --retry-delay 1 \"$1\" -o \"$2\"; }",
+   "get() {\n  echo \"Loading $2\"\n  curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 --max-time 120 \"$1\" -o \"$2\"\n}"
   ]
  ],
  "stage.py": [
