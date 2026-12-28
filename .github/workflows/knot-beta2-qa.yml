@@ -1,8 +1,8 @@
 name: Knot beta2 regression and in-memory SQLite on Android 17
 on:
   push:
-    branches: [qa/knot-beta2-1.0.600]
-    paths: ['.github/workflows/knot-beta2-qa.yml', 'releases/hiro-bundles/1.0.600/**']
+    branches: [qa/knot-beta2-1.0.601]
+    paths: ['.github/workflows/knot-beta2-qa.yml', 'releases/hiro-bundles/1.0.601/**']
 permissions:
   contents: read
 jobs:
@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             releases/hiro-bundles/1.0.597
-            releases/hiro-bundles/1.0.600
+            releases/hiro-bundles/1.0.601
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -25,7 +25,7 @@ jobs:
           set -euo pipefail
           echo 'f3468ee0c55b18881e9acfcd9331fe1b070214450c2db3d3f28e7a52ddc7fd42  releases/hiro-bundles/1.0.597/source.zip' | sha256sum -c -
           unzip -q releases/hiro-bundles/1.0.597/source.zip -d probe
-          cp releases/hiro-bundles/1.0.600/{beta2.sh,beta2.zst,Verify600.java} probe/
+          cp releases/hiro-bundles/1.0.601/{beta2.sh,beta2.zst,Verify600.java} probe/
           sudo chown "$(id -u):$(id -g)" /dev/kvm
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -91,13 +91,13 @@ jobs:
         working-directory: probe
         run: |
           sed -i 's/^suites=(Handoff Boundary Speed Stock List Extra)/suites=(Scroll Handoff Boundary Speed Stock List Extra Perf)/' audit.sh
-          bash audit.sh candidate 1200601
+          bash audit.sh candidate 91228601
       - name: Confirm retained beta1 compatibility
         if: ${{ !cancelled() }}
         working-directory: probe
         run: |
           curl --retry 2 -fsSL https://github.com/2b-zipper/Knot/releases/download/v3.4.0-beta1/Knot-v3.4.0-beta1.apk -o old.apk
           echo "79083471fd4263c5912cef8a16e1cbef425d73d651cece4438a87bcb98680bf0  old.apk" | sha256sum -c -
-          java -jar morphe.jar patch --validate -p Hiro_Morphe_Patches_v1.0.600.mpp --unsigned --save-original=OFF -o qa/retained.apk -r qa/retained.json old.apk
+          java -jar morphe.jar patch --validate -p Hiro_Morphe_Patches_v1.0.601.mpp --unsigned --save-original=OFF -o qa/retained.apk -r qa/retained.json old.apk
           python3 -c 'import json; r=json.load(open("qa/retained.json"));assert r["success"] and sorted(r["appliedPatches"])==sorted(json.load(open("qa/all.json"))["appliedPatches"]) and not r["failedPatches"]'
           java -cp bin:morphe.jar:android.jar LinkTest old.apk qa/retained.apk
