@@ -3,13 +3,13 @@
 Microsoft SwiftKey Beta 9.13.16.4 専用の独立ソースです。日本語予測とSamsung絵文字、解析停止、ロックフリーMessageQueueの3項目を収録しています。
 「設定」→「入力」の予測AI欄とスペースキーのドットで動作状態が分かります。緑は通常、水色は64 MiB級、黄は32 MiB級、オレンジは16 MiB級、赤は停止、灰色は読み込み中です。「色の見方」で各段階の説明を確認できます。
 
-## [v2.0.9](https://github.com/hiro191u3n2/hiro-morphe-patches/releases/tag/hiro-swiftkey-v2.0.9)
+## [v2.0.10](https://github.com/hiro191u3n2/hiro-morphe-patches/releases/tag/hiro-swiftkey-v2.0.10)
 
-Microsoft SwiftKey Beta 9.13.16.4 向け。緑の通常モードで、1文字抜けや連打、隣のキーの打ち間違い、短文の漢字変換の候補順を調整しました。ローマ字の並びと、補った文字の前後で助詞や動詞が自然につながるかを照合します。入力した原文と自動確定に使う候補は維持します。
-補助モデルを使う開発環境で検証しました。文章や端末によって結果は変わります。Morphe ManagerでSwiftKey専用ソースを更新し、未加工の9.13.16.4に日本語入力パッチを再適用してください。
+Microsoft SwiftKey Beta 9.13.16.4 向け。緑の通常モードで、時刻・金額・人数・回数などの読みを前後の言葉と照合します。1文字抜け、連打、隣のキーの打ち間違いで候補に出にくかった熟語を補い、「予定を空ける」のような同音語の変換も改善しました。入力原文と自動確定用の候補は維持します。
+補助モデルを使う開発環境で検証しました。端末や文章によって結果は変わります。Morphe ManagerでSwiftKey専用ソースを更新し、未加工の9.13.16.4に日本語入力パッチを再適用してください。
 
 「日本語入力・予測変換を改善しSamsung絵文字に統一」を選び、同じ項目が入った旧総合版との重複選択は避けてください。
 
 [Morphe Manager 用の専用ソース](https://raw.githubusercontent.com/hiro191u3n2/hiro-morphe-patches/swiftkey-stable/patches-bundle.json)
 
-[Hiro_SwiftKey_Patches_v2.0.9.mpp](https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-swiftkey-v2.0.9/Hiro_SwiftKey_Patches_v2.0.9.mpp)
+[Hiro_SwiftKey_Patches_v2.0.10.mpp](https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-swiftkey-v2.0.10/Hiro_SwiftKey_Patches_v2.0.10.mpp)
