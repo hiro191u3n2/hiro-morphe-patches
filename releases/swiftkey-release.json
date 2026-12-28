@@ -1,21 +1,21 @@
 {
-  "version": "2.0.23",
-  "base": "2.0.22",
-  "base_sha256": "bf3d6596499475bb77e75659dbdb453b42444c52200e9bc11f9530fb9b339679",
-  "sha256": "c81f5d731bbb2688ddb4775fedc1a888ac7e671f89753e2f5ee30d75af8321cb",
-  "upload_bytes": 546128328,
-  "delta_sha256": "f0d5745a482e3016b3fa923a919ba112038f44ec7be8601d936f8c0699da2fba",
+  "version": "2.0.24",
+  "base": "2.0.23",
+  "base_sha256": "c81f5d731bbb2688ddb4775fedc1a888ac7e671f89753e2f5ee30d75af8321cb",
+  "sha256": "4f91a209bfbb6b68d8f8ff5b131fb5fc03c6aa273ca261cde9ec6e08ed99b898",
+  "upload_bytes": 546131839,
+  "delta_sha256": "66a93d2d2099a76de908a27255457fd32fb052209136121f27f39d27d32cdb00",
   "delta_parts": [
-    "b7048575a77e6024f218b5b75bfbec5d97c28a17a8411ce5ef91cdfd986ad1d6",
-    "4c2095d2d18dc7c96a08451a9f013da0ae5e57a6ee5867de17bf4cf7bac35b54",
-    "5b3a5a96a9cab591a428868b895fd136f53cb2e3579a71c81ca5698f06cd8274",
-    "1267cfac3244408ac5a25bd47eed3ee3b126793037bf6319d4ad646883f069a1",
-    "460be3e1e8fadd677c1ba9e31ec5679850bc2293a149e86ee84ae66239562d92",
-    "03be66f90e0538a7842f770f884eb900466324071c7c579403a1e31d966a9136",
-    "33245240cd47d4d3d1bc5e5ef9b68f78e45a859b1b1b9badba77254d8d781e9b",
-    "04d03b14c9c8b781e58557e4b2a96151e657fde41118434ceaf171cc91f1accd",
-    "8d86cf7f5d125c174ca94d52f762e2410103a3802647a37a09a753baa0d76e8d",
-    "af110cf5e529da9fd000c9467567a136d4843807bb26b98a3b75cd953727ea41"
+    "7708b169808d3fd3489a54cb65c36f56023c7afa635b6269b25ea3b0b6b7cfb9",
+    "18b79228abe81809ce5f637eb2789f2ace67f24810638e2c33dfb0415bad1a26",
+    "94d5b093afee9e533a2572860cbd2d561e7a4850c18d5cedf494811f2cc86a6a",
+    "b860d428525eb506bbe85de4e3b3a86aabb2fb2c7c291d753fb1f8cd7660f76c",
+    "81525b4acf87f28a2164aae22927a7355c5211c0e30692573567297d5b5b517b",
+    "ea372bd26a9be3646432e6bb339997d567727536e8daa807da19ade21d8c45d7",
+    "b87a29dedd96ba155f71c08d340de3677992447b130d96df64c0f90e6fd6dfbd",
+    "b2b78ff49b0eb888785d13c3a3b3c1af302448f424fa8c1ec9c29811d7da5e1a",
+    "ade9c7dd09bc487143635134abab470d8f10004c237debc7b221cc4588a36ef1",
+    "52d3786b310c570361d49fe3654329805f2e55a88c6bf854ea60bfe2acc5f55b"
   ],
-  "notes": "Microsoft SwiftKey Beta 9.13.16.4 向け。日本語の読みを採点する際の一時文字列を減らし、誤入力の候補探索を共有しました。削除や文中の修正でも変更前の辞書経路を再利用します。圧縮辞書の展開キャッシュを小さくし、補助AIの重みを読み取り専用で参照する方式に変更しました。圧縮辞書は初回の準備に時間がかかる場合があります。\nMorphe ManagerでSwiftKey専用ソースを更新し、未加工の9.13.16.4に日本語入力パッチを再適用してください。"
+  "notes": "Microsoft SwiftKey Beta 9.13.16.4 向け。LINEの文中で変換中の文字だけが一時的に欠ける場合に入力欄を再確認します。実際の削除や別の入力欄への切り替えは維持します。連続入力で遅れた処理が新しい候補を消す問題と、読みの変更時の先読み中断漏れを修正しました。非圧縮辞書はキャッシュに書き込めない場合も少ないメモリで読み込みます。辞書と補助AIの展開中断後に残る一時ファイルと、画面消灯通知の登録失敗からの復帰にも対応しました。 選択した語句を括弧で囲む際、閉じ括弧の挿入が続けて拒否されても、同じ範囲を選び直したときに開き括弧が重ならないようにしました。\n候補の並びは使用回数に加え、固定指定・直前に選んだ変換・文脈も反映します。今回の修正で自動確定の順序は変えていません。\nMorphe ManagerでSwiftKey専用ソースを更新し、未加工の9.13.16.4に日本語入力パッチを再適用してください。"
 }
