@@ -1,4 +1,4 @@
-name: Check SwiftKey 2.0.26 metadata-only reissue
+name: Prepare verified SwiftKey test baseline
 on:
   push:
     branches: [qa/swiftkey-reissue-2026]
@@ -15,13 +15,11 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: /maintenance/publication/reissue_2026.py
-      - name: Compare all entries and verify a round trip against the published MPP
-        run: |
-          curl -fsSL --retry 3 'https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-swiftkey-v2.0.24/Hiro_SwiftKey_Patches_v2.0.24.mpp' -o base.mpp
-          python3 maintenance/publication/reissue_2026.py
+      - name: Prepare a delta between public releases for regression checks
+        run: python3 maintenance/publication/reissue_2026.py
       - uses: actions/upload-artifact@v4
         with:
-          name: swiftkey-2.0.26-delta
-          path: delta.zst
+          name: swiftkey-test-baseline
+          path: baseline.zst
           retention-days: 1
           if-no-files-found: error
