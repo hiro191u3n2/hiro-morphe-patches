@@ -1,10 +1,10 @@
 {
-  "version": "1.0.606",
-  "base": "1.0.605",
-  "base_sha256": "3f889bd91c6fc3f8d9099c623379a8240a0207fa514120bfd101600c1d326d26",
-  "sha256": "0bb6d9667d64b3c72f624f99bbc2aeb1bcf8eea8f1966a56df60fa9108264ed7",
-  "upload_bytes": 5821795,
-  "delta_sha256": "c5dbec8c26cedc979edce31e386136897bcf1cc32135bdf4bfae66fb8ef89ca5",
-  "source_sha256": "8ade898015c0f9dc7bcadcce1314f5a33e9722fcc7037cfaebe0b7c0a1ad8d51",
-  "notes": "Copy SMS Code 1.20.7（55000）で、既読ボタンが後から付くと既読操作を逃す問題と、通知の更新で既読・消去の設定や15秒の期限がリセットされる問題を修正しました。Google メッセージとQUIKで通知時刻が同じ場合も、新しいメッセージの表示を確認して処理します。標準設定で、期限切れ・取消・操作説明・伏せ字の暗証番号やPINの誤コピーを抑えました。"
+  "version": "1.0.607",
+  "base": "1.0.606",
+  "base_sha256": "0bb6d9667d64b3c72f624f99bbc2aeb1bcf8eea8f1966a56df60fa9108264ed7",
+  "sha256": "c1543c0b7147db568884db5ca4e7687ce495fae76b7797d350589e84d8339b75",
+  "upload_bytes": 5822881,
+  "delta_sha256": "b0ece61f482a6270fe52c4f637ff2138c0cae24b1cfceaadc1f6b07e56013c4c",
+  "source_sha256": "1301c027611b432f2dd9081949eae1558c9bb3e5f1e1ac396becde8e6de046b9",
+  "notes": "Copy SMS Code 1.20.7（55000）のSMS受信モードを修正しました。Google メッセージとQUIKで通知一覧の反映が遅れた場合や起動直後でも、元の通知と一致する場合に既読・消去を再確認します。受信後にオンにした項目の遡及や、再接続後に古い通知を既読・消去する問題も修正。クリップボードが一時的に準備中の場合は、バックグラウンドで書き込み前のサービス取得だけを再試行します。"
 }
