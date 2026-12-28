@@ -1,9 +1,20 @@
 {
-  "version": "2.0.26",
-  "base": "2.0.24",
-  "base_sha256": "4f91a209bfbb6b68d8f8ff5b131fb5fc03c6aa273ca261cde9ec6e08ed99b898",
-  "sha256": "90a0b9bbc7910a7f3381ed083679381d8b9394db2b2529a8aa4a98a351d933f4",
-  "upload_bytes": 546131840,
-  "delta_sha256": "a235eb832bc7cbc8d892ab6f0d463f04fe6269d8d2000442d589881c7e574f8a",
-  "notes": "Microsoft SwiftKey Beta 9.13.16.4用のv2.0.24を再配布します。パッチの処理、辞書、AIモデルは同じです。\nMorphe ManagerでSwiftKey専用ソースを更新してください。v2.0.24を適用済みの場合、アプリへの再適用は不要です。v2.0.23以前から日本語入力の修正を取り込む場合は、未加工の9.13.16.4に日本語入力パッチを再適用してください。"
+  "version": "2.0.27",
+  "base": "2.0.26",
+  "base_sha256": "90a0b9bbc7910a7f3381ed083679381d8b9394db2b2529a8aa4a98a351d933f4",
+  "sha256": "1eda8cead63d29769c73a4aa7a86301038dcf7284581f245f7c0816eeae10000",
+  "upload_bytes": 546132752,
+  "delta_sha256": "200d99e705dfe0fe14ee43c7d2ae211086e2bea29a6840d7fd90a76a21f3a8dc",
+  "delta_parts": [
+    "bce49892f31cc885da2acfe0077d64d838001e1a1e8f115b89e55318e54884e8",
+    "d033c1864391f431fb26d6d66a97c9c8950658dbe9051a53b477a625cda29268",
+    "098db44bcf9a304feb59d03f3eed9cd9bd048a77b71f3e507a46c2c3bcd1dd12",
+    "c93a4d54735ed5b73eb65cb2f158305748013a3381c454c2a8d69222adb83ef4",
+    "8b38620b41d9d91fc4d81e5df820d39806ca65bc8da1c1c941a725e161748fd5",
+    "33fa8c281554c3f7bf5821694de4af27372acaf43562fdd1950d9464580b01a0",
+    "6eca992ffaa92b1ca097035485c6a9e3444a18096ba17f215e22603f583843ba",
+    "b8438a297b145bc201cc2b40e8c3a1d7adceb5635140c1cef6564fdc5095040e",
+    "5a8c78af1c7d5e49c0868d369b8fa47e6160665ad9ff59bfc17e4f45d4c85d18"
+  ],
+  "notes": "Microsoft SwiftKey Beta 9.13.16.4向け。LINEの長文で変換中の文字だけが一時的に欠けたとき、同じ入力欄の前後の文を照合して読み直します。英数字を貼り付けた直後や末尾を削除した後の日本語入力で、直前の語が上書きされる問題を修正しました。\n使用回数の読み込みや保存が一時的に失敗した場合に再試行し、画面点灯や省電力解除の通知が届かなかった場合は入力再開時に状態を確認します。辞書や補助AIのキャッシュを保存できない場合の再読み込みも減らしました。\nMorphe ManagerでSwiftKey専用ソースを更新し、未加工の9.13.16.4に「日本語入力・予測変換を改善しSamsung絵文字に統一」と使用中の項目を再適用してください。実機での動作は未確認です。"
 }
