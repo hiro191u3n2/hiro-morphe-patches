@@ -33,7 +33,7 @@ for part in call_audio fixed_talk_order end_call_shortcut; do
 done
 m=Hiro_Morphe_Patches_v1.0.600.mpp
 zstd -d --long=26 --patch-from=old.mpp beta2.zst -o "$m"
-echo "326d795123693bd5174a279a501373880449ac8444f00e01bd50a14ffd68e2e8  $m" | sha256sum -c -
+echo "496920e278217164a8bce634ef9cb2415bc939f2248df801571430a78741f3e4  $m" | sha256sum -c -
 cp Verify600.java probe/
 sed -i 's/case "Scroll": Scroll.run/case "Scroll": Verify600.run(AuditProbe.this); Scroll.run/' probe/AuditProbe.java
 sed '/^emit chat_rows/,$d' build.sh > prepare-beta2.sh

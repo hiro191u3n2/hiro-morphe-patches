@@ -91,7 +91,7 @@ jobs:
         working-directory: probe
         run: |
           sed -i 's/^suites=(Handoff Boundary Speed Stock List Extra)/suites=(Scroll Handoff Boundary Speed Stock List Extra Perf)/' audit.sh
-          bash audit.sh candidate 260128
+          bash audit.sh candidate 1200601
       - name: Confirm retained beta1 compatibility
         if: ${{ !cancelled() }}
         working-directory: probe

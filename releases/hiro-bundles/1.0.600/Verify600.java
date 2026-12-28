@@ -66,6 +66,9 @@ public final class Verify600 {
   JSONObject item=new JSONObject().put("t",label);ReceiptRetention.restoreTime(item,253402300800000L);
   ok(!item.has("tMs"),"time restore"); item.put("tMs",253402300800000L);
   ok(ReceiptRetention.saveTime(f,label,item)==f.parse(label).getTime(),"time save");
+  for(String invalid:new String[]{"2026-12-28 10:15:22bad","10000-01-01 00:00:00","2026-02-30 10:15:22"})
+   ok(ReceiptRetention.saveTime(f,invalid,item)==0,"legacy invalid "+invalid);
+  Log.i("KnotAudit","K600 LEGACY PASS invalid date, year, trailing text");
   Log.i("KnotAudit","K600 PASS depth+windows, recycled notice bitmap, SQL opening integer+text, invalid receipt");
  }
 }
