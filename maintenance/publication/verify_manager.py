@@ -26,9 +26,17 @@ def verify(mpp, previous, version, markdown):
         fetch(DESKTOP, "2f95d8784a21139abd574b9ca3f17c255e465fce74e0c1e30632671efeb749ce", jar)
         subprocess.run(["javac", "-encoding", "UTF-8", "-cp", jar, "-d", tmp, HERE/"BundleCatalog.java", HERE/"SingleTikTokVersion.java"], check=True)
         subprocess.run(["java", "-cp", f"{tmp}:{jar}", "SingleTikTokVersion", mpp], check=True)
+        release_dir = Path("releases/hiro-bundles")
+        changes = read_changes(release_dir / version / "manager-changes.tsv")
+        # Saved Manager choices use package + patch name, independent of localized app labels.
+        before = parse_catalog((release_dir / previous / "manager-android-catalog.tsv").read_text())
+        existing = {(pkg, name) for pkg, _, name in before}
+        existing.difference_update((pkg, name) for kind, pkg, name in changes if kind == "added")
+        previous_keys = tmp/"previous.tsv"
+        previous_keys.write_text("".join(f"{pkg}\t{name}\n" for pkg, name in sorted(existing)))
         catalog = tmp/"catalog.tsv"
         with catalog.open("wb") as out:
-            subprocess.run(["java", "-cp", f"{tmp}:{jar}", "BundleCatalog", mpp], stdout=out, check=True)
+            subprocess.run(["java", "-cp", f"{tmp}:{jar}", "BundleCatalog", mpp, previous_keys], stdout=out, check=True)
         with ZipFile(mpp) as archive:
             if catalog.read_bytes() != archive.read(CATALOG):
                 raise ValueError("Badge catalog does not match the patches loaded from the MPP")
@@ -42,7 +50,6 @@ def verify(mpp, previous, version, markdown):
                         HERE/"HostConfig.kt", HERE/"BuildConfig.kt", "-include-runtime", "-d", out], check=True)
         notes = tmp/"CHANGELOG.md"
         notes.write_text(markdown)
-        release_dir = Path("releases/hiro-bundles")
         android_catalog = release_dir / version / "manager-android-catalog.tsv"
         rows = parse_catalog(catalog.read_text())
         if android_catalog.is_file():
@@ -51,7 +58,6 @@ def verify(mpp, previous, version, markdown):
                 raise ValueError("Android catalog is missing a JVM-selectable patch")
             rows = android
 
-        changes = read_changes(release_dir / version / "manager-changes.tsv")
         check(rows, changes, version, markdown)
         # Keep every release since the over-broad notifications began in the regression matrix.
         baseline = "1.0.391"
