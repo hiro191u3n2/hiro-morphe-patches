@@ -1,3 +1,11 @@
+# [2.0.29](https://github.com/hiro191u3n2/hiro-morphe-patches/releases/tag/hiro-swiftkey-v2.0.29) (2026-12-29)
+
+Microsoft SwiftKey Beta 9.13.16.4向け。回数の「回」と「階」の区別や、ローマ字の1文字抜けの補正に加え、短文で助詞と前後の言葉を照合し、英字や人名が先に出る場合の変換を改善しました。
+通常モードの先読みでは、移動先や直前の動作を使って、上り下りや開閉など反対の意味を持つ候補を区別します。
+Morphe ManagerでSwiftKey専用ソースを更新し、未加工の9.13.16.4に「日本語入力・予測変換を改善しSamsung絵文字に統一」と使用中の項目を再適用してください。実機での動作は未確認です。
+
+* `日本語入力・予測変換を改善しSamsung絵文字に統一` を更新しました。
+
 # [2.0.28](https://github.com/hiro191u3n2/hiro-morphe-patches/releases/tag/hiro-swiftkey-v2.0.28) (2026-12-29)
 
 Microsoft SwiftKey Beta 9.13.16.4向け。通常モードで、回数の「回」と建物の「階」を前後の言葉から判別し、誤入力時の候補を改善しました。短文やローマ字が1文字抜けた入力では、名詞と助詞、動詞のつながりを見て漢字候補を選びます。
