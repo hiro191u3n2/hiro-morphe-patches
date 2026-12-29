@@ -1,3 +1,10 @@
+# [2.0.30](https://github.com/hiro191u3n2/hiro-morphe-patches/releases/tag/hiro-swiftkey-v2.0.30) (2026-12-29)
+
+Microsoft SwiftKey Beta 9.13.16.4向け。通常モードで、文字抜け・回数の補正、文の区切りと最大20候補の再評価、同じ入力欄の話題や動作の順序を使った先読みを追加。選び直しや補正の取り消しを端末内で学習します。追加の個人学習はAndroidの鍵保管機能を利用し、アプリ別の統計を暗号化して保存します。単語削除時は追加学習分をすべて消去します。入力本文は追加の保存対象に含みません。
+Morphe ManagerでSwiftKey専用ソースを更新し、未加工の9.13.16.4に「日本語入力・予測変換を改善しSamsung絵文字に統一」と使用中の項目を再適用してください。実機での動作は未確認です。
+
+* `日本語入力・予測変換を改善しSamsung絵文字に統一` を更新しました。
+
 # [2.0.29](https://github.com/hiro191u3n2/hiro-morphe-patches/releases/tag/hiro-swiftkey-v2.0.29) (2026-12-29)
 
 Microsoft SwiftKey Beta 9.13.16.4向け。回数の「回」と「階」の区別や、ローマ字の1文字抜けの補正に加え、短文で助詞と前後の言葉を照合し、英字や人名が先に出る場合の変換を改善しました。
