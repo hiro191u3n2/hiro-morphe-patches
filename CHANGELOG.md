@@ -1,3 +1,10 @@
+# [2.1.8](https://github.com/hiro191u3n2/hiro-morphe-patches/releases/tag/hiro-swiftkey-v2.1.8) (2026-12-30)
+
+Microsoft SwiftKey Beta 9.13.16.4向け。緑の通常モードで、脱字や二重の打ち間違いを含む短文、回数と動詞の組み合わせ、次の単語の予測を改善しました。読みと候補が一致した場合の再計算を減らし、文法と文字の重み表を圧縮しました。
+SwiftKey専用ソースを更新し、未加工の9.13.16.4に「日本語入力・予測変換を改善しSamsung絵文字に統一」と使用中の項目を再適用してください。Galaxy実機での動作は未確認です。
+
+* `日本語入力・予測変換を改善しSamsung絵文字に統一` を更新しました。
+
 # [2.1.7](https://github.com/hiro191u3n2/hiro-morphe-patches/releases/tag/hiro-swiftkey-v2.1.7) (2026-12-29)
 
 Microsoft SwiftKey Beta 9.13.16.4向け。緑の通常モードで、短文の漢字候補、回数と動詞、脱字と複数の打ち間違い、文脈に沿った次語の判定を改良しました。変換途中の文字列の生成を減らし、辞書データの一部を内容を変えずに再圧縮しました。
