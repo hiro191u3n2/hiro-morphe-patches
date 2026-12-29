@@ -1,0 +1,30 @@
+name: Verify Knot baseline and Morphe test inputs
+on:
+  push:
+    branches: [qa/knot-609-compatibility]
+    paths: ['.github/workflows/knot-baseline.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check the published patch and matching CLI for the local regression suite
+        run: |
+          set -eu
+          curl -fLsS --retry 2 https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.608/Hiro_Morphe_Patches_v1.0.608.mpp -o old.mpp
+          curl -fLsS --retry 2 https://github.com/MorpheApp/morphe-desktop/releases/download/v2.7.0/morphe-desktop-2.7.0-all.jar -o morphe.jar
+          echo "26f90d747ce4980a691807c327390027dc495a95833a72e2c2d4085d0d0b7cc1  old.mpp" | sha256sum -c -
+          echo "7d6a28a58bd772f80646f6c4aa3bf5fae7836ded0702705750a5bd5d6144b583  morphe.jar" | sha256sum -c -
+          unzip -tq old.mpp
+          unzip -tq morphe.jar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: knot-compatibility-inputs
+          path: |
+            old.mpp
+            morphe.jar
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
