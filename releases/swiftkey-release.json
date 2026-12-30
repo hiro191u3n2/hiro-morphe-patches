@@ -1,22 +1,21 @@
 {
-  "version": "2.1.16",
-  "base": "2.1.15",
-  "base_sha256": "48dff338b7fd922e1c55dead639bf275d2c90f79d74c8a8a0b8f25db38ac2bb8",
-  "sha256": "ec4adae3ab187557f64f3ed6f49e5dd82187a6ada64acda308f28ea228254a9a",
-  "upload_bytes": 543302791,
-  "delta_sha256": "5aec0972edca74e2018f037e51535feff6093fe79becbb68fbb36a3d4b678002",
+  "version": "2.1.17",
+  "base": "2.1.16",
+  "base_sha256": "ec4adae3ab187557f64f3ed6f49e5dd82187a6ada64acda308f28ea228254a9a",
+  "sha256": "0bdf4f4c4f9763e52018a95e5dbbf21ae15de25f586ce5e3e1aa3b8a1e75bf6b",
+  "upload_bytes": 543351538,
+  "delta_sha256": "84edae11b38546c81029543ff3ae0eb260be884f862e97b30994e865e67eeb20",
   "delta_parts": [
-    "c82765a47a68366c12fdd2e2c03a8fd79f9ee8628536ed049fb63e7650463776",
-    "e5b07f919e457be6ae6e2ab84152307fcd9fdb425881ac6cc88b94d8dc5eb104",
-    "f4d18bfbda40f80edd81e4c8a03b31432bea6b57769b493366bc555ba8e490e0",
-    "bcdb3f3aaeddc549c95e33158cd7b25774539df4eefd547536008dbd74955152",
-    "c3786a3cf469a28dec0bcfcccdfe345e500c5f2cbb6f4c3d84410ad58c7ceaa3",
-    "a419961688eb2aaee947302d887d23c256a644e5d750e1668f9b87724ed01055",
-    "8c6ef71f5cd082ff02e38b1c84acd41ac6673eafb7a8a3f64926e6b1c77453ac",
-    "c6480ec3e43ab7d8fde24315c9de9347966dc2f156b6f613677016101602c33e",
-    "1db466259ec66a37ed30b2f8223f883e999fc1b76d2c2d7cbc1d0161a6d939a2",
-    "75b7272c1e08270cf2e541e9ac5f2dc25e71017e732eabea607cad3c30528400",
-    "676d4aebb5ce69b2faef1788481a60d8cc0352b499789707f00d5cfa3903c2be"
+    "9564be58994f2dfe825507d81138d63438d29d58920463004ea246006235b972",
+    "d93927270d61ad459fa3d6e4d9f22ba35fb035d35b476621f7fdbda7ec071d29",
+    "31773517107b19fe086f991fc62410469c25804d378f268f29411882fda1243d",
+    "52b2417f9320076dbdce8f07f84f5aeb4d9be091d663853be8925cd96a176992",
+    "85b9071b98e2b9a41155d43d1a79c3423d5a140edf7f741d8dac084056088c40",
+    "7f9d4a67da6a4b46d57e64ee2508af49f858f855bd0fa5d22afcc610304f7f7c",
+    "0a9a4ed1abd9b048bed05d5156863b552ed20c9f3182cfcf3ad06f3172392255",
+    "c20132f9cb837496a09d31c7bd2090d78d43e72ed3d89acdbffd3ad7c13fa1a5",
+    "0c8e0f1039188ef2027bb37a0eaa124e2d819808bb4f2a367a8b37a8b0ed04ce",
+    "0d75cc2dc714e99b17359def6e344e60a4874e81a64766836fd3f0af5124bb74"
   ],
-  "notes": "Microsoft SwiftKey Beta 9.13.16.4向け。複数の打ち間違いを含む入力の候補を広げ、読み・助詞・語のつながりを照合して順位を調整。時間や会話の流れに沿った先読みを強化し、辞書の圧縮と連続入力時の再利用、古い処理の打ち切りを追加しました。未確定のかなを優先する処理を維持しています。\nSwiftKey専用ソースを更新し、未加工の9.13.16.4に「日本語入力・予測変換を改善しSamsung絵文字に統一」と使用中の項目を再適用してください。Galaxy実機での動作は未確認です。"
+  "notes": "Microsoft SwiftKey Beta 9.13.16.4向け。複数の誤入力を文節ごとに再解析し、上位2候補の読みと意味を比較。自由先読みは時制・人物・目的と文体を考慮します。連続入力時の探索を抑え、入力が一段落した後で候補を再評価。省電力設定・発熱・電池残量に応じて追加処理を制限します。未確定のかなは入力どおりに保つ方針を維持しています。\nSwiftKey専用ソースを更新し、未加工の9.13.16.4に「日本語入力・予測変換を改善しSamsung絵文字に統一」と使用中の項目を再適用してください。Galaxy実機での動作は未確認です。"
 }
