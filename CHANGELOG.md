@@ -1,3 +1,10 @@
+# [2.1.26](https://github.com/hiro191u3n2/hiro-morphe-patches/releases/tag/hiro-swiftkey-v2.1.26) (2026-12-31)
+
+Microsoft SwiftKey Beta 9.13.16.4向け。日本語入力時の読みの計算と第一候補の比較をまとめ、長文・誤打補正・途中補完・次の語の探索を高速化しました。辞書と順位判定用の表を小さくし、候補の順序、未確定文字、確定操作、個人学習の扱いを維持します。Galaxy実機での動作は未確認です。
+SwiftKey専用ソースを更新し、未加工の9.13.16.4に「日本語入力・予測変換を改善しSamsung絵文字に統一」と使用中の項目を再適用してください。
+
+* `日本語入力・予測変換を改善しSamsung絵文字に統一` を更新しました。
+
 # [2.1.25](https://github.com/hiro191u3n2/hiro-morphe-patches/releases/tag/hiro-swiftkey-v2.1.25) (2026-12-30)
 
 Microsoft SwiftKey Beta 9.13.16.4向け。読みと文節が一致する場合の誤打探索を短縮し、補完辞書のメモリ使用量を削減しました。第一候補の比較、入力途中の語尾補完と、確定後の短い続きの予測を調整しました。未確定文字と端末内の学習履歴は維持します。
