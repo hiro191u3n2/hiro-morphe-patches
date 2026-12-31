@@ -67,7 +67,7 @@ jobs:
           sed -i '/^disk.dataPartition.size/d' "$cfg"
           echo "disk.dataPartition.size=6G" >> "$cfg"
           df -h "$HOME"
-          emulator -avd black -partition-size 6144 -wipe-data -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -memory 2048 -cores 2 > "$RUNNER_TEMP/device.log" 2>&1 &
+          emulator -avd black -partition-size 6144 -wipe-data -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -no-metrics -memory 4096 -cores 2 > "$RUNNER_TEMP/device.log" 2>&1 &
           emu=$!
           trap 'adb emu kill || true' EXIT
           for i in $(seq 1 135);do

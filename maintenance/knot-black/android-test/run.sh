@@ -16,7 +16,19 @@ zipalign -f 4 build/unpacked.apk build/input.apk
 # One-off debug identity for the disposable probe in this emulator only.
 keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 2 -dname "CN=Android Debug,O=Android,C=US"
 apksigner sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:android --out build/check.apk build/input.apk
-adb install -t build/check.apk
+installed=no
+sleep 10
+for tries in $(seq 1 14);do
+  if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ] && adb shell pm path android 2>/dev/null | grep -q 'package:'; then
+    if timeout 50 adb install --no-incremental --no-streaming -t -r build/check.apk; then installed=yes;break;fi
+  fi
+  sleep 6
+done
+if [ "$installed" != yes ]; then
+  adb logcat -b crash -d | tail -70
+  adb shell service check package
+  exit 1
+fi
 adb shell am start -W -n org.hiropatches.blackprobe/qa.ProbeActivity
 for i in $(seq 1 20); do
   if adb shell run-as org.hiropatches.blackprobe cat files/result.txt >build/android.log 2>/dev/null && grep -Eq 'PASS Android framework probe|Exception|Error' build/android.log; then break; fi
