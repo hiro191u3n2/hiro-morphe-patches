@@ -52,7 +52,16 @@ jobs:
           test -n "$pkg"
           echo "Image $pkg"
           sdkmanager --install "$pkg" "emulator" "platform-tools" > "$RUNNER_TEMP/android.log" 2>&1 || { tail -c 800 "$RUNNER_TEMP/android.log"; exit 1; }
-          echo no | avdmanager create avd --name black --package "$pkg" --force
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n black -k "$pkg" --force --path "$ANDROID_AVD_HOME/black.avd" --device pixel_6
+          avdmanager list avd
+          if [ ! -f "$ANDROID_AVD_HOME/black.ini" ];then
+            test -s "$ANDROID_AVD_HOME/black.avd/config.ini"
+            printf 'avd.ini.encoding=UTF-8\npath=%s/black.avd\ntarget=%s\n' "$ANDROID_AVD_HOME" "$(cut -d';' -f2 <<<"$pkg")" >"$ANDROID_AVD_HOME/black.ini"
+          fi
+          emulator -list-avds
           if [ -e /dev/kvm ] && [ ! -w /dev/kvm ];then sudo setfacl -m u:"$(id -un)":rw /dev/kvm;fi
           emulator -avd black -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -memory 2048 -cores 2 > "$RUNNER_TEMP/device.log" 2>&1 &
           emu=$!
