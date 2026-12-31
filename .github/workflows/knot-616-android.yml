@@ -1,0 +1,81 @@
+name: Android test of Knot home and chat backgrounds
+on:
+  push:
+    branches: [qa/knot-status-616]
+    paths: ['.github/workflows/knot-616-android.yml', 'maintenance/knot-black/android-test/**', 'maintenance/knot-black/runtime/**']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            maintenance/knot-black
+            releases/hiro-bundles/1.0.615
+      - name: Rebuild on SDK 37 with matching public inputs
+        working-directory: maintenance/knot-black
+        run: |
+          set -euo pipefail
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          export PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          cmp base-android.tsv ../../releases/hiro-bundles/1.0.615/manager-android-catalog.tsv
+          for release in v3.4.0-beta{2,3,4}; do
+            f="https://github.com/2b-zipper/Knot/releases/download/$release/Knot-$release.apk"
+            curl -fsSL --retry 2 "$f" -o "${release##*-}.apk"
+          done
+          mv beta4.apk original.apk
+          curl -fsSL --retry 2 https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip -o d2j.zip
+          echo "ee7c45eb3c1d2474a6145d8d447e651a736a22d9664b6d3d3be5a5a817dda23a  d2j.zip" | sha256sum -c -
+          unzip -qo d2j.zip
+          ln -s dex-tools-v2.4/lib d2j
+          curl -fsSL --retry 2 https://github.com/MorpheApp/morphe-desktop/releases/download/v2.7.0/morphe-desktop-2.7.0-all.jar -o morphe.jar
+          curl -fsSL --retry 2 https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.615/Hiro_Morphe_Patches_v1.0.615.mpp -o old.mpp
+          ln -s "$ANDROID_HOME/build-tools/37.0.0/lib/d8.jar" d8.jar
+          ln -s "$ANDROID_HOME/build-tools/37.0.0/dexdump" dexdump
+          ln -s "$ANDROID_HOME/platforms/android-37.0/android.jar" android.jar
+          sha256sum d8.jar android.jar
+          bash make-stubs.sh
+          bash runtime.sh
+          echo "792630b6f4c545ea118991e480fa16f817081db4bbbd372fa0515fecd2e63c5c  runtimeDex/classes.dex" | sha256sum -c -
+          bash android-test/build.sh ..
+      - name: Render synthetic views with the packaged extension on Android
+        working-directory: maintenance/knot-black
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager --list > "$RUNNER_TEMP/sdk.txt"
+          pkg=$(awk '$1 ~ /^system-images;android-(37(\.0)?|36);(google_apis|default);x86_64$/ {print $1}' "$RUNNER_TEMP/sdk.txt"|sort -Vr|head -1)
+          test -n "$pkg"
+          echo "Image $pkg"
+          sdkmanager --install "$pkg" "emulator" "platform-tools" > "$RUNNER_TEMP/android.log" 2>&1 || { tail -c 800 "$RUNNER_TEMP/android.log"; exit 1; }
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n black -k "$pkg" --force --path "$ANDROID_AVD_HOME/black.avd" --device pixel_6
+          avdmanager list avd
+          if [ ! -f "$ANDROID_AVD_HOME/black.ini" ];then
+            test -s "$ANDROID_AVD_HOME/black.avd/config.ini"
+            printf 'avd.ini.encoding=UTF-8\npath=%s/black.avd\ntarget=%s\n' "$ANDROID_AVD_HOME" "$(cut -d';' -f2 <<<"$pkg")" >"$ANDROID_AVD_HOME/black.ini"
+          fi
+          emulator -list-avds
+          if [ -e /dev/kvm ] && [ ! -w /dev/kvm ];then sudo setfacl -m u:"$(id -un)":rw /dev/kvm;fi
+          cfg="$ANDROID_AVD_HOME/black.avd/config.ini"
+          sed -i '/^disk.dataPartition.size/d' "$cfg"
+          echo "disk.dataPartition.size=6G" >> "$cfg"
+          df -h "$HOME"
+          emulator -avd black -partition-size 6144 -wipe-data -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -no-metrics -memory 4096 -cores 2 > "$RUNNER_TEMP/device.log" 2>&1 &
+          emu=$!
+          trap 'adb emu kill || true' EXIT
+          for i in $(seq 1 135);do
+            if ! kill -0 "$emu"; then tail -40 "$RUNNER_TEMP/device.log"; exit 1;fi
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ];then break;fi
+            sleep 2
+          done
+          adb shell getprop ro.build.version.release
+          adb shell df -h /data /data/local/tmp
+          adb shell getprop sys.boot_completed
+          bash android-test/run.sh
