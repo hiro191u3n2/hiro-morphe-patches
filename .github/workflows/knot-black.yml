@@ -41,6 +41,7 @@ jobs:
           sha256sum d8.jar android.jar
           bash build.sh
           bash check-host.sh
+          bash check-runtime.sh
       - name: Compare Android and desktop patch application
         working-directory: maintenance/knot-black
         run: |
@@ -61,3 +62,16 @@ jobs:
           notes=(r/'manager-entry.md').read_text().strip()+'\n\n'+P('CHANGELOG.md').read_text()
           verify(next(P('maintenance/knot-black').glob('Hiro*.mpp')),'1.0.613','1.0.614',notes)
           PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Knot-3.4.0-beta4-Hiro-1.0.614-QA
+          path: |
+            maintenance/knot-black/outgoing/
+            maintenance/knot-black/qa/matrix.json
+            maintenance/knot-black/qa/host.links
+            maintenance/knot-black/qa/merge.log
+            maintenance/knot-black/qa/defaults.txt
+            maintenance/knot-black/qa/zip.log
+            maintenance/knot-black/qa/android-host.log
+          retention-days: 7
+          if-no-files-found: error
