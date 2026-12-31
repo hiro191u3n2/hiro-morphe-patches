@@ -1,4 +1,4 @@
-package qa;
+package org.hiropatches.blackprobe;
 
 import android.app.Activity;
 import android.os.Bundle;

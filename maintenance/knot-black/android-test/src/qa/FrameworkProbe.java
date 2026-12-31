@@ -1,4 +1,4 @@
-package qa;
+package org.hiropatches.blackprobe;
 
 import android.content.Context;
 import android.graphics.Bitmap;
