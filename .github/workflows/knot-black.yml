@@ -1,0 +1,26 @@
+name: Knot beta4 pure black regression
+on:
+  push:
+    branches: [qa/knot-340b4-pure-black]
+    paths: ['.github/workflows/knot-black.yml', 'maintenance/knot-black/**']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Confirm upstream versions and build tools
+        run: |
+          set -euo pipefail
+          ls "$ANDROID_HOME/platforms/" "$ANDROID_HOME/build-tools/"
+          for f in https://github.com/2b-zipper/Knot/releases/download/v3.4.0-beta{2,3,4}/Knot-v3.4.0-beta{2,3,4}.apk; do
+            release=$(basename "$(dirname "$f")")
+            [ "Knot-$release.apk" = "$(basename "$f")" ] || continue
+            curl -fsSL --retry 2 "$f" -o "$release.apk" && sha256sum "$release.apk" || echo "unavailable $release"
+          done
+          curl -fsSL --retry 2 https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip -o d2j.zip && sha256sum d2j.zip
+          curl -fsSL --retry 2 https://github.com/MorpheApp/morphe-desktop/releases/download/v2.7.0/morphe-desktop-2.7.0-all.jar -o morphe.jar
+          curl -fsSL --retry 2 https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.613/Hiro_Morphe_Patches_v1.0.613.mpp -o old.mpp
+          sha256sum morphe.jar old.mpp
+          test -e v3.4.0-beta4.apk
