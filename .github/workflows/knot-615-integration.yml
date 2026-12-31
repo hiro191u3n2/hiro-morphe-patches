@@ -1,0 +1,75 @@
+name: Knot beta4 pure black regression
+on:
+  push:
+    branches: [qa/knot-340b4-pure-black-615]
+    paths: ['.github/workflows/knot-615-integration.yml', 'maintenance/knot-black/**']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            maintenance/knot-black
+            releases/hiro-bundles
+            maintenance/publication
+      - name: Rebuild on SDK 37 with matching public inputs
+        working-directory: maintenance/knot-black
+        run: |
+          set -euo pipefail
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          export PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          cmp base-android.tsv ../../releases/hiro-bundles/1.0.614/manager-android-catalog.tsv
+          for release in v3.4.0-beta{2,3,4}; do
+            f="https://github.com/2b-zipper/Knot/releases/download/$release/Knot-$release.apk"
+            curl -fsSL --retry 2 "$f" -o "${release##*-}.apk"
+          done
+          mv beta4.apk original.apk
+          curl -fsSL --retry 2 https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip -o d2j.zip
+          echo "ee7c45eb3c1d2474a6145d8d447e651a736a22d9664b6d3d3be5a5a817dda23a  d2j.zip" | sha256sum -c -
+          unzip -qo d2j.zip
+          ln -s dex-tools-v2.4/lib d2j
+          curl -fsSL --retry 2 https://github.com/MorpheApp/morphe-desktop/releases/download/v2.7.0/morphe-desktop-2.7.0-all.jar -o morphe.jar
+          curl -fsSL --retry 2 https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-v1.0.614/Hiro_Morphe_Patches_v1.0.614.mpp -o old.mpp
+          ln -s "$ANDROID_HOME/build-tools/37.0.0/lib/d8.jar" d8.jar
+          ln -s "$ANDROID_HOME/build-tools/37.0.0/dexdump" dexdump
+          ln -s "$ANDROID_HOME/platforms/android-37.0/android.jar" android.jar
+          sha256sum d8.jar android.jar
+          bash build.sh
+          bash check-runtime.sh
+      - name: Compare Android and desktop patch application
+        working-directory: maintenance/knot-black
+        run: |
+          set -euo pipefail
+          JOBS=2 bash apply.sh || { tail -n 25 qa/matrix/only.log qa/matrix/combined.log || true; exit 1; }
+      - name: Check official Manager change selection
+        run: |
+          set -euo pipefail
+          (cd maintenance/knot-black && python3 stage.py)
+          mkdir -p releases/hiro-bundles/1.0.615
+          cp maintenance/knot-black/outgoing/manager-* releases/hiro-bundles/1.0.615/
+          PYTHONPATH=maintenance/publication python3 - <<'PY'
+          from pathlib import Path as P
+          from verify_manager import verify
+          r=P("releases/hiro-bundles/1.0.615")
+          def catalog(d):return set((d/'manager-android-catalog.tsv').read_text().splitlines())
+          assert catalog(r)==catalog(r.parent/'1.0.614')
+          notes=(r/'manager-entry.md').read_text().strip()+'\n\n'+P('CHANGELOG.md').read_text()
+          verify(next(P('maintenance/knot-black').glob('Hiro*.mpp')),'1.0.614','1.0.615',notes)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Knot-3.4.0-beta4-Hiro-1.0.615-QA
+          path: |
+            maintenance/knot-black/outgoing/
+            maintenance/knot-black/qa/matrix.json
+            maintenance/knot-black/qa/host.links
+            maintenance/knot-black/qa/defaults.txt
+            maintenance/knot-black/qa/zip.log
+            maintenance/knot-black/qa/android-host.log
+          retention-days: 7
+          if-no-files-found: error
