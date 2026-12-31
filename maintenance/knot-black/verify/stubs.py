@@ -16,7 +16,7 @@ stub(k+'SettingsStore','class SettingsStore{public static android.content.Contex
 stub("ul6.i","class i{}")
 stub("wl6.g","class g{public static boolean g(android.view.View root,ul6.i[] args){return true;}}")
 stub('android.content.res.ColorStateList','class ColorStateList{}')
-stub('android.content.res.Configuration','class Configuration{public int mode;public Configuration(){} public Configuration(Configuration c){mode=c.mode;}public boolean equals(Object o){return o instanceof Configuration c&&mode==c.mode;}}')
+stub('android.content.res.Configuration','class Configuration{public int mode;public Configuration(){} public Configuration(Configuration c){mode=c.mode;}public boolean equals(Configuration c){return c!=null&&mode==c.mode;}}')
 stub('android.content.res.XmlResourceParser','interface XmlResourceParser extends AutoCloseable {int next();int getAttributeResourceValue(String namespace,String key,int fallback);String getName();int getDepth();void close();}')
 stub('android.content.res.Resources','''class Resources{
  public Configuration c=new Configuration();public int opens,closed;
