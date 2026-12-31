@@ -10,8 +10,6 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
-import android.os.Looper;
-import android.view.ContextThemeWrapper;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -38,13 +36,8 @@ public final class FrameworkProbe {
         correctDirectory.setAccessible(true);
     }
 
-    static Context systemContext() throws Exception {
-        if (Looper.getMainLooper() == null) Looper.prepareMainLooper();
-        Class<?> type = Class.forName("android.app.ActivityThread");
-        Object thread = type.getMethod("systemMain").invoke(null);
-        Context base = (Context) type.getMethod("getSystemContext").invoke(thread);
-        return new ContextThemeWrapper(base, android.R.style.Theme_Material_NoActionBar);
-    }
+    static final java.io.ByteArrayOutputStream data = new java.io.ByteArrayOutputStream();
+    static final java.io.PrintStream report = new java.io.PrintStream(data);
 
     static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);
@@ -74,7 +67,7 @@ public final class FrameworkProbe {
         int color = image.getPixel(20, 12);
         image.recycle();
         expect(label, color, expected);
-        System.out.printf(Locale.ROOT, "%s #%08x%n", label, color);
+        report.printf(Locale.ROOT, "%s #%08x%n", label, color);
     }
 
     void flat(View v, int id, int color, int expected, String label) throws Exception {
@@ -93,7 +86,7 @@ public final class FrameworkProbe {
             expect(label + " transparent top", out.getPixel(x, TOP / 2), Color.TRANSPARENT);
             expect(label + " lower area", out.getPixel(x, H * 3 / 4), expected);
         }
-        System.out.printf(Locale.ROOT, "%s top #%08x lower #%08x%n", label,
+        report.printf(Locale.ROOT, "%s top #%08x lower #%08x%n", label,
                 out.getPixel(W / 2, TOP / 2), out.getPixel(W / 2, H * 3 / 4));
         out.recycle();
     }
@@ -151,17 +144,4 @@ public final class FrameworkProbe {
         directory();
     }
 
-    public static void main(String[] args) {
-        try {
-            System.out.println("Android API " + Build.VERSION.SDK_INT);
-            new FrameworkProbe(systemContext()).test();
-            System.out.println("PASS Android framework probe");
-            System.out.flush();
-            System.exit(0);
-        } catch (Throwable t) {
-            t.printStackTrace(System.err);
-            System.err.flush();
-            System.exit(1);
-        }
-    }
 }
