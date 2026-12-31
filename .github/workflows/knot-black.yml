@@ -14,9 +14,8 @@ jobs:
         run: |
           set -euo pipefail
           ls "$ANDROID_HOME/platforms/" "$ANDROID_HOME/build-tools/"
-          for f in https://github.com/2b-zipper/Knot/releases/download/v3.4.0-beta{2,3,4}/Knot-v3.4.0-beta{2,3,4}.apk; do
-            release=$(basename "$(dirname "$f")")
-            [ "Knot-$release.apk" = "$(basename "$f")" ] || continue
+          for release in v3.4.0-beta{2,3,4}; do
+            f="https://github.com/2b-zipper/Knot/releases/download/$release/Knot-$release.apk"
             curl -fsSL --retry 2 "$f" -o "$release.apk" && sha256sum "$release.apk" || echo "unavailable $release"
           done
           curl -fsSL --retry 2 https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip -o d2j.zip && sha256sum d2j.zip
