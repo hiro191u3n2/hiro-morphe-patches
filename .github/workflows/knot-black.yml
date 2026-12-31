@@ -15,7 +15,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             maintenance/knot-black
-            releases/hiro-bundles/1.0.613
+            releases/hiro-bundles
+            maintenance/publication
       - name: Rebuild on SDK 37 with matching public inputs
         working-directory: maintenance/knot-black
         run: |
@@ -45,3 +46,18 @@ jobs:
         run: |
           set -euo pipefail
           bash apply.sh || { tail -n 25 qa/matrix/only.log qa/matrix/combined.log || true; exit 1; }
+      - name: Check official Manager change selection
+        run: |
+          set -euo pipefail
+          (cd maintenance/knot-black && python3 stage.py)
+          mkdir -p releases/hiro-bundles/1.0.614
+          cp maintenance/knot-black/outgoing/manager-* releases/hiro-bundles/1.0.614/
+          PYTHONPATH=maintenance/publication python3 - <<'PY'
+          from pathlib import Path as P
+          from verify_manager import verify
+          r=P("releases/hiro-bundles/1.0.614")
+          def catalog(d):return set((d/'manager-android-catalog.tsv').read_text().splitlines())
+          assert catalog(r)==catalog(r.parent/'1.0.613')|{'app.zipper.knot\tKnot\tLINEのピュアブラック背景を補正'}
+          notes=(r/'manager-entry.md').read_text().strip()+'\n\n'+P('CHANGELOG.md').read_text()
+          verify(next(P('maintenance/knot-black').glob('Hiro*.mpp')),'1.0.613','1.0.614',notes)
+          PY

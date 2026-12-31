@@ -12,9 +12,11 @@ idx=names.index(P('name').read_text().strip())+1
 others=[i for i in allids if i!=idx]
 assert [names[i-1] for i in others]==[r.split('\t')[0] for r in P('qa/before.tsv').read_text().splitlines()]
 assert idx in defaults
+legacy=[i for i in others if names[i-1]!='LINEのQRコードを内蔵リーダーで読み取る']
+assert len(legacy)==22
 cases={'only':[idx], 'combined':allids,'default':defaults,'android':allids,'android-only':[idx],
        'reverse':allids[::-1],'previous-old':others,'previous-new':others,
-       'beta3-old':others,'beta3-new':others,'beta2-old':others,'beta2-new':others,
+       'beta3-old':legacy,'beta3-new':legacy,'beta2-old':legacy,'beta2-new':legacy,
        'camera':[i for i in allids if 'カメラ' in names[i-1]]+[idx],
        'speed':[i for i in allids if '軽量化' in names[i-1] or '高速化' in names[i-1]]+[idx],
        'settings':[i for i in allids if '非表示' in names[i-1]]+[idx],
