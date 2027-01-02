@@ -33,6 +33,9 @@ public final class Audit {
     change("staff","店員を読んで","店員を呼んで");
     change("move","舞台を見に行きたい","舞台を観に行きたい");
     change("unrelated","映画を見にくい",null);
+    change("camera","棚からカメラを取って",null);
+    change("album","机から写真を取った",null);
+    change("photo","記念の写真を取った","記念の写真を撮った");
     change("country","日本を呼んだ",null);
     change("childbook","絵本を呼んだ","絵本を読んだ");
     change("headache","頭痛に聞く","頭痛に効く");

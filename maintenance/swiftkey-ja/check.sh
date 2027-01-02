@@ -130,7 +130,7 @@ import sys
 src=(Path(sys.argv[1])/'Boost270.java').read_text()
 for ident,left,right in [
   ('station','pos+from.length()','pos+1'),
-  ('compound','if(!inflected(s,pos+group[1].length(),KIND[i]))continue;','if(false)continue;'),
+  ('compound','if(end<2||!inflected(s,pos+group[1].length(),KIND[i]))continue;','if(end<2)continue;'),
   ('cancel-rewrite','Thread.currentThread().isInterrupted()','false'),
   ('stale-rewrite','&&f.raw.equals(request.k)',''),
 ]:

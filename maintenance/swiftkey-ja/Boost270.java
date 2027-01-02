@@ -372,7 +372,7 @@ final class Boost270 {
         {"電気|明かり|印|名前|記号|電源","付け","着け"},
         {"音楽|曲|アルバム|ラジオ|歌声|演奏","聴","聞"},
         {"話|理由|道|事情|意見|予定|説明","聞","聴"},
-        {"写真|動画|映像|カメラ|記念|風景","撮","取"},
+        {"写真|動画|映像|風景","撮","取"},
         {"予約|休み|時間|番号|連絡|資格|許可","取","撮"},
         {"本|辞書|手紙|文章|記事|新聞|漫画","読","呼"},
         {"友達|家族|先生|救急車|同僚|先輩|後輩|医師|医者|店員|警察|駅員|係員|警備員|担当者|看護師|運転手|職員|上司|部下","呼","読"},
@@ -429,6 +429,7 @@ final class Boost270 {
                 if(i==10&&("頭痛".equals(word)||"眠気".equals(word))){
                     if(particle!='に')continue;
                 }else if(CASES[i].indexOf(particle)<0)continue;
+                if(i==6&&before.startsWith("から",end-3-word.length()))continue;
                 if(objectAt(before,end-1,word))return s.startsWith(group[1],pos)?i+1:-i-1;
             }
         }
