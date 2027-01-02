@@ -67,7 +67,8 @@ final class Boost270 {
     // No keystrokes are cached across frames. Time checks stop optional work
     // before another pass and before hand-off. On the host use deterministic fuel.
     static class Budget {
-        final long session,start,ns;
+        final long session,start;
+        long ns;
         final l40.c request;
         final String raw;
         Budget(List<m40.b> menu,String raw,boolean weak){
@@ -148,7 +149,7 @@ final class Boost270 {
         String best=null;int top=7;
         for(int round=0;round<3&&!clock.done();round++){
             Beam next=new Beam();
-            for(int i=0;i<5&&b.keys[i]!=null;i++)next.extend(b.keys[i],b.next[i],b.gain[i]);
+            for(int i=0;i<5&&b.keys[i]!=null&&!clock.done();i++)next.extend(b.keys[i],b.next[i],b.gain[i]);
             for(int i=0;i<5&&next.keys[i]!=null;i++){
                 String r=next.keys[i];
                 int v=next.gain[i]+Math.min(7,span(r));
@@ -175,6 +176,7 @@ final class Boost270 {
         String answer,extend;
         Search(List<m40.b> menu,String raw,String top){
             this.raw=raw;this.top=top;shown=menu;
+            clock=new Budget(shown,raw,false);
             lead=Shared263.read(top);
             String[] unique=new String[8];
             for(int i=1;i<Math.min(9,shown.size());i++){
@@ -189,7 +191,7 @@ final class Boost270 {
                 while(j<diversity&&!r.equals(unique[j]))j++;
                 if(j==diversity)unique[diversity++]=r;
             }
-            clock=new Budget(shown,raw,min>=12||diversity<=1);
+            if(min>=12||diversity<=1)clock.ns=4400000;
             prior=new Prior(raw);
         }
         void offer(String s,String expected,int v){
@@ -220,7 +222,7 @@ final class Boost270 {
                 for(int k=1;k<Math.min(5,shown.size())&&prefix==null;k++){
                     String w=text(shown,k);
                     if(!valid(w))continue;
-                    for(int p=w.length()-1;p>0;p--){
+                    for(int p=w.length()-1;p>0&&!clock.done();p--){
                         String part=w.substring(0,p);
                         String r=Shared263.read(part);
                         if(r!=null&&r.length()==i&&raw.startsWith(r)){prefix=part;break;}
@@ -272,9 +274,9 @@ final class Boost270 {
             if(partial)complete();
             if(clock.done())return null;
             String proposal=null;
-            if(weak&&min>=12&&(!partial||deep<24))proposal=beam(raw,clock);
+            if(weak&&min>=13&&diversity<=2&&(!partial||deep<24))proposal=beam(raw,clock);
             boolean more=proposal==null;
-            if(more&&min>=9&&deep>=26&&best<deep+3&&diversity<=2)proposal=extend;
+            if(more&&min>=9&&deep>=26&&best<deep+3&&diversity<=2&&fragment)proposal=extend;
             if(proposal!=null&&!clock.done()){
                 String[] list=Recover262.suggest(proposal,TapKana.read(proposal));
                 for(int i=0;i<Math.min(list.length,6);i++)
@@ -409,26 +411,31 @@ final class Boost270 {
             if(loc>=0&&f.pos[loc]>0&&(f.pos[loc]>=orig.size()||orig.get(f.pos[loc])!=b))continue;
             String keys=Shared263.read(w);
             if(keys==null||keys.length()<5)continue;
-            boolean same=keys.equals(r),literal=keys.equals(raw);
+            boolean twins=pair(lead,w);
+            int evidence=twins?context(ctx,w)-sense:0;
+            boolean contrast=evidence==2&&Math.min(Boost268.distance(raw,r),Boost268.distance(raw,keys))<=12;
+            boolean same=keys.equals(r)||contrast,literal=keys.equals(raw);
             boolean ahead=keys.startsWith(raw)&&!literal;
             if(ahead&&keys.length()>raw.length()+3)continue;
             if(!same&&!ahead&&!literal&&Boost268.distance(raw,keys)>27)continue;
             int style=same?personal(raw,ctx,lead,w):0;
             if(style<0)continue;
-            int local=same&&pair(lead,w)?context(ctx,w)-sense:0;
+            int local=same?evidence:0;
             boolean explicit=same&&(style>0||local==2);
             int change=score(features(p,w,keys,i,base))-before;
             if(same)change+=local*550+(style>0?2400:0);
-            if(explicit)change=Math.max(change,950);
+            if(explicit)change=Math.max(change,4800);
             if(exact&&!same&&!ahead)continue;
             int d=Boost268.distance(raw,r);
             boolean prefix=r.startsWith(raw)&&!r.equals(raw);
             // Do not exchange a well-aligned one-key hypothesis for a
             // different continuation solely on a frequency advantage.
             boolean keepOne=prefix&&r.length()==raw.length()+1&&!stump(lead);
-            boolean promotion=explicit||!exact&&!keepOne&&(
-                literal&&d>=12||ahead&&p.stop<77&&(stump(lead)||!prefix&&d>=6||prefix&&d>=18)
-                ||!ahead&&!same&&d>=18&&Boost268.distance(raw,keys)+7<=d);
+            boolean unfinished=stump(lead)||ends(lead,"くだ","くださ","いまし","ていま","てくれな","できま","しま","ませ","ましょ");
+            boolean certain=ends(w,"ます","ません","ました","でした","ください","です","ませんか","ましょう","ている","てる","ない","たい","なかった","でしょう");
+            boolean promotion=explicit||!exact&&!keepOne&&!same&&ahead&&p.stop<77&&
+                (unfinished||!prefix&&d>=6&&certain&&"aiueon".indexOf(raw.charAt(raw.length()-1))<0);
+            if(ahead&&certain&&unfinished)change+=250;
             if(ahead&&stump(lead))change+=320;
             if(literal&&!exact&&d>=12)change+=150;
             if(ahead&&p.stop>77)change-=200;
