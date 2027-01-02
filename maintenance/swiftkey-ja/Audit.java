@@ -27,6 +27,16 @@ public final class Audit {
     want("verb",""+Boost270.context("","映画を見つけた"),"0");
     want("verbsuffix",""+Boost270.context("","駅に着いた"),"1");
     want("reverse",""+Boost270.counterpart("駅に着いた",false),"駅に付いた");
+    change("surname","山本を呼んだ",null);
+    change("surname2","橋本を呼んだ",null);
+    change("country","日本を呼んだ",null);
+    change("childbook","絵本を呼んだ","絵本を読んだ");
+    change("headache","頭痛に聞く","頭痛に効く");
+    change("headache-negative","頭痛が聞く",null);
+    change("ambiguous","名前を読んだ",null);
+    want("split-name",""+Boost270.context("山本を","呼んだ"),"0");
+    want("split-name2",""+Boost270.context("山","本を呼んだ"),"0");
+    want("split-positive",""+Boost270.context("映","画を観た"),"1");
     String raw="eigawomita";
     List<m40.b> shown=Trial.items(raw,"映画を見た","映画をみた");
     Flow263 f=Trial.frame(raw,shown);Trial.fill(f);
@@ -35,10 +45,17 @@ public final class Audit {
     finally{Thread.interrupted();}
     shown.get(1).subrequest().k="eigawomitai";
     want("stale-rewrite",Boost270.alternative(f,shown,"映画を見た",2),null);
+    shown.set(1,new Trial.Candidate(raw,"映画を見た"){
+       public l40.c subrequest(){throw new IllegalStateException("disposed editor");}});
+    want("dead-offer",Boost270.alternative(f,shown,"映画を見た",2),null);
+    want("dead-rank",""+Boost270.choose(f,shown,shown,"映画を見た",""),"0");
     String[] one={"映画を見た","駅に付いた","電気を着けた","写真を取り消した","映画が見つかった"};
     for(String x:one){
         String r=Shared263.read(x);if(r==null||!Boost268.valid(r))continue;
         List<m40.b> l=Trial.run(r,new String[]{x});
+        if(x.equals("映画が見つかった"))for(m40.b obj:l)if(obj.getUserFacingText().contains("見使")){
+          want("bad-compound",obj.getUserFacingText(),null);break;
+        }
         System.out.print("PANEL "+r);for(m40.b b:l)System.out.print(" "+b.getUserFacingText());System.out.println();
     }
     System.out.println("AUDIT defects "+bad);

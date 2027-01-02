@@ -334,6 +334,15 @@ final class Boost270 {
     }
     static String alternative(Flow263 f,List<m40.b> shown,String top,int mode){
         marker()[2]=0;
+        try{
+            if(!current(f,shown)||top==null)return null;
+            long session=PHONE?UsageBridge.sessionId():0;
+            String result=generate(f,shown,top,mode);
+            if(!current(f,shown)||(PHONE&&UsageBridge.sessionId()!=session)){marker()[2]=0;return null;}
+            return result;
+        }catch(RuntimeException invalidMenu){marker()[2]=0;return null;}
+    }
+    static String generate(Flow263 f,List<m40.b> shown,String top,int mode){
         if(!current(f,shown))return null;
         String old=Boost269.alternative(f,shown,top,mode);
         if(!current(f,shown))return null;
@@ -408,13 +417,24 @@ final class Boost270 {
                 before=ctx.substring(Math.max(0,ctx.length()-6))+s.substring(0,pos);
                 end=before.length();
             }
-            if(end<2||CASES[i].indexOf(before.charAt(end-1))<0)continue;
-            if(!inflected(s,pos+group[1].length(),KIND[i]))continue;
+            if(end<2||!inflected(s,pos+group[1].length(),KIND[i]))continue;
             for(String word:OBJECTS[i]){
-                if(before.startsWith(word,end-1-word.length()))return s.startsWith(group[1],pos)?i+1:-i-1;
+                char particle=before.charAt(end-1);
+                if(i==10&&("頭痛".equals(word)||"眠気".equals(word))){
+                    if(particle!='に')continue;
+                }else if(CASES[i].indexOf(particle)<0)continue;
+                if(objectAt(before,end-1,word))return s.startsWith(group[1],pos)?i+1:-i-1;
             }
         }
         return 0;
+    }
+    static boolean objectAt(String s,int end,String word){
+        int start=end-word.length();
+        if(start<0||!s.startsWith(word,start))return false;
+        // A standalone noun must not match the last character of a surname.
+        if(start==0||word.length()!=1||!Boost268.kanji(s.charAt(start-1)))return true;
+        if(word.equals("本"))return "絵台脚古".indexOf(s.charAt(start-1))>=0;
+        return false;
     }
     static int context(String ctx,String s){
         // 読む/呼ぶ are distinct readings. Credit a positive usage, but never
@@ -423,7 +443,7 @@ final class Boost270 {
             int i=s.endsWith("呼ぶ")?9:8;
             String before=s.substring(0,s.length()-2);
             if(ctx!=null&&before.length()<6)before=ctx.substring(Math.max(0,ctx.length()-6))+before;
-            for(String obj:OBJECTS[i])if(before.endsWith(obj+"を"))return 1;
+            for(String obj:OBJECTS[i])if(before.endsWith("を")&&objectAt(before,before.length()-1,obj))return 1;
         }
         return Integer.signum(match(ctx,s));
     }
@@ -539,7 +559,15 @@ final class Boost270 {
         return Boost269.choose(f,orig,shown,top,ctx);
     }
     static int choose(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx){
-        if(!current(f,shown)){marker()[2]=0;return 0;}
+        try{
+            if(orig==null||top==null||!current(f,shown))return 0;
+            long session=PHONE?UsageBridge.sessionId():0;
+            int result=rank(f,orig,shown,top,ctx);
+            return current(f,shown)&&(!PHONE||UsageBridge.sessionId()==session)?result:0;
+        }catch(RuntimeException invalidMenu){return 0;}
+        finally{marker()[2]=0;}
+    }
+    static int rank(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx){
         int old=baseChoice(f,orig,shown,top,ctx);
         if(!current(f,shown))return 0;
         if(!RERANK||shown.size()<3||shown.size()>28||!Boost268.valid(f.raw))return old;
