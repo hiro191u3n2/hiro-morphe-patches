@@ -28,18 +28,16 @@ javac --release 8 -cp before.jar -d classes $(find stubs -name '*.java')
 python3 "$base/cases.py" "$base/holdout.tsv" > cases.tsv
 python3 "$base/cases.py" "$base/control.tsv" > control.tsv
 wc -l cases.tsv control.tsv
-sed -n '/^\.method public constructor <init>(/,/^.end method/p' original/hiro/swiftkey/RankLex.smali | sed -n '1,75p'
-grep -E "jp5|unpack|idx" original/hiro/swiftkey/Fluency.smali | cut -c1-180
 unzip -p base.mpp swiftkey/jp5.idx > vocab
-xxd -l 36 vocab
 mkdir -p overlay dex
 javac --release 8 -encoding UTF-8 -cp classes:before.jar -d overlay "$base"/Boost268*.java
 jar cf overlay.jar -C overlay .
 java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --classpath before.jar --classpath classes --lib "$JAVA_HOME_21_X64" --output dex overlay.jar
 java -Xmx6g -cp .:morphe.jar Join
-java -cp .:apktool.jar Dump1814 result.dex rebuilt
-javac --release 8 -encoding UTF-8 -cp overlay:classes:before.jar -d classes "$base"/Suite.java
+"$JAVA_HOME_17_X64/bin/java" -cp .:apktool.jar Dump1814 result.dex rebuilt
+javac --release 8 -encoding UTF-8 -cp overlay:classes:before.jar -d classes "$base"/Suite.java "$base"/CheckPanel.java
 java -Xverify:none -Xmx4g -cp classes:overlay:before.jar hiro.swiftkey.Suite control.tsv cases.tsv
+java -Xverify:none -Xmx4g -cp classes:overlay:before.jar hiro.swiftkey.CheckPanel control.tsv cases.tsv
 python3 - <<'PY'
 from pathlib import Path
 base=Path('original')
@@ -51,9 +49,12 @@ print('new',b-a)
 assert all(str(p).startswith('hiro/swiftkey/Boost268') for p in b-a)
 import difflib
 def norm(p):
-    return p.read_bytes().replace(b"const-string/jumbo ",b"const-string ")
+    import re
+    s=p.read_bytes().replace(b"const-string/jumbo ",b"const-string ")
+    s=re.sub(rb'(?m)^([ ]+-?0x[a-f0-9]+L?) +# [-0-9.E+f]+$',rb'\1',s)
+    return re.sub(rb'(?m)^    nop\n\n(?=    :(?:array|pswitch_data|sswitch_data)_)',b'',s)
 delta=[p for p in a if norm(base/p)!=norm(new/p)]
-for name in sorted(delta)[:5]:
+for name in sorted(delta)[:7]:
     print(name)
     print("\n".join(str(line)[:105] for line in difflib.unified_diff(norm(base/name).decode().splitlines(),norm(new/name).decode().splitlines(),n=0) if line[:1] in "+-")[:370])
 print('modified',len(delta),delta[:12])
