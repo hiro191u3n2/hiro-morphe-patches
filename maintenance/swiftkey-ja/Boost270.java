@@ -374,7 +374,7 @@ final class Boost270 {
         {"話|理由|道|事情|意見|予定|説明","聞","聴"},
         {"写真|動画|映像|風景","撮","取"},
         {"予約|休み|時間|番号|連絡|資格|許可","取","撮"},
-        {"本|辞書|手紙|文章|記事|新聞|漫画","読","呼"},
+        {"本|絵本|脚本|文庫本|単行本|参考書|教科書|小説|辞書|手紙|文章|記事|新聞|漫画","読","呼"},
         {"友達|家族|先生|救急車|同僚|先輩|後輩|医師|医者|店員|警察|駅員|係員|警備員|担当者|看護師|運転手|職員|上司|部下","呼","読"},
         {"薬|頭痛|眠気|冷房|暖房|効果","効","聞"},
         {"橋|道路|横断歩道|交差点|川","渡","亘"},
@@ -429,11 +429,23 @@ final class Boost270 {
                 if(i==10&&("頭痛".equals(word)||"眠気".equals(word))){
                     if(particle!='に')continue;
                 }else if(CASES[i].indexOf(particle)<0)continue;
-                if(i==6&&before.startsWith("から",end-3-word.length()))continue;
+                if(i==6&&before.startsWith(word,end-1-word.length())&&retrieval(before,end-1-word.length()))continue;
                 if(objectAt(before,end-1,word))return s.startsWith(group[1],pos)?i+1:-i-1;
             }
         }
         return 0;
+    }
+    // A physical source suggests retrieval. Temporal から (今から, これから)
+    // does not carry that meaning.
+    static final String[] STORAGE={"机","棚","箱","袋","封筒","引き出し","引出し","財布","アルバム","バッグ","かばん","鞄","ポケット","冷蔵庫","ケース","ファイル","テーブル","床","本棚","ロッカー","カバン","ソファ","壁","引出"};
+    static final String[] PLACE={"から","の上の","の中の","の中から","の上から","にある","に置いた"};
+    static boolean retrieval(String s,int end){
+        for(String rel:PLACE){
+            int p=end-rel.length();
+            if(p<=0||!s.startsWith(rel,p))continue;
+            for(String noun:STORAGE)if(s.startsWith(noun,p-noun.length()))return true;
+        }
+        return false;
     }
     static boolean objectAt(String s,int end,String word){
         int start=end-word.length();

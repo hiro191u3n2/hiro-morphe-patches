@@ -36,6 +36,11 @@ public final class Audit {
     change("camera","棚からカメラを取って",null);
     change("album","机から写真を取った",null);
     change("photo","記念の写真を取った","記念の写真を撮った");
+    change("now","今から写真を取ります","今から写真を撮ります");
+    change("soon","これから写真を取る","これから写真を撮る");
+    change("shelf","棚の上の写真を取って",null);
+    change("print","机の上の写真を取って",null);
+    change("book","文庫本を呼んだ","文庫本を読んだ");
     change("country","日本を呼んだ",null);
     change("childbook","絵本を呼んだ","絵本を読んだ");
     change("headache","頭痛に聞く","頭痛に効く");
