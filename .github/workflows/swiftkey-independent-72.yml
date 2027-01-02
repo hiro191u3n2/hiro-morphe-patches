@@ -60,6 +60,12 @@ jobs:
           for src in "$checks"/Review*.java;do
             java -Xverify:none -cp classes:after.jar "hiro.swiftkey.$(basename "$src" .java)"
           done
+          base="$PWD"
+          head -32 "$GITHUB_WORKSPACE/maintenance/swiftkey-ja/control.tsv" > bench.tsv
+          python3 "$GITHUB_WORKSPACE/maintenance/swiftkey-ja/cases269.py" bench.tsv bench.keys bench.gold
+          javac --release 8 -cp classes:after.jar -d classes "$GITHUB_WORKSPACE/maintenance/swiftkey-ja/Timing.java"
+          java -Xverify:none -Xmx3g -cp classes:after.jar hiro.swiftkey.Timing confirm
+          python3 "$GITHUB_WORKSPACE/maintenance/swiftkey-ja/score269.py" bench.gold confirm.0 confirm.2
       - name: Check published input and inspect extension ABI
         shell: bash
         if: steps.host.outputs.cache-hit != 'true'
