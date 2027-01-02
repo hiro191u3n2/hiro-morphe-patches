@@ -58,3 +58,42 @@ jobs:
             cd maintenance/swiftkey-ja
             bash check.sh "$RUNNER_TEMP"
           fi
+      - name: Verify reconstructed MPP and existing Manager update logic
+        run: bash maintenance/swiftkey-ja/preflight.sh "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swiftkey-verified-inputs
+          path: ${{ runner.temp }}/approved/
+          retention-days: 2
+          if-no-files-found: error
+  stage:
+    needs: verify
+    if: github.repository == 'hiro191u3n2/hiro-morphe-patches' && github.ref == 'refs/heads/codex/swiftkey-2172-debug-9f8baa' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: swiftkey-verified-inputs
+          path: inputs
+      - name: Prepare verified blobs without modifying any branch or tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd inputs
+          python3 - <<'PY'
+          import json,hashlib,pathlib,base64,subprocess
+          P=pathlib.Path
+          meta=json.loads(P('swiftkey-release.json').read_text())
+          assert meta['base']=='2.1.71' and meta['version']=='2.1.72'
+          assert hashlib.sha256(P('delta.zst').read_bytes()).hexdigest()==meta['delta_sha256']
+          for n in ['delta.zst','manager-android-catalog.tsv','manager-changes.tsv','manager-entry.md','swiftkey-release.json']:
+              data=P(n).read_bytes()
+              payload=dict(content=base64.b64encode(data).decode(),encoding='base64')
+              sha=subprocess.check_output(['gh','api','repos/hiro191u3n2/hiro-morphe-patches/git/blobs','--input','-','--jq','.sha'],input=json.dumps(payload).encode()).decode().strip()
+              assert sha==hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+              print('VERIFIED_INPUT',n,sha)
+          PY
