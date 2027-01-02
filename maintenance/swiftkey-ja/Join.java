@@ -11,7 +11,7 @@ import com.android.tools.smali.dexlib2.immutable.reference.*;
 import com.android.tools.smali.dexlib2.writer.pool.DexPool;
 import com.android.tools.smali.dexlib2.writer.io.FileDataStore;
 
-/** Redirect only the two existing static call sites. No change to register use,
+/** Redirect only the two existing static call sites. Recheck receives context in the last slot,
  * branch lengths, debug offset tables, automatic candidates or pin handling. */
 public final class Join {
   static final String NS="Lhiro/swiftkey/", HOOK=NS+"Boost268;";
@@ -31,7 +31,10 @@ public final class Join {
         String owner=routes.get(call.getName());
         if(owner!=null&&call.getDefiningClass().equals(NS+owner+";")){
           if(!impl.contains(sig(call))||!hits.add(call.getName()))throw new AssertionError(call.toString());
-          ins=new ImmutableInstruction35c(Opcode.INVOKE_STATIC,op.getRegisterCount(),op.getRegisterC(),op.getRegisterD(),op.getRegisterE(),op.getRegisterF(),op.getRegisterG(),
+          boolean contextual=call.getName().equals("choose");
+          if(contextual && (op.getRegisterCount()!=5||op.getRegisterG()!=12||op.getRegisterF()!=14))
+            throw new AssertionError("unexpected ranking ABI");
+          ins=new ImmutableInstruction35c(Opcode.INVOKE_STATIC,op.getRegisterCount(),op.getRegisterC(),op.getRegisterD(),op.getRegisterE(),op.getRegisterF(),contextual?10:op.getRegisterG(),
             new ImmutableMethodReference(HOOK,call.getName(),call.getParameterTypes(),call.getReturnType()));
         }
       }

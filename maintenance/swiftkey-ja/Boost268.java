@@ -184,6 +184,22 @@ final class Boost268 {
         }
         return best;
     }
+    // A dictionary can give different readings to a word and its stem. Preserve
+    // the current surface when either analysis agrees with the typed prefix.
+    static boolean viableStem(String raw,String top) {
+        int n=top.length();
+        for(int j=n-1;j>=Math.max(2,n-3);j--){
+            char ch=top.charAt(j);
+            if(ch<'ぁ'||ch>'ん')break;
+            String stem=Shared263.read(top.substring(0,j));
+            if(stem==null)continue;
+            String tail=Shared263.read(top.substring(j));
+            if(tail==null)continue;
+            int remaining=stem.length()+tail.length()-raw.length();
+            if(remaining>=0&&remaining<=3&&(stem+tail).startsWith(raw))return true;
+        }
+        return false;
+    }
     static String alternative(Flow263 f,List<m40.b> list,String top,int mode){
         String previous=Extend266.alternative(f,list,top,mode);
         if(previous!=null)return previous;
@@ -194,18 +210,19 @@ final class Boost268 {
         return b!=null&&raw.equals(b.getPredictionInput())&&text.equals(b.getCorrectionSpanReplacementText())
                &&!Assist262.text(b.getTrailingSeparator());
     }
-    static int choose(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String repair){
+    static int choose(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String context){
+        // Panel263 already checks pin, session, private mode and local selection.
+        String repair=Lexical266.repair(f.raw,top);
         int base=Recheck266.choose(f,orig,shown,top,repair);
         if(base!=0)return base;
-        try{return extraChoice(f,orig,shown,top,repair);}
+        try{return rank(f,orig,shown,top,repair,context);}
         catch(RuntimeException failure){return 0;}
     }
     static boolean unfinished(String s){
         return s.endsWith("かもしれ")||s.endsWith("ってい")||s.endsWith("てくれま")
-            ||s.endsWith("しまし")||s.endsWith("くださ")||s.endsWith("たかっ")||s.endsWith("なかっ")
-            ;
+            ||s.endsWith("しまし")||s.endsWith("くださ")||s.endsWith("たかっ")||s.endsWith("なかっ");
     }
-    static int extraChoice(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String repair){
+    static int rank(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String repair,String context){
         String raw=f.raw;
         if(!valid(raw)||!safe(top)||shown.size()<3||shown.size()>28||repair!=null
             ||!top.equals(shown.get(1).getUserFacingText())||!fits(shown.get(1),raw,top))return 0;
@@ -215,8 +232,19 @@ final class Boost268 {
         int dist=distance(raw,lead);
         if(prefix&&lead.length()==raw.length()+1)return 0;
         if(!prefix&&(dist<9||dist>42))return 0;
+        if(!prefix&&dist>=12&&viableStem(raw,top))return 0;
         String r=row(raw);
         int stop=stop(r);
+        PersonalChoices.Profile profile=null;
+        PersonalChoices memory=PersonalChoices.get();
+        if(memory!=null&&UsageBridge.personalAllowed()){
+            profile=memory.profile(raw,context);
+            if(profile==null){
+                String kana=TapKana.read(raw);
+                if(kana!=null&&!kana.isEmpty())profile=memory.profile(kana,context);
+            }
+            if(profile!=null&&profile.pinned!=null&&!profile.pinned.isEmpty())return 0;
+        }
         int best=0,second=0,index=0;
         int limit=Math.min(shown.size(),dist>=18?14:8);
         for(int i=2;i<limit;i++){
@@ -232,7 +260,7 @@ final class Boost268 {
             String read=Shared263.read(word);
             if(read==null||read.equals(lead)||read.length()<6)continue;
             int gain=0;
-            if(word.length()<top.length()&&top.startsWith(word)&&!read.equals(raw))continue;
+            if(top.startsWith(word)&&!read.equals(raw))continue;
             if(unfinished(top)&&word.startsWith(top)&&read.startsWith(raw)&&read.length()-raw.length()<=3&&future(r,read.substring(raw.length()))>=4)gain=26;
             else
             if(read.equals(raw)){
@@ -250,6 +278,11 @@ final class Boost268 {
                 gain=Math.min(26,dist-edit);
             }
             if(gain==0)continue;
+            if(profile!=null){
+                int delta=profile.score(word)-profile.score(top);
+                if(delta<0)continue;
+                gain+=Math.min(5,delta);
+            }
             int value=gain+Math.max(-5,Math.min(5,prior(word)-prior(top)))-i;
             if(value>best){second=best;best=value;index=i;}
             else if(value>second)second=value;

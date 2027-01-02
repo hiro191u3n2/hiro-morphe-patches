@@ -21,6 +21,10 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /maintenance/swiftkey-ja/
+            /maintenance/publication/
+            /releases/swiftkey-bundles/*/manager-*
+            /releases/hiro-bundles/1.0.586/manager-android-catalog.tsv
+            /patches-bundle.json
             /releases/swiftkey-release.json
             /releases/swiftkey1833-345/src/runtime/tools_java/Dump1814.java
             /releases/swiftkey1833-345/src/runtime/tests/space_stubs/
@@ -44,3 +48,5 @@ jobs:
             cd maintenance/swiftkey-ja
             bash check.sh "$RUNNER_TEMP"
           fi
+      - name: Verify reconstructed MPP and existing Manager update logic
+        run: bash maintenance/swiftkey-ja/preflight.sh "$RUNNER_TEMP"

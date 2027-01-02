@@ -60,6 +60,6 @@ for name in sorted(delta)[:7]:
 print('modified',len(delta),delta[:12])
 assert delta==[Path('hiro/swiftkey/Panel263.smali')]
 original=norm(base/delta[0]).decode()
-assert norm(new/delta[0]).decode()==original.replace('Extend266;->alternative(', 'Boost268;->alternative(').replace('Recheck266;->choose(','Boost268;->choose(')
+assert norm(new/delta[0]).decode()==original.replace('Extend266;->alternative(', 'Boost268;->alternative(').replace('{v0, v1, v13, v14, v12}, Lhiro/swiftkey/Recheck266;->choose(', '{v0, v1, v13, v14, v10}, Lhiro/swiftkey/Boost268;->choose(')
 PY
 python3 "$base/pack.py" | tee pack.log

@@ -53,9 +53,9 @@ public final class CheckPanel {
                 fill(f);
                 String repair=Lexical266.repair(raw,opts[0]);
                 int before=Recheck266.choose(f,list,list,opts[0],repair);
-                int idx=Boost268.choose(f,list,list,opts[0],repair);
+                int idx=Boost268.choose(f,list,list,opts[0],"");
                 long ns=System.nanoTime();
-                int rerun=Boost268.choose(f,list,list,opts[0],repair);
+                int rerun=Boost268.choose(f,list,list,opts[0],"");
                 check(before==0||before==idx,"changed prior decision");
                 latency[calls++]=System.nanoTime()-ns;
                 check(idx==rerun&&Math.abs(idx)<list.size(),"invalid or unstable index");
@@ -88,6 +88,6 @@ public final class CheckPanel {
         for(String p:args)evaluate(p);
         List<m40.b> st=items("kaettekita","帰ってきた","帰ってきたよ","帰ってきて");
         Flow263 fl=frame("kaettekita",st);fill(fl);
-        System.out.println("original vs extended: "+Recheck266.choose(fl,st,st,"帰ってきた",null)+" "+Boost268.choose(fl,st,st,"帰ってきた",null));
+        System.out.println("original vs extended: "+Recheck266.choose(fl,st,st,"帰ってきた",null)+" "+Boost268.choose(fl,st,st,"帰ってきた",""));
     }
 }
