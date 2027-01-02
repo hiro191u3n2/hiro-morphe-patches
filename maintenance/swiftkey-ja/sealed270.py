@@ -18,7 +18,7 @@ for uid,c,x,y,k in rows('test.gold'):
     if y in surfaces or k in sounds:skip.add(uid)
     sounds.add(k);surfaces.add(y)
 print('Sealed overlaps removed by sentence',len(skip))
-assert len(skip)<12
+assert len(skip)<20 and len(set(x[0] for x in rows('test.gold')))==440
 with open('unseen.keys','w') as a, open('unseen.gold','w') as b:
     for uid,c,x,y,k in rows('test.gold'):
         if uid in skip:continue

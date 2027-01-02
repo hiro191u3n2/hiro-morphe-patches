@@ -310,6 +310,9 @@ final class Boost270 {
                 String a=contextualReading(top),b=contextualReading(rewrite);
                 if(a!=null&&b!=null&&Math.min(Boost268.distance(f.raw,a),Boost268.distance(f.raw,b))<=9)return mark(f,shown,rewrite);
             }
+            // A typed, complete auxiliary verb needs no speculative terminal.
+            if(ends(f.raw,"teru","teiru","kureru","rareru","morau","nakatta","mashita","masen","deshita")
+                    &&completed(top))return null;
             return mark(f,shown,new Search(shown,f.raw,top).search());
         }
         catch(RuntimeException unavailable){return old;}
