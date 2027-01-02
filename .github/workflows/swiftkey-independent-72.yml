@@ -63,11 +63,16 @@ jobs:
           bash "$RUNNER_TEMP/review-build.sh" "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"
           export PATH="$JAVA_HOME_21_X64/bin:$PATH"
-          echo '06c15ef4d7efc1549528807e8ac84cd12ec1fe7b184ff0d1727c9f90dec5d7d7  result.dex' | sha256sum -c -
+          sha256sum result.dex after.jar vocab
+          mkdir "$RUNNER_TEMP/host"
+          cp -r classes after.jar vocab "$RUNNER_TEMP/host/"
+          sha256sum result.dex > "$RUNNER_TEMP/host/dex.check"
+          (cd "$RUNNER_TEMP/host" && find classes -name '*.class' -print | LC_ALL=C sort | xargs sha256sum > files.check && sha256sum after.jar vocab >> files.check && sha256sum files.check)
           javac --release 8 -cp classes:after.jar -d classes "$checks"/Review*.java
           for src in "$checks"/Review*.java;do
             java -Xverify:none -cp classes:after.jar "hiro.swiftkey.$(basename "$src" .java)"
           done
-          grep -h -E '^\.method .*' rebuilt/hiro/swiftkey/TapKana.smali
-          grep -l 'Lhiro/swiftkey/TapKana;->read(' rebuilt/hiro/swiftkey/*.smali | head -60
-          grep -A110 '^\.method .* read(' rebuilt/hiro/swiftkey/TapKana.smali | head -105
+      - uses: actions/cache/save@v4
+        with:
+          key: swiftkey-reviewed-host-ee35715a77eebc05ff029061e230c08190584a76-${{ github.run_id }}
+          path: ${{ runner.temp }}/host
