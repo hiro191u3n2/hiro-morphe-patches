@@ -26,17 +26,23 @@ wait "$d2j"
 head -c 800 convert.log
 javac --release 8 -cp before.jar -d classes $(find stubs -name '*.java')
 unzip -p base.mpp swiftkey/jp5.idx > vocab
-echo CLASSES
-ls original/hiro/swiftkey | grep -iE 'spac|bracket|emoji|gif|commit|delete|priva|protect|personal|pin|hold|popup|recent|memory|usage|shortcut|policy|focus|session|security|cache|dot|caret|gesture|english|tap|enter|attach|mark|touch|cut|theme|label|layer|span' | grep -v '\$' | cut -d. -f1 | paste -sd' '
-echo STUBS
-ls "$root"/tests
-ls /dev/kvm || true
-adb devices || true
-unzip -l base.mpp | grep -E 'mpe|MANIFEST'
-for f in Boost268 Assist262; do sed -n '/^\.method static \(fits\|make\)(/,/^\.end method/p' original/hiro/swiftkey/$f.smali | grep -vE '^\s*(\.line|\.local|\.end local|\.restart|$)' ; done
-javac --release 8 -cp classes:before.jar -d classes "$base"/{Trial,Audit,Bench}.java
-head -32 "$base"/control.tsv > bench.tsv
-python3 "$base"/cases269.py bench.tsv bench.keys bench.gold
-java -Xverify:none -Xmx3g -cp classes:before.jar hiro.swiftkey.Bench before
-java -Xverify:none -Xmx3g -cp classes:before.jar hiro.swiftkey.Audit
-python3 "$base"/score269.py bench.gold before.0
+set +e
+set -uo pipefail
+r="$base/../../releases/swiftkey1823-306/src/tests"
+mkdir -p extra
+cp base.mpp bundle.jar
+javac -proc:none -cp bundle.jar:morphe.jar -d extra "$base"/PrivacyGuardTest.java && java -cp extra:bundle.jar:morphe.jar PrivacyGuardTest fixtures
+unzip -Z1 base.mpp | grep -Ei 'queue|telemetry|privacy|manifest' | head -30
+for spec in 'emoji_footer_host_stubs host/EmojiFooterHostTest.java hiro.swiftkey.EmojiFooterHostTest' 'japanese_start_stubs japanese_start_host JapaneseStartHostTest' 'emoji_slide_host_stubs emoji_slide_host hiro.swiftkey.EmojiSlideHostTest'; do
+ read -r stub test cls <<<"$spec"; echo "SUITE $cls"
+ mkdir -p "$stub"
+ javac --release 8 -cp before.jar:classes -d "$stub" $(find "$r/$stub" "$r/$test" -name '*.java') 2>&1 | head -15 && java -Xverify:none -cp "$stub:before.jar:classes" "$cls" 2>&1 | head -c 750
+done
+echo SPACE
+echo 'package com.microsoft.fluency; public final class Japanese { public static String romajiToHiragana(String s){return "kyou".equalsIgnoreCase(s)?"きょう":s;} }' > Japanese.java
+javac --release 8 -cp classes:before.jar -d extra Japanese.java "$root"/tests/{SpaceConversionTest,StateCacheRegression,ContextSelectionRegression}.java 2>&1 | head -20 && for cls in SpaceConversionTest ContextSelectionRegression; do java -Xverify:none -cp extra:classes:before.jar hiro.swiftkey.$cls 2>&1 | head -c 550; done
+for cls in Spacing257 Emoji267 EmojiCandidates BracketPairs PersonalChoices SpaceDot RecentGif LineEnter TouchCalibration TapKana; do echo "PROBE $cls"; grep -E '^\.method' original/hiro/swiftkey/$cls.smali | grep -v 'private' | cut -c1-125 | head -30; done
+echo 'ANDROID'
+ls "$ANDROID_HOME"/{platforms,platform-tools,system-images} || true
+"$ANDROID_HOME"/platform-tools/adb devices || true
+true
