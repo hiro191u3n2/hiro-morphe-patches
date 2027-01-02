@@ -21,7 +21,11 @@ final class Boost268 {
        "だっ:だった","だろ:だろう","する:するよ,するね","しよ:しよう,しようか",
        "いまし:いました","なんで:なんです","きま:きます,きました","れま:れます,れました",
        "ちゃ:ちゃう,ちゃった","ちゃっ:ちゃった","って:ってた,ってる,ってね",
-       "たいで:たいです","くな:くない,くなる","かっ:かった","ってい:っている,っていた"
+       "たいで:たいです","くな:くない,くなる","かっ:かった","ってい:っている,っていた",
+       "です:ですか,ですね","ます:ますか,ますね","だ:だよ,だね","くれ:くれる,くれた,くれて",
+       "た:たい,たよ,たね","ま:ます","そうで:そうです","んで:んです","て:てね,てよ","くださっ:くださった",
+       "てほし:てほしい","てしま:てしまう,てしまった","てしまっ:てしまった",
+       "な:ない","っ:った,って","てくれ:てくれる,てくれた"
     };
     static final String[][] PARADIGMS=new String[FORMS.length][];
     static {
@@ -142,16 +146,25 @@ final class Boost268 {
             if(!safe(s))continue;
             String keys=Shared263.read(s);
             if(keys==null||keys.length()<6)continue;
-            if(mode==1 && raw.startsWith(keys) && raw.length()-keys.length()<=2 && end<35){
+            if(mode==1 && Math.abs(raw.length()-keys.length())<=2
+                    && (raw.startsWith(keys)||keys.startsWith(raw)) && end<35){
+                // A partial final mora may be part of the stem itself. Score the
+                // suffix from the actual input cursor, including that mora.
                 for(String[] rule:PARADIGMS){
                     if(!s.endsWith(rule[0]))continue;
                     for(int j=1;j<rule.length;j++){
                         String tail=rule[j].substring(rule[0].length());
                         String extra=Shared263.read(tail);
-                        if(extra==null||!extra.startsWith(raw.substring(keys.length())))continue;
-                        String left=extra.substring(raw.length()-keys.length());
-                        int sc=future(r,left)-i;
-                        if(left.length()<1||left.length()>3||sc<=Math.max(bestScore,3))continue;
+                        if(extra==null)continue;
+                        String whole=keys+extra;
+                        if(whole.length()<=raw.length()||whole.length()>raw.length()+3||!whole.startsWith(raw))continue;
+                        String left=whole.substring(raw.length());
+                        int score=future(r,left);
+                        if(score<4)continue;
+                        if(keys.equals(raw)&&!unfinished(s)&&score<12)continue;
+                        if("よねか".contains(tail)&&raw.length()<=keys.length()&&score<14)continue;
+                        int sc=score*2-i;
+                        if(sc<=bestScore)continue;
                         String candidate=s+tail;
                         if(!broken(candidate)&&!Extend266.present(list,candidate)
                                 &&(raw+left).equals(Shared263.read(candidate))){
@@ -163,7 +176,7 @@ final class Boost268 {
                 // A typed suffix can disambiguate a damaged stem. Keep the host
                 // stem only when the repaired tail explains extra literal keys.
                 int d=distance(raw,keys);
-                if(d<12||d>36||keys.length()>=raw.length())continue;
+                if(d<12||d>42||keys.length()>=raw.length())continue;
                 for(String[] rule:PARADIGMS){
                     if(!s.endsWith(rule[0]))continue;
                     for(int j=1;j<rule.length;j++){
@@ -172,7 +185,7 @@ final class Boost268 {
                         if(extra==null||extra.length()<2||!raw.endsWith(extra))continue;
                         int newer=distance(raw,keys+extra);
                         int sc=d-newer-i;
-                        if(newer>20||sc<12||sc<=bestScore)continue;
+                        if(newer>22||sc<12||sc<=bestScore)continue;
                         String candidate=s+tail;
                         if(!broken(candidate)&&!Extend266.present(list,candidate)
                                 &&(keys+extra).equals(Shared263.read(candidate))){
@@ -262,6 +275,9 @@ final class Boost268 {
             int gain=0;
             if(top.startsWith(word)&&!read.equals(raw))continue;
             if(unfinished(top)&&word.startsWith(top)&&read.startsWith(raw)&&read.length()-raw.length()<=3&&future(r,read.substring(raw.length()))>=4)gain=26;
+            else if(raw.startsWith(lead)&&raw.length()>lead.length()&&word.startsWith(top)
+                    &&read.startsWith(raw)&&read.length()-raw.length()<=3
+                    &&(read.equals(raw)||(stop<20&&future(r,read.substring(raw.length()))>=12)))gain=25;
             else
             if(read.equals(raw)){
                 if(prefix||dist<12||Math.abs(word.length()-top.length())>2)continue;

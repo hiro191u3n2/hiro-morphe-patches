@@ -37,7 +37,12 @@ java -Xmx6g -cp .:morphe.jar Join
 "$JAVA_HOME_17_X64/bin/java" -cp .:apktool.jar Dump1814 result.dex rebuilt
 javac --release 8 -encoding UTF-8 -cp overlay:classes:before.jar -d classes "$base"/Suite.java "$base"/CheckPanel.java
 java -Xverify:none -Xmx4g -cp classes:overlay:before.jar hiro.swiftkey.Suite control.tsv cases.tsv
-java -Xverify:none -Xmx4g -cp classes:overlay:before.jar hiro.swiftkey.CheckPanel control.tsv cases.tsv
+java -Xverify:none -Xmx4g -cp classes:overlay:before.jar hiro.swiftkey.CheckPanel control.tsv cases.tsv | tee overlay.report
+java -Xmx6g -cp 'dex-tools-v2.4/lib/*' com.googlecode.dex2jar.tools.Dex2jarCmd -f -o after.jar result.dex > converted-after.log 2>&1
+java -Xverify:none -Xmx4g -cp classes:after.jar hiro.swiftkey.Suite control.tsv cases.tsv
+java -Xverify:none -Xmx4g -cp classes:after.jar hiro.swiftkey.CheckPanel control.tsv cases.tsv | tee packed.report
+diff -u <(grep -v 'warm choose' overlay.report) <(grep -v 'warm choose' packed.report)
+echo 'Rebuilt DEX and Java prediction outputs agree on both sets.'
 python3 - <<'PY'
 from pathlib import Path
 base=Path('original')

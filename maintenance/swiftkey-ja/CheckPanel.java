@@ -37,12 +37,26 @@ public final class CheckPanel {
         for(int i=1;i<list.size();i++)if(list.get(i).getUserFacingText().equals(text))return i;
         return -1;
     }
+    static int improved,restored;
     static void evaluate(String path)throws Exception{
+        int[] support=new int[3],available=new int[3],matched=new int[3];
         int[] out=new int[10],good=new int[10],bad=new int[10],missing=new int[10],keep=new int[10],all=new int[10];
         long[] latency=new long[2000];int calls=0;
         for(String row:Files.readAllLines(Paths.get(path))){
             String[] a=row.split("\t");int kind=Integer.parseInt(a[1]);String raw=a[2],gold=a[3];
             String[] menu=rivals(gold);
+            if(kind>=7){
+                if(Boost268.future(Boost268.row(raw),a[4].substring(raw.length()))>0)support[kind-7]++;
+                String stem=Shared263.read(menu[1]);
+                if(stem!=null&&a[4].startsWith(stem)){
+                    available[kind-7]++;
+                    for(String[] rule:Boost268.PARADIGMS)if(menu[1].endsWith(rule[0])){
+                        boolean found=false;
+                        for(int j=1;j<rule.length;j++)if(gold.equals(menu[1]+rule[j].substring(rule[0].length())))found=true;
+                        if(found){matched[kind-7]++;break;}
+                    }
+                }
+            }
             // Synthetic rank-only test. All six alternatives are supplied. Score
             // both the original order and a rotated order, never pass labels.
             for(int variant=0;variant<2;variant++){
@@ -76,16 +90,24 @@ public final class CheckPanel {
             }
         }
         Arrays.sort(latency,0,calls);
+        System.out.println("remaining keys 1/2/3. key continuation supported="+Arrays.toString(support)+" stem read matches="+Arrays.toString(available)+" includes known form="+Arrays.toString(matched));
         System.out.println(path+" display-only test, equal counts of correct and displaced leaders. rows per condition="+all[0]);
         System.out.println("promoted="+Arrays.toString(out)+" rescued="+Arrays.toString(good)+" harmed="+Arrays.toString(bad));
         System.out.println("withheld tail recovered="+Arrays.toString(keep)+" other new choices="+Arrays.toString(missing));
         System.out.println("warm choose p50/p95 ns="+latency[calls/2]+"/"+latency[calls*95/100]);
+        for(int i=0;i<10;i++){
+            check(all[i]==all[0]&&all[i]>0,"unbalanced conditions");
+            check(bad[i]==0,"lost an existing correct leader");
+            improved+=good[i];
+            restored+=keep[i];
+        }
     }
     public static void main(String[] args)throws Exception{
         for(String key:new String[]{"","a","long-123","a.b@example.com","12345678","a bcd ef","あいうえおかきく"})
             check(!Boost268.valid(key),"non-roman input");
         lex=new RankLex(new File("vocab"));
         for(String p:args)evaluate(p);
+        check(improved>0&&restored>0,"no observed benefit");
         List<m40.b> st=items("kaettekita","帰ってきた","帰ってきたよ","帰ってきて");
         Flow263 fl=frame("kaettekita",st);fill(fl);
         System.out.println("original vs extended: "+Recheck266.choose(fl,st,st,"帰ってきた",null)+" "+Boost268.choose(fl,st,st,"帰ってきた",""));
