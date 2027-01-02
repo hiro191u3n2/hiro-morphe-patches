@@ -68,6 +68,8 @@ if test "$mode" = timing;then
 javac --release 8 -cp classes:after.jar -d classes "$base"/Timing.java
 head -32 "$base"/control.tsv > bench.tsv
 python3 "$base"/cases269.py bench.tsv bench.keys bench.gold
+javac --release 8 -cp classes:after.jar -d classes "$base"/Paired.java
+java -Xverify:none -Xmx4g -cp classes hiro.swiftkey.Paired
 n=0
 for variant in after before before after before after after before;do
   java -Xverify:none -Xmx3g -cp "classes:$variant.jar" hiro.swiftkey.Timing "$variant-$n"
@@ -135,6 +137,10 @@ exit 0
 fi
 javac --release 8 -cp classes:after.jar -d classes "$base"/{Stress,ArtSmoke,RomanTest,Audit,Swap72,Probe72,Boundaries72,Late72}.java
 java -Xverify:none -cp classes:after.jar hiro.swiftkey.Late72 require
+javac --release 8 -cp classes:after.jar -d classes "$base"/../swiftkey-checks72/Review*.java
+for src in "$base"/../swiftkey-checks72/Review*.java;do
+  java -Xverify:none -cp classes:after.jar "hiro.swiftkey.$(basename "$src" .java)"
+done
 java -Xverify:none -cp classes:after.jar hiro.swiftkey.Contracts
 for f in hiro/swiftkey/Boost270.smali hiro/swiftkey/Panel263.smali;do test -s "rebuilt/$f";done
 java -Xverify:none -cp classes:after.jar hiro.swiftkey.Audit require
@@ -211,6 +217,7 @@ from pathlib import Path
 import sys
 src=(Path(sys.argv[1])/'Boost270.java').read_text()
 for ident,left,right in [
+  ('instrument','s.startsWith("データ",start-3)','false'),
   ('slot','shown.size()!=size||shown.get(index)!=item||Thread','Thread'),
   ('head','shown.size()==size&&shown.get(1)==head;','true;'),
   ('split-photo','if(ctx!=null&&!ctx.isEmpty()&&at<32)','if(false)'),
@@ -233,11 +240,11 @@ for tag in switch compound cancel-rewrite stale-rewrite;do
   grep "^CHECK $tag FAIL" "$d/run.txt"
   echo "KILLED $tag"
 done
-for tag in slot head split-photo place;do
+for tag in slot head split-photo place instrument;do
   d=mut/$tag
   javac --release 8 -nowarn -cp classes:before.jar -d "$d" "$d/Boost270.java"
   if java -Xverify:none -cp "$d":classes:before.jar hiro.swiftkey.Late72 require > "$d/run.txt" 2>&1;then echo "mutant survived $tag"; exit 1;fi
-  grep "^LATE72 FAIL" "$d/run.txt" | head -3
+  grep -m3 "^LATE72 FAIL" "$d/run.txt"
   echo "KILLED $tag"
 done
 head -32 "$base"/control.tsv > bench.tsv

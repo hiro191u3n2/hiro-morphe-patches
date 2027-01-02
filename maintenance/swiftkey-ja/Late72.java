@@ -54,6 +54,24 @@ public class Late72 {
         want("prefix:"+p+"/"+j,Boost270.invalidExtension(s+"取ってください",s+"撮ってください",left.substring(0,j)),keep);
       }
    }
+   for(String noun:new String[]{"データベース","ホームベース","ナレッジベース","コードベース"}){
+     String root=noun+"を";
+     want("compound:"+noun,Boost270.counterpart(root+"引いた",true),null);
+     for(int split=0;split<=root.length();split++)
+       want("compound-split:"+noun+"/"+split,Boost270.context(root.substring(0,split),root.substring(split)+"引いた"),0);
+   }
+   want("instrument",Boost270.counterpart("昨日はベースを引いた",true),"昨日はベースを弾いた");
+   want("instrument-prefix",Boost270.counterpart("エレキベースを引いた",true),"エレキベースを弾いた");
+   want("past wish",Boost270.counterpart("映画を見たかった",true),"映画を観たかった");
+   want("drug",Boost270.counterpart("目薬が聞いた",true),"目薬が効いた");
+   for(String p:new String[]{"机に置いておいた","引き出しにしまっておいた","壁に貼っている","壁に貼られていた","机の上に置かれていた","棚の中に入れておいた"}){
+     String root=p+"写真を";
+     for(int split=0;split<=root.length();split++){
+       String prev=root.substring(0,split),tail=root.substring(split);
+       want("storage-split:"+p+"/"+split,Boost270.context(prev,tail+"取って"),0);
+       want("storage-filter:"+p+"/"+split,Boost270.invalidExtension(tail+"取って",tail+"撮って",prev),true);
+     }
+   }
    System.out.println("LATE72 total="+n+" failures="+bad);
    if(argv.length>0&&bad!=0)throw new AssertionError("late "+bad);
  }

@@ -51,6 +51,10 @@ public class ArtSmoke {
   test(Boost270.invalidExtension("取った","撮った","箱から1枚の写真を"));
   test(Boost270.counterpart("机の上に置いてあった写真を取った",true)==null);
   test(Boost270.context("棚の中にあった懐かしい","写真を取って")==0);
+  test(Boost270.counterpart("データベースを引いた",true)==null);
+  test(Boost270.counterpart("壁に貼っている写真を取った",true)==null);
+  test(Boost270.context("机に置いておいた写","真を取って")==0);
+  test(Boost270.context("エレキベースを","弾いた")==1);
   if(Boost270.PHONE){
     Boost270.Budget b=new Boost270.Budget(m,"eigawomita",false);
     b.ns=-1;
