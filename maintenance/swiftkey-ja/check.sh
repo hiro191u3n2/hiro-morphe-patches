@@ -35,6 +35,7 @@ javac --release 8 -cp classes:before.jar -d classes "$base"/Driver.java
 jvm(){ java -Xverify:none -Xmx4g -cp classes:before.jar "hiro.swiftkey.$@"; }
 jvm Driver train.keys train.rivals
 python3 "$base"/fit.py
+sha256sum Boost269Model.java "$base"/Boost269.java
 # Same input-only harness across source variants.
 mkdir -p variant
 cp "$base"/Boost269.java "$base"/Trial.java variant/
@@ -106,4 +107,37 @@ assert delta==[Path('hiro/swiftkey/Panel263.smali')]
 original=norm(base/delta[0]).decode()
 assert norm(new/delta[0]).decode()==original.replace('Boost268;->alternative(', 'Boost269;->alternative(').replace('Boost268;->choose(', 'Boost269;->choose(')
 PY
+# Extract score keys only after training, freezing the overlay and DEX replay.
+python3 "$base"/cases269.py "$base"/blind.tsv blind.keys blind.gold
+python3 - <<'PY'
+from pathlib import Path
+def rows(file):
+    return [r.split('\t') for r in Path(file).read_text().splitlines()]
+train=rows("train.ref")
+dev=rows("gold.tsv")
+test=rows("blind.gold")
+sounds={r[2] for r in train}|{r[4] for r in dev}
+surfaces={r[3] for r in train+dev}
+duplicates={r[0] for r in test if r[4] in sounds or r[3] in surfaces}
+seen=set()
+for uid,j,x,y,k in test:
+ if j=='0':
+    if k in seen:duplicates.add(uid)
+    seen.add(k)
+assert len(test)==1200 and len(duplicates)<=10
+print("Removed overlap by source sentence",len(duplicates))
+with open('independent.keys','w') as data,open('independent.gold','w') as score:
+ for row in test:
+    if row[0] in duplicates: continue
+    print(row[2],file=data)
+    print(*row,sep='\t',file=score)
+PY
+jvm Driver independent.keys baseline.blind
+jvm Trial independent.keys source.blind
+java -Xverify:none -Xmx4g -cp replay:after.jar:classes hiro.swiftkey.Trial independent.keys built.blind
+cmp source.blind built.blind
+echo 'DEX replay identical on independent inputs'
+python3 "$base"/score269.py independent.gold baseline.blind built.blind
+python3 "$base"/gate.py
 python3 "$base/pack.py" | tee pack.log
+

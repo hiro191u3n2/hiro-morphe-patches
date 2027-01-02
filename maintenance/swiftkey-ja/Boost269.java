@@ -38,7 +38,17 @@ final class Boost269 {
         {"ない","なかった","なくて","ないよ","ないね"},
         {"する","した","して","しよう","してる","してた","します","しました"},
         {"った","って","ってる","ってた","っちゃった"},
-        {"った","って","ろう"},{"いた","いて","こう"},{"んだ","んで","もう"},
+        {"渡る","渡ろう","渡った","渡って"},{"帰る","帰ろう","帰った","帰って"},
+        {"作る","作ろう","作った","作って"},{"取る","取ろう","取った","取って"},
+        {"走る","走ろう","走った","走って"},{"乗る","乗ろう","乗った","乗って"},
+        {"行く","行こう","行った","行って"},{"歩く","歩こう","歩いた","歩いて"},
+        {"書く","書こう","書いた","書いて"},{"聞く","聞こう","聞いた","聞いて"},
+        {"読む","読もう","読んだ","読んで"},{"飲む","飲もう","飲んだ","飲んで"},
+        {"休む","休もう","休んだ","休んで"},{"使う","使おう","使った","使って"},
+        {"買う","買おう","買った","買って"},{"会う","会おう","会った","会って"},
+        {"食べる","食べよう","食べた","食べて"},{"寝る","寝よう","寝た","寝て"},
+        {"見る","見よう","見た","見て"},{"出る","出よう","出た","出て"},
+        {"た","て","たよ","たね","てね","てる","てた","たい"},
         {"て","てる","てた","てね","てよ","てたよ","ていて"},
         {"だ","だよ","だね","だった","だろう"},
         {"る","るよ","るね","るの"},{"た","たよ","たね","たの"},
@@ -48,7 +58,10 @@ final class Boost269 {
     static {
         for(int i=0;i<KEYS.length;i++){
             String[] form=GROUPS[i];KEYS[i]=new String[form.length];
-            for(int j=0;j<form.length;j++)KEYS[i][j]=Keys259.read(form[j]);
+            for(int j=0;j<form.length;j++){
+                try{ KEYS[i][j]=Keys259.read(form[j]); }
+                catch(RuntimeException badReading){ KEYS[i][j]=null; }
+            }
         }
     }
     static boolean ending(String s){
@@ -109,7 +122,7 @@ final class Boost269 {
                 int a=letter(s,i-2),b=letter(s,i-1),c=letter(s,i);
                 int d=i+1<n?letter(s,i+1):0,e=i+2<n?letter(s,i+2):0;
                 int p=trigram(a,b,c),q=d==0?0:trigram(b,c,d),z=e==0?0:trigram(c,d,e);
-                if(Math.max(p,Math.max(q,z))<10&&b!=c)continue;
+                if(Math.max(p,Math.max(q,z))<9&&b!=c)continue;
                 int old=p+q+z;
                 int diff=old-(d==0?0:trigram(a,b,d))-(e==0?0:trigram(b,d,e))-(c==b?0:7);
                 if(diff>best&&n>8){best=diff;at=i;remove=1;add=0;}
@@ -179,7 +192,9 @@ final class Boost269 {
         String fixed=spelling(raw);
         String joined=splice(f,shown,raw,fixed,d);
         if(joined!=null)return joined;
-        if(d<28||fixed.equals(raw))return null;
+        // A second full decode is expensive. Permit it only on a nearly
+        // empty, poorly aligned menu with multiple independent repairs.
+        if(shown.size()>3||d<28||fixed.equals(raw))return null;
         int corrections=Boost268.distance(raw,fixed);
         if(corrections<12||corrections>28)return null;
         String[] hypotheses=Recover262.suggest(fixed,top);
@@ -202,7 +217,7 @@ final class Boost269 {
         String prior=Boost268.alternative(f,shown,top,mode);
         if(prior!=null||mode==0||shown.size()>=26||!roman(f.raw)||!valid(top))return prior;
         try {
-            if(FORMS&&mode==1)return forms(f,shown,top);
+            if(FORMS&&mode==1&&Lexical266.repair(f.raw,top)==null)return forms(f,shown,top);
             if(REPAIR&&mode==2)return repair(f,f.raw,shown,top);
         } catch(RuntimeException ignored){return prior;}
         return prior;
@@ -256,12 +271,22 @@ final class Boost269 {
             int score=Math.min(18,future)+(x.startsWith(lead)?9:0)+tail(next,3)+weight(x)/2-i;
             if(score>best){best=score;index=i;}
         }
-        if(index>3&&best>=8&&!protectedByUser(raw,context,lead,shown.get(index).getUserFacingText()))return -index;
+        if(index>3&&best>=8){
+            m40.b atRisk=shown.get(3);
+            if(atRisk!=null&&raw.equals(Shared263.read(atRisk.getUserFacingText())))return 0;
+            if(!protectedByUser(raw,context,lead,shown.get(index).getUserFacingText()))return -index;
+        }
         return 0;
     }
     static boolean anchored(String a,String b){
         int m=Math.min(a.length(),b.length());
-        return m>=5&&a.regionMatches(a.length()-3,b,b.length()-3,3);
+        if(m<5||!a.regionMatches(a.length()-3,b,b.length()-3,3))return false;
+        int head=0,tail=0;
+        while(head<m&&a.charAt(head)==b.charAt(head))head++;
+        while(tail<m-head&&a.charAt(a.length()-1-tail)==b.charAt(b.length()-1-tail))tail++;
+        // Exchanges across two content words are easily confused with
+        // alternate readings of a single kanji.
+        return m-head-tail<=1;
     }
     static int reconsider(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String context,int old){
         String raw=f.raw;
