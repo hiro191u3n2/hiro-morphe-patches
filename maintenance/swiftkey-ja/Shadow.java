@@ -52,7 +52,7 @@ public final class Shadow {
             shown.add(slot,new Candidate(raw,x));
             int last=f.n; f.add(x,-slot); if(f.n>last)f.compute(last,lex);
         }
-        int idx=(flags&2)==0?Boost269.choose(f,orig,shown,top,""):Boost270.choose(f,orig,shown,top,"");
+        int idx=(flags&2)==0?((flags&1)==0?Boost269.choose(f,orig,shown,top,""):Boost270.baseChoice(f,orig,shown,top,"")):Boost270.choose(f,orig,shown,top,"");
         if(idx!=0){
            int from=Math.abs(idx),to=idx>0?1:3;
            check(from<shown.size()&&from>=to,"invalid index");

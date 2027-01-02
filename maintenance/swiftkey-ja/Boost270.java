@@ -285,21 +285,32 @@ final class Boost270 {
             return clock.done()?null:answer;
         }
     }
+    // Frame-local numeric metadata only. A speculative fourth/fifth item
+    // must never displace a prior winner by changing the size of the list.
+    static final ThreadLocal<int[]> ADDED=new ThreadLocal<>();
+    static int[] marker(){
+        int[] mark=ADDED.get();
+        if(mark==null){mark=new int[4];ADDED.set(mark);}
+        return mark;
+    }
+    static String mark(Flow263 f,List<m40.b> shown,String s){
+        if(s!=null){
+            int[] m=marker();m[0]=System.identityHashCode(f);m[1]=f.n;
+            m[2]=shown.size();m[3]=System.identityHashCode(s);
+        }
+        return s;
+    }
     static String alternative(Flow263 f,List<m40.b> shown,String top,int mode){
+        marker()[2]=0;
         String old=Boost269.alternative(f,shown,top,mode);
         if(!GENERATE||old!=null||mode!=2||shown.size()>=26||!Boost268.valid(f.raw)||!valid(top))return old;
         try{
             String rewrite=counterpart(top,true);
             if(valid(rewrite)&&!Extend266.present(shown,rewrite)&&Menu262.accept(f.raw,rewrite)){
                 String a=contextualReading(top),b=contextualReading(rewrite);
-                if(a!=null&&b!=null&&Math.min(Boost268.distance(f.raw,a),Boost268.distance(f.raw,b))<=9)return rewrite;
+                if(a!=null&&b!=null&&Math.min(Boost268.distance(f.raw,a),Boost268.distance(f.raw,b))<=9)return mark(f,shown,rewrite);
             }
-            String r=Shared263.read(top);
-            if(r!=null&&r.startsWith(f.raw)&&r.length()==f.raw.length()+1&&!stump(top))return null;
-            if(!stump(top)&&"aiueon".indexOf(f.raw.charAt(f.raw.length()-1))>=0&&
-                    (r==null||!r.equals(f.raw))&&(r==null||Boost268.distance(f.raw,r)<12))return null;
-            if(f.raw.equals(r)&&!stump(top)&&!ends(top,"い","た","る","だ","て","す","で","う","り","べ","れ","せ","き","し"))return null;
-            return new Search(shown,f.raw,top).search();
+            return mark(f,shown,new Search(shown,f.raw,top).search());
         }
         catch(RuntimeException unavailable){return old;}
     }
@@ -417,8 +428,39 @@ final class Boost270 {
         if(p.pinned!=null&&!p.pinned.isEmpty())return -1;
         return Integer.compare(p.score(word),p.score(lead));
     }
+    static int baseChoice(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx){
+        int[] m=marker();
+        int size=m[2];m[2]=0;
+        if(size>0&&shown.size()==size+1&&m[0]==System.identityHashCode(f)){
+            for(int i=Math.min(4,size);i<=Math.min(5,size);i++){
+                if(System.identityHashCode(text(shown,i))!=m[3])continue;
+                java.util.ArrayList<m40.b> base=new java.util.ArrayList<>(shown);
+                base.remove(i);
+                int n=f.n,old;
+                try{
+                    if(m[1]<=n)f.n=m[1];
+                    old=Boost269.choose(f,orig,base,top,ctx);
+                }finally{f.n=n;}
+                if(Math.abs(old)>=i)old+=old>0?1:-1;
+                int before=old>0?old:1;
+                String w=text(shown,before);
+                if(!valid(w))return old;
+                String read=Shared263.read(w);
+                if(!stump(w)&&(read==null||read.startsWith(f.raw)&&read.length()<=f.raw.length()+1))return old;
+                if("aiueon".indexOf(f.raw.charAt(f.raw.length()-1))>=0&&!stump(w))return old;
+                int candidate=Boost269.choose(f,orig,shown,top,ctx);
+                if(candidate>0){
+                    String target=text(shown,candidate);
+                    String key=valid(target)?Shared263.read(target):null;
+                    if(key!=null&&key.startsWith(f.raw)&&key.length()<=f.raw.length()+3)return candidate;
+                }
+                return old;
+            }
+        }
+        return Boost269.choose(f,orig,shown,top,ctx);
+    }
     static int choose(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx){
-        int old=Boost269.choose(f,orig,shown,top,ctx);
+        int old=baseChoice(f,orig,shown,top,ctx);
         if(!RERANK||shown.size()<3||shown.size()>28||!Boost268.valid(f.raw))return old;
         try{return decide(f,orig,shown,top,ctx,old);}
         catch(RuntimeException e){return old;}
