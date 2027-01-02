@@ -21,6 +21,22 @@ public class ArtSmoke {
   test(Boost270.counterpart("山本を呼んだ",true)==null);
   test("絵本を読んだ".equals(Boost270.counterpart("絵本を呼んだ",true)));
   test(Boost270.context("頭痛に","効いた")==1);
+  test(Boost270.counterpart("棚からカメラを取った",true)==null);
+  test(Boost270.counterpart("机から写真を取った",true)==null);
+  test("映画を観に行こう".equals(Boost270.counterpart("映画を見に行こう",true)));
+  test("記念の写真を撮った".equals(Boost270.counterpart("記念の写真を取った",true)));
+  java.util.List<m40.b> m=Trial.items("eigawomita","映画を見た","映画を観た");
+  Flow263 f=Trial.frame("eigawomita",m);
+  Thread.currentThread().interrupt();
+  try{
+    test(Boost270.alternative(f,m,"映画を見た",2)==null);
+    test(Boost270.choose(f,m,m,"映画を見た","")==0);
+    test(Thread.currentThread().isInterrupted());
+  }finally{Thread.interrupted();}
+  m.get(1).subrequest().k="eigawomitai";
+  test(Boost270.alternative(f,m,"映画を見た",2)==null);
+  test(Boost270.choose(f,m,m,"映画を見た","")==0);
+  test(m.size()==3&&m.get(1).getUserFacingText().equals("映画を見た"));
   test(Boost270.context("先に写真を","取り消した")==0);
   test("明日の夜".equals(Spacing257.join("明日 の 夜")));
   for(String s:new String[]{"山田 太郎","A Bテスト","Open AI","明日\n朝"," "})test(s.equals(Spacing257.join(s)));
