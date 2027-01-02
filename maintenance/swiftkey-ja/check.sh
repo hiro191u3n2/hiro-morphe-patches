@@ -28,11 +28,6 @@ javac --release 8 -cp before.jar -d classes $(find stubs -name '*.java')
 unzip -p base.mpp swiftkey/jp5.idx > vocab
 cat "$base"/{control,holdout,unseen}.tsv > development.tsv
 python3 "$base"/cases269.py development.tsv input.txt gold.tsv
-d=original/hiro/swiftkey
-for m in Assist262.allowed Menu262.init Panel263.finish; do
- echo ==== $m
- if [ "$m" = "Menu262.init" ]; then sed -n '290,358p' "$d/Menu262.smali"; else sed -n "/^\.method .* ${m#*.}(/,/^\.end method/p" "$d/${m%.*}.smali" | grep -v '^$' | grep -E 'invoke|sget' | sed 's#Lhiro/swiftkey/##g' | head -110; fi
-done
 javac --release 8 -cp classes:before.jar -d classes "$base"/Driver.java
 java -Xverify:none -Xmx4g -cp classes:before.jar hiro.swiftkey.Driver input.txt initial.out
 python3 "$base"/score269.py gold.tsv initial.out
@@ -41,3 +36,10 @@ from pathlib import Path
 for a,b in list(zip(Path("gold.tsv").read_text().splitlines(),Path("initial.out").read_text().splitlines()))[:25]:
   print("DEV",a.split("\t")[1],a.split("\t")[3],b[:85])
 PY
+python3 "$base"/synth.py > train.tsv
+python3 "$base"/synth.py --lex > lexicon.tsv
+python3 "$base"/trainkeys.py
+javac --release 8 -cp classes:before.jar -d classes "$base"/Driver.java
+jvm(){ java -Xverify:none -Xmx4g -cp classes:before.jar "hiro.swiftkey.$@"; }
+jvm Driver train.keys train.rivals
+wc -l train.rivals lexicon.tsv
