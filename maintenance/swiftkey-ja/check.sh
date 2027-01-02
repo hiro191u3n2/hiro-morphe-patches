@@ -21,30 +21,30 @@ curl -fLsS --retry 3 -o r8.jar https://storage.googleapis.com/r8-releases/raw/8.
 echo "badba8e0fd96dc9f41f53a0686f20fc08f1172a9816461fec13b6635b7c883fa  r8.jar" | sha256sum -c -
 export PATH="$JAVA_HOME_21_X64/bin:$PATH"
 javac -cp morphe.jar "$base/Join.java" -d .
-cd original/hiro/swiftkey
-for i in Assist262 Shared263 TapKana Menu262 Frame217 Decoder219 Flow263 Paths261;do
- echo "@@$i"
- grep '^.method ' "$i.smali"
-done
-for i in UsageBridge Assist262; do
- sed -n '/^\.method .* \(allowed\|refine\|finish\|rank\)(/,/^.end method/p' "$i.smali" | grep -E 'invoke-|^\.method|return-object' | grep -v 'Ljava/lang/String;->' | head -175 || :
-done
-sed -n '/^\.method .* read(/,/^.end method/p' Keys259.smali | tail -35
-sed -n '/^\.method .* begin(/,/^.end method/p' Flow263.smali | head -60
-cd "$tmp"
-ls stubs/{m40,wb0,l40}
-cat stubs/{l40/c,wb0/n0,m40/b}.java
-cat "$base/cases.py" | tail -12
+sed -i 's/interface b {/interface b { default String getPredictionInput(){return subrequest().k;} default String getCorrectionSpanReplacementText(){return getUserFacingText();}/' stubs/m40/b.java
 wait "$d2j"
 head -c 800 convert.log
 javac --release 8 -cp before.jar -d classes $(find stubs -name '*.java')
+
+for i in 'TapRank$Plan' 'TapRank$Source' 'TapRank$Supplement' TapRank SenseRank MozcPool CorrectionKanji KeySwap UsageBridge; do 
+ echo "###$i"
+ grep -E '^\.method (public |static |constructor )|^\.field ' "original/hiro/swiftkey/$i.smali" | cut -c1-155 | head -100 || :
+done
+sed -n '/^.method .* finish(/,/^.end method/p' original/hiro/swiftkey/UsageBridge.smali | grep 'invoke-' | cut -c1-180
+sed -n '/^.method .* refine(/,/^.end method/p' original/hiro/swiftkey/UsageBridge.smali | grep -B18 'TapRank;->plan'
+sed -n '/^.method .* allowed(/,/^.end method/p' original/hiro/swiftkey/Assist262.smali | grep -v '^$'
 cat > Probe.java <<'JAVA'
 package hiro.swiftkey;
 public class Probe {
  public static void main(String[] args){
  for(String a:args)System.out.println(a+"="+Shared263.read(a)+" / "+TapKana.hepburn(Shared263.read(a)));
+ System.out.println("raw="+TapKana.read("denshaganakanakako"));
+ Flow263 f=new Flow263(); f.begin("denshaganakanakako",new int[8192]);
+ f.add("電車がなかなか子",1); f.add("電車がなかなか来ない",2);
+ f.build();
+ System.out.println("built "+f.n+" "+f.raw);
  }
 }
 JAVA
 javac --release 8 -cp before.jar:classes -d classes Probe.java
-java -cp classes:before.jar hiro.swiftkey.Probe 今日は遅れる 帰ってきた 乾杯 入力 ご飯 映画を観た たべて 仕事
+java -Xverify:none -cp classes:before.jar hiro.swiftkey.Probe 今日は遅れる 帰ってきた 乾杯 入力 ご飯 映画を観た たべて 仕事
