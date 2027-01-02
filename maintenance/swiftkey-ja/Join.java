@@ -11,7 +11,7 @@ import com.android.tools.smali.dexlib2.immutable.reference.*;
 import com.android.tools.smali.dexlib2.writer.pool.DexPool;
 import com.android.tools.smali.dexlib2.writer.io.FileDataStore;
 
-/** Keep the v2.1.69 argument registers and signatures unchanged. */
+/** Keep the v2.1.70 argument registers and signatures unchanged. */
 public final class Join {
   static final String NS="Lhiro/swiftkey/", HOOK=NS+"Boost270;";
   static final Set<String> hits=new TreeSet<>(), impl=new TreeSet<>();
@@ -43,11 +43,11 @@ public final class Join {
     return new ImmutableMethod(m.getDefiningClass(),m.getName(),m.getParameters(),m.getReturnType(),m.getAccessFlags(),m.getAnnotations(),m.getHiddenApiRestrictions(),code);
   }
   public static void main(String[] args)throws Exception{
-    routes.put("alternative","Boost269");routes.put("choose","Boost269");
+    routes.put("alternative","Boost270");routes.put("choose","Boost270");
     Opcodes op=Opcodes.forApi(26);
     Map<String,ClassDef> classes=new TreeMap<>();
     for(ClassDef c:DexFileFactory.loadDexFile(new File("dex/classes.dex"),op).getClasses()){
-      if(!c.getType().startsWith(NS+"Boost270"))throw new AssertionError(c.getType());
+      if(!(c.getType().equals(HOOK)||c.getType().startsWith(NS+"Boost270$")))throw new AssertionError(c.getType());
       if(c.getType().equals(HOOK))for(Method m:c.getMethods())if((m.getAccessFlags()&8)!=0)impl.add(sig(m));
       classes.put(c.getType(),c);
     }
@@ -57,6 +57,10 @@ public final class Join {
         List<Method> methods=new ArrayList<>();
         for(Method m:c.getMethods())methods.add(redirect(m));
         c=new ImmutableClassDef(name,c.getAccessFlags(),c.getSuperclass(),c.getInterfaces(),c.getSourceFile(),c.getAnnotations(),c.getFields(),methods);
+      }
+      if(name.equals(HOOK)||name.startsWith(NS+"Boost270$")){
+        if(!classes.containsKey(name))throw new AssertionError("missing overlay "+name);
+        continue;
       }
       if(classes.put(name,c)!=null)throw new AssertionError(name);
     }

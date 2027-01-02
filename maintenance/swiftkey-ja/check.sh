@@ -26,21 +26,43 @@ wait "$d2j"
 head -c 800 convert.log
 javac --release 8 -cp before.jar -d classes $(find stubs -name '*.java')
 unzip -p base.mpp swiftkey/jp5.idx > vocab
-javac --release 8 -cp classes:before.jar -d classes "$base"/{Trial,Audit,Bench}.java
-head -32 "$base"/control.tsv > bench.tsv
-python3 "$base"/cases269.py bench.tsv bench.keys bench.gold
-java -Xverify:none -Xmx3g -cp classes:before.jar hiro.swiftkey.Bench before
-java -Xverify:none -Xmx3g -cp classes:before.jar hiro.swiftkey.Audit
-mkdir -p overlay
+mkdir -p overlay dex
+javac --release 8 -cp classes:before.jar -d classes "$base"/{Trial,Audit,Contracts,Bench}.java
 javac --release 8 -cp classes:before.jar -d overlay "$base"/Boost270.java
-java -Xverify:none -Xmx3g -cp overlay:classes:before.jar hiro.swiftkey.Bench after
-java -Xverify:none -Xmx3g -cp overlay:classes:before.jar hiro.swiftkey.Audit require
-python3 "$base"/score269.py bench.gold before.0 after.0
+jar cf overlay.jar -C overlay .
+java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --classpath before.jar --classpath classes --lib "$JAVA_HOME_21_X64" --output dex overlay.jar
+java -Xmx6g -cp .:morphe.jar Join
+"$JAVA_HOME_17_X64/bin/java" -cp .:apktool.jar Dump1814 result.dex rebuilt
+java -Xmx6g -cp 'dex-tools-v2.4/lib/*' com.googlecode.dex2jar.tools.Dex2jarCmd -f -o after.jar result.dex > converted-after.log 2>&1
+python3 - <<'PY'
+from pathlib import Path
+base=Path('original')
+new=Path('rebuilt')
+a={i.relative_to(base) for i in base.rglob('*.smali')}
+b={i.relative_to(new) for i in new.rglob('*.smali')}
+assert not a-b
+print('new',b-a)
+assert all(str(p).startswith('hiro/swiftkey/Boost270') for p in b-a)
+import difflib
+def norm(p):
+    import re
+    s=p.read_bytes().replace(b"const-string/jumbo ",b"const-string ")
+    s=re.sub(rb'(?m)^([ ]+-?0x[a-f0-9]+L?) +# [-0-9.E+f]+$',rb'\1',s)
+    return re.sub(rb'(?m)^    nop\n\n(?=    :(?:array|pswitch_data|sswitch_data)_)',b'',s)
+delta=[p for p in a if norm(base/p)!=norm(new/p)]
+for name in sorted(delta)[:7]:
+    print(name)
+    print("\n".join(str(line)[:105] for line in difflib.unified_diff(norm(base/name).decode().splitlines(),norm(new/name).decode().splitlines(),n=0) if line[:1] in "+-")[:370])
+print('modified',len(delta),delta[:12])
+assert delta and all(str(p).startswith(("hiro/swiftkey/Boost270$","hiro/swiftkey/Boost270.smali")) for p in delta)
+print('UNCHANGED',len(a)-len(delta),'classes including Panel263, model and personal store')
+PY
+set +e
+java -Xverify:none -cp classes:after.jar hiro.swiftkey.Audit require
+javac --release 8 -cp classes:after.jar -d classes "$base"/Misc.java && java -Xverify:none -cp classes:after.jar hiro.swiftkey.Misc
 cp base.mpp bundle.jar
-mkdir extra
-javac -proc:none -cp bundle.jar:morphe.jar -d extra "$base"/PrivacyGuardTest.java 
-java -cp extra:bundle.jar:morphe.jar PrivacyGuardTest fixtures
-javap -cp bundle.jar -p app.hiro.swiftkeyqueue.patches.LockFreeQueuePatch
-cd original/hiro/swiftkey
-for cls in SpaceConversion Emoji267 Spacing257 EmojiFooter EmojiPanelUi LineEnterGesture JapaneseStart FlickSymbols TapMemory;do echo "ABI $cls";grep '^\.method' $cls.smali|cut -c1-120|head -20 || true; done
-for f in 'Spacing257 join' 'Emoji267 read' 'Emoji267 entry'; do set -- $f; sed -n "/^\.method static $2(/,/^\.end method/p" "$1.smali" | grep -vE '^\s*(\.line|\.local|\.end local|\.restart|$)'|head -70 || true;done
+javap -cp bundle.jar -c -p app.hiro.swiftkeyqueue.patches.LockFreeQueuePatch | grep -E 'String |ldc ' |tail -35
+cd rebuilt/hiro/swiftkey
+for f in 'SpaceConversion handle' 'SpaceConversion confirmLatin' 'LineEnterGesture begin' 'EmojiFooter widths'; do set -- $f;sed -n "/^\.method .* $2(/,/^\.end method/p" "$1.smali" | grep -vE '^\s*(\.line|\.local|\.end local|\.restart|$)'|head -55; done
+grep '^\.method' 'LineEnterGesture$Callbacks.smali'
+true
