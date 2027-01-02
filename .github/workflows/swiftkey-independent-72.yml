@@ -1,0 +1,70 @@
+name: SwiftKey 2.1.72 additional candidate checks
+on:
+  push:
+    branches: ['codex/swiftkey-2172-debug-9f8baa']
+    paths:
+      - 'maintenance/swiftkey-checks72/**'
+      - '.github/workflows/swiftkey-independent-72.yml'
+permissions:
+  contents: read
+concurrency:
+  group: swiftkey-review-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /maintenance/swiftkey-ja/
+            /maintenance/swiftkey-checks72/
+            /releases/swiftkey1823-306/src/tests/emoji_footer_host_stubs/
+            /releases/swiftkey1823-306/src/tests/host/EmojiFooterHostTest.java
+            /releases/swiftkey1823-306/src/tests/emoji_slide_host/
+            /releases/swiftkey1823-306/src/tests/emoji_slide_host_stubs/
+            /releases/swiftkey1823-306/src/tests/japanese_start_stubs/
+            /releases/swiftkey1823-306/src/tests/japanese_start_host/
+            /releases/swiftkey1823-306/src/tests/punctuation_stubs/
+            /releases/swiftkey1823-306/src/tests/host_stubs/
+            /releases/swiftkey1823-306/src/tests/punctuation_host/
+            /releases/swiftkey1833-345/src/runtime/tests/*.java
+            /maintenance/publication/
+            /releases/swiftkey-bundles/*/manager-*
+            /releases/hiro-bundles/1.0.586/manager-android-catalog.tsv
+            /patches-bundle.json
+            /releases/swiftkey-release.json
+            /releases/swiftkey1833-345/src/runtime/tools_java/Dump1814.java
+            /releases/swiftkey1833-345/src/runtime/tests/space_stubs/
+            /releases/swiftkey1833-345/src/runtime/tests/ranking_stubs/
+            /releases/swiftkey1833-345/src/runtime/stubs/
+      - name: Check published input and inspect extension ABI
+        shell: bash
+        run: |
+          set -eu
+          curl -fLsS --retry 3 -o "$RUNNER_TEMP/base.mpp" https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-swiftkey-v2.1.71/Hiro_SwiftKey_Patches_v2.1.71.mpp
+          echo '01f35e8bbc6d1a4769d3e0d98e7e3ccffe902d66202b827279b83bb82b40df44  '"$RUNNER_TEMP/base.mpp" | sha256sum -c -
+          unzip -p "$RUNNER_TEMP/base.mpp" extensions/swiftkey_japanese.mpe > "$RUNNER_TEMP/baseline.dex"
+          curl -fLsS --retry 3 -o "$RUNNER_TEMP/apktool.jar" https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar
+          echo 'dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423  '"$RUNNER_TEMP/apktool.jar" | sha256sum -c -
+          javac -cp "$RUNNER_TEMP/apktool.jar" -d "$RUNNER_TEMP" releases/swiftkey1833-345/src/runtime/tools_java/Dump1814.java
+          cd "$RUNNER_TEMP"
+          java -cp ".:apktool.jar" Dump1814 baseline.dex original
+      - name: Match reviewed code to assembled DEX and run independent probes
+        run: |
+          set -euo pipefail
+          cd maintenance/swiftkey-ja
+          base=$PWD
+          checks="$base/../swiftkey-checks72"
+          sed '/^mode=/,$d' check.sh > "$RUNNER_TEMP/review-build.sh"
+          bash "$RUNNER_TEMP/review-build.sh" "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          export PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          echo '06c15ef4d7efc1549528807e8ac84cd12ec1fe7b184ff0d1727c9f90dec5d7d7  result.dex' | sha256sum -c -
+          javac --release 8 -cp classes:after.jar -d classes "$checks"/Review*.java
+          for src in "$checks"/Review*.java;do
+            java -Xverify:none -cp classes:after.jar "hiro.swiftkey.$(basename "$src" .java)"
+          done
