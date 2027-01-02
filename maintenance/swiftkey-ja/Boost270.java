@@ -428,12 +428,19 @@ final class Boost270 {
         if(p.pinned!=null&&!p.pinned.isEmpty())return -1;
         return Integer.compare(p.score(word),p.score(lead));
     }
+    static boolean sameEnd(String a,String b){
+        return a.length()>=2&&b.length()>=2&&a.regionMatches(a.length()-2,b,b.length()-2,2);
+    }
+    static boolean completed(String s){
+        return ends(s,"る","た","だ","です","ます","ない","たい","さい","ません","よ","ね","う","よう","かな","ので");
+    }
     static int baseChoice(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx){
         int[] m=marker();
         int size=m[2];m[2]=0;
         if(size>0&&shown.size()==size+1&&m[0]==System.identityHashCode(f)){
             for(int i=Math.min(4,size);i<=Math.min(5,size);i++){
-                if(System.identityHashCode(text(shown,i))!=m[3])continue;
+                if(System.identityHashCode(text(shown,i))!=m[3]&&
+                        !(m[1]<f.n&&f.terms[m[1]].equals(text(shown,i))&&f.pos[m[1]]==-i))continue;
                 java.util.ArrayList<m40.b> base=new java.util.ArrayList<>(shown);
                 base.remove(i);
                 int n=f.n,old;
@@ -446,13 +453,15 @@ final class Boost270 {
                 String w=text(shown,before);
                 if(!valid(w))return old;
                 String read=Shared263.read(w);
-                if(!stump(w)&&(read==null||read.startsWith(f.raw)&&read.length()<=f.raw.length()+1))return old;
+                boolean polite=f.raw.endsWith("m")&&ends(w,"も","目","ま","み","む");
+                if(!polite&&!stump(w)&&(read==null||read.startsWith(f.raw)&&read.length()<=f.raw.length()+1))return old;
                 if("aiueon".indexOf(f.raw.charAt(f.raw.length()-1))>=0&&!stump(w))return old;
                 int candidate=Boost269.choose(f,orig,shown,top,ctx);
                 if(candidate>0){
                     String target=text(shown,candidate);
                     String key=valid(target)?Shared263.read(target):null;
-                    if(key!=null&&key.startsWith(f.raw)&&key.length()<=f.raw.length()+3)return candidate;
+                    if(key!=null&&key.startsWith(f.raw)&&key.length()<=f.raw.length()+3&&
+                            (stump(w)||!sameEnd(w,target)&&(!completed(w)||polite)))return candidate;
                 }
                 return old;
             }
@@ -515,7 +524,12 @@ final class Boost270 {
             boolean certain=ends(w,"ます","ません","ました","でした","ください","です","ませんか","ましょう","ている","てる","ない","たい","なかった","でしょう");
             boolean promotion=explicit||!exact&&!keepOne&&!same&&ahead&&p.stop<77&&
                 (unfinished||!prefix&&d>=6&&certain&&"aiueon".indexOf(raw.charAt(raw.length()-1))<0);
+            if(!explicit&&(sameEnd(lead,w)||completed(lead)))promotion=false;
             if(ahead&&certain&&unfinished)change+=250;
+            if(ahead&&raw.endsWith("m")&&ends(lead,"目","も","ま","み","む")&&w.endsWith("ます")&&
+                    w.length()>=4&&w.substring(0,w.length()-2).equals(lead.substring(0,lead.length()-1))){
+                change+=850;promotion=true;
+            }
             if(ahead&&stump(lead))change+=320;
             if(literal&&!exact&&d>=12)change+=150;
             if(ahead&&p.stop>77)change-=200;
