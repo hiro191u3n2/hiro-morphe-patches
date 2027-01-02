@@ -14,7 +14,7 @@ with open('train.keys','w') as k,open('train.ref','w') as g:
     kind=i%10
     if kind==0: raw=keys
     elif kind>=7: raw=keys[:6-kind]
-    else: raw=mutate(keys,kind,Random(SEED+i+12391),set(),stats,i)
+    else: raw=mutate(keys,kind,Random(SEED+i+12391),set(),stats,i//10)
     print(raw,file=k)
     print(kind,raw,keys,word,sep="\t",file=g)
     seen.add(keys)

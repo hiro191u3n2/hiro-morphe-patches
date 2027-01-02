@@ -142,7 +142,7 @@ final class Boost269 {
     }
     static String repair(String raw,List<m40.b> shown,String top){
         String lead=Shared263.read(top);
-        if(lead!=null&&(lead.startsWith(raw)||Boost268.distance(raw,lead)<12))return null;
+        if(lead!=null&&(lead.startsWith(raw)||Boost268.distance(raw,lead)<19))return null;
         String fixed=spelling(raw);
         if(fixed.equals(raw)||Boost268.distance(raw,fixed)>28)return null;
         String[] hypotheses=Recover262.suggest(fixed,top);
@@ -212,7 +212,7 @@ final class Boost269 {
         boolean prefix=read.startsWith(raw);
         int distance=Boost268.distance(raw,read);
         if(!prefix&&distance>=12&&Boost268.viableStem(raw,lead))return old;
-        if(before>=41||(!prefix&&distance<=6))return old;
+        if(before>=41||(!prefix&&distance<=10))return old;
         int limit=Math.min(shown.size(),before<=15?11:7);
         int best=0,second=0,index=0;
         String choice=null;
@@ -239,7 +239,7 @@ final class Boost269 {
         if(index==0||best<9||best-second<3||protectedByUser(raw,context,lead,choice))return old;
         // The existing display code uses a negative index for slot 2.
         // No replacement applies to the automatic commit list.
-        if(best>=(old>0?22:15))return index==1?0:index;
+        if(best>=(old>0?30:22))return index==1?0:index;
         return old==0&&index>3?-index:old;
     }
 }

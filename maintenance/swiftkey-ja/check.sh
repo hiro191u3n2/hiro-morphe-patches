@@ -35,10 +35,34 @@ javac --release 8 -cp classes:before.jar -d classes "$base"/Driver.java
 jvm(){ java -Xverify:none -Xmx4g -cp classes:before.jar "hiro.swiftkey.$@"; }
 jvm Driver train.keys train.rivals
 python3 "$base"/fit.py
+# Same input-only harness across source variants.
 mkdir -p variant
 cp "$base"/Boost269.java "$base"/Trial.java variant/
 cp Boost269Model.java variant/
 javac --release 8 -cp classes:before.jar -d classes variant/*.java
 jvm Driver input.txt old.tsv
 jvm Trial input.txt full.tsv
-python3 "$base"/score269.py gold.tsv old.tsv full.tsv
+for flag in FORMS REPAIR RANK; do
+  mkdir -p "no$flag"
+  sed "s/$flag=true/$flag=false/" "$base"/Boost269.java > "no$flag/Boost269.java"
+  javac --release 8 -Xlint:-options -cp classes:before.jar -d "no$flag" "no$flag/Boost269.java"
+  java -Xverify:none -Xmx4g -cp "no$flag:classes:before.jar" hiro.swiftkey.Trial input.txt "no$flag.tsv"
+done
+python3 "$base"/score269.py gold.tsv old.tsv noFORMS.tsv noREPAIR.tsv noRANK.tsv full.tsv
+python3 - <<'PY'
+from pathlib import Path
+def load(f):return Path(f).read_text().splitlines()
+for kind in ('FORMS','REPAIR','RANK'):
+ print('MODULE',kind,'output changed',sum(a!=b for a,b in zip(load('no'+kind+'.tsv'),load('full.tsv'))))
+for row,a,b in zip(load('gold.tsv'),load('old.tsv'),load('full.tsv')):
+ k,cond,x,y,keys=row.split('\t')
+ before=a.split('\t')[1:]
+ after=b.split('\t')[1:]
+ if before[:1]!=after[:1] and y in before[:1]+after[:1]:
+  print("DEV_LOSS" if y in before[:1] else "DEV_WIN",cond,x,before[:1],after[:1])
+PY
+python3 - <<'PY'
+from pathlib import Path
+for s in ('train.rivals','full.tsv'):
+ print("lines",len(Path(s).read_text().splitlines()))
+PY
