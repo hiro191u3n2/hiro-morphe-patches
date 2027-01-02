@@ -1,0 +1,45 @@
+name: SwiftKey Japanese prediction development checks
+on:
+  push:
+    branches: ['codex/swiftkey-ja-ranking-2167-87c54a']
+    paths:
+      - 'maintenance/swiftkey-ja/**'
+      - '.github/workflows/swiftkey-ja-ranking-check.yml'
+permissions:
+  contents: read
+concurrency:
+  group: swiftkey-ja-dev-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /maintenance/swiftkey-ja/
+            /releases/swiftkey-release.json
+            /releases/swiftkey1833-345/src/runtime/tools_java/Dump1814.java
+      - name: Check published input and inspect extension ABI
+        shell: bash
+        run: |
+          set -eu
+          curl -fLsS --retry 3 -o "$RUNNER_TEMP/base.mpp" https://github.com/hiro191u3n2/hiro-morphe-patches/releases/download/hiro-swiftkey-v2.1.67/Hiro_SwiftKey_Patches_v2.1.67.mpp
+          echo '63f28574ba2fd6bddeb4912f3dade402f76f28970bdb29e0ce101f9d0e57a7ab  '"$RUNNER_TEMP/base.mpp" | sha256sum -c -
+          unzip -p "$RUNNER_TEMP/base.mpp" extensions/swiftkey_japanese.mpe > "$RUNNER_TEMP/baseline.dex"
+          curl -fLsS --retry 3 -o "$RUNNER_TEMP/apktool.jar" https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar
+          echo 'dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423  '"$RUNNER_TEMP/apktool.jar" | sha256sum -c -
+          javac -cp "$RUNNER_TEMP/apktool.jar" -d "$RUNNER_TEMP" releases/swiftkey1833-345/src/runtime/tools_java/Dump1814.java
+          cd "$RUNNER_TEMP"
+          java -cp ".:apktool.jar" Dump1814 baseline.dex original
+          ls original/hiro/swiftkey | grep -v '\$'
+          grep -HE '^\.method .*\(.*Ll40/c;.*\).*List;' original/hiro/swiftkey/*.smali || true
+      - name: Run development tests
+        run: |
+          if test -f maintenance/swiftkey-ja/check.sh; then
+            cd maintenance/swiftkey-ja
+            bash check.sh "$RUNNER_TEMP"
+          fi
