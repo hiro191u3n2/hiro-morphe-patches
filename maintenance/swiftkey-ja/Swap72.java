@@ -42,6 +42,30 @@ public class Swap72 {
       if(!good)bad++;
       System.out.println("WINNER72 "+op+" "+(good?"PASS":"FAIL")+" id="+ranked);
    }
+   for(int old:new int[]{2,-4})for(int mode=0;mode<4;mode++){
+     final int op=mode,idx=Math.abs(old);
+     String k="eigawomita";
+     final List<m40.b> menu=Trial.items(k,"映画を見た","映画を観た","映画を見て","映画を見たい");
+     Flow263 frame=Trial.frame(k,menu);Trial.fill(frame);
+     // After the fallback has been captured, force a return from scoring.
+     final int readAt=old>0?2:1;
+     menu.set(old>0?idx:1,new Trial.Candidate(k,old>0?"映画を観た":"映画を見た"){
+        int reads=0;
+        public String getUserFacingText(){
+           if(++reads==readAt){
+              if(op==1)menu.set(idx,new Trial.Candidate(k,"別の候補"));
+              if(op==2)menu.set(idx,new Trial.Candidate(k,old>0?"映画を観た":"映画を見たい"));
+              if(op==3)menu.get(idx).subrequest().k="eigawomitai";
+              throw new IllegalStateException("cancelled scorer");
+           }
+           return text;
+        }
+     });
+     int result=Boost270.decide(frame,menu,menu,"映画を見た","",old);
+     boolean good=result==(mode==0?old:0);
+     if(!good)bad++;
+     System.out.println("FALLBACK72 "+old+" "+op+" "+(good?"PASS":"FAIL")+" id="+result);
+   }
    if(a.length>0&&bad>0)throw new AssertionError(bad);
  }
 }

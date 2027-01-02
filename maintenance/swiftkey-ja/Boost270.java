@@ -479,7 +479,7 @@ final class Boost270 {
     static final String[] PLACE={"から","の上の","の中の","の中から","の上から","にある","に置いた",
         "の中にある","の上にある","に置いてある","に飾ってある","に貼ってある","に入っている","の中に入っていた",
         "に入っていた","に入れた","にしまった","の上に置いた","の上に置いてある","に挟んだ","に入れてある"};
-    static final String[] MODIFIER={"この","その","あの","古い","新しい","小さい","大きい","小さな","大きな","白黒の","昔の",
+    static final String[] MODIFIER={"この","その","あの","とても","すごく","かなり","少し","ずいぶん","一番","最も","古い","新しい","小さい","大きい","小さな","大きな","白黒の","昔の",
         "前の","昨日の","一枚の","二枚の","家族の","子供の","子どもの","記念の","旅行の","思い出の","大切な","大事な","お気に入りの"};
     static int trimModifier(String s,int end){
         for(String m:MODIFIER)if(s.startsWith(m,end-m.length()))return end-m.length();
@@ -497,7 +497,7 @@ final class Boost270 {
         if(storageAt(s,end))return true;
         // For an unlisted short modifier, require an actual storage phrase
         // just to its left. Keep the scan within the same noun phrase.
-        if("いなの".indexOf(s.charAt(end-1))<0)return false;
+        if("いなのたる".indexOf(s.charAt(end-1))<0)return false;
         for(int left=end-1;left>=Math.max(floor,end-12)&&left>1;left--){
             char c=s.charAt(left);
             if(!Boost268.kanji(c)&&(c<'ぁ'||c>'ヺ')||"・をはてでもがに、。".indexOf(c)>=0)break;
@@ -662,17 +662,36 @@ final class Boost270 {
         int old=baseChoice(f,orig,shown,top,ctx);
         if(!current(f,shown))return 0;
         if(!RERANK||shown.size()<3||shown.size()>28||!Boost268.valid(f.raw))return old;
-        try{int choice=decide(f,orig,shown,top,ctx,old);return current(f,shown)?choice:0;}
-        catch(RuntimeException e){return old;}
+        int choice=decide(f,orig,shown,top,ctx,old);
+        return current(f,shown)?choice:0;
     }
     static boolean unchanged(List<m40.b> shown,int slot,m40.b chosen,String expected,String raw){
         if(chosen==null||expected==null||slot<1||slot>=shown.size()||shown.get(slot)!=chosen)return false;
         return expected.equals(chosen.getUserFacingText())&&Boost268.fits(chosen,raw,expected);
     }
     static int decide(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx,int old){
+        // A timeout can return an older signed index. Validate that fallback
+        // against its original object, label and request as well as the head.
+        if(old==0)return evaluate(f,orig,shown,top,ctx,0);
+        int index=Math.abs(old);
+        if(index<=0||index>=shown.size())return 0;
+        m40.b item=shown.get(index);
+        if(item==null)return 0;
+        l40.c request=item.subrequest();
+        String label=item.getUserFacingText(),keys=f.raw;
+        int result;
+        try{result=evaluate(f,orig,shown,top,ctx,old);}
+        catch(RuntimeException invalid){result=old;}
+        if(result!=old)return result;
+        if(index>=shown.size()||shown.get(index)!=item||label==null||
+           !label.equals(item.getUserFacingText())||request==null||
+           item.subrequest()!=request||!keys.equals(request.k))return 0;
+        return old;
+    }
+    static int evaluate(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx,int old){
         int base=old>0?old:1;
-        String raw=f.raw,lead=text(shown,base);
         m40.b originalLead=shown.get(base);
+        String raw=f.raw,lead=originalLead==null?null:originalLead.getUserFacingText();
         if(!valid(lead)||!Boost268.fits(originalLead,raw,lead))return old;
         String lexical=Lexical266.repair(raw,top);
         if(lexical!=null&&!lexical.equals(other(ctx,lead,true)))return old;

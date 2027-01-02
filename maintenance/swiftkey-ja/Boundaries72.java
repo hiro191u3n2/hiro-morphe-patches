@@ -7,7 +7,7 @@ public final class Boundaries72 {
  static void matrix(){
    String[] spaces={"棚","机","箱","封筒","引き出し","ケース","冷蔵庫","アルバム","ロッカー"};
    String[] paths={"から","の中にある","の上にある","に置いてある","に入っていた","の上から"};
-   String[] attrs={"","古い","その","その古い","一枚の","家族の","昔の","あの大切な","その古い家族の","懐かしい","貴重な","一枚の古い白黒の家族の"};
+   String[] attrs={"","古い","その","その古い","一枚の","家族の","昔の","あの大切な","その古い家族の","懐かしい","貴重な","汚れた","とても古い","少し色あせた","一枚の古い白黒の家族の"};
    String[] ends={"取った","取って","取る","取りました","取ってください","取ったよね"};
    int n=0,splits=0;
    for(String source:spaces)for(String path:paths)for(String desc:attrs)for(String verb:ends){
