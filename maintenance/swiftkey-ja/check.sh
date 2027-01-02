@@ -62,3 +62,4 @@ assert delta==[Path('hiro/swiftkey/Panel263.smali')]
 original=norm(base/delta[0]).decode()
 assert norm(new/delta[0]).decode()==original.replace('Extend266;->alternative(', 'Boost268;->alternative(').replace('Recheck266;->choose(','Boost268;->choose(')
 PY
+python3 "$base/pack.py" | tee pack.log

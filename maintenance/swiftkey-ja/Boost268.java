@@ -200,12 +200,17 @@ final class Boost268 {
         try{return extraChoice(f,orig,shown,top,repair);}
         catch(RuntimeException failure){return 0;}
     }
+    static boolean unfinished(String s){
+        return s.endsWith("かもしれ")||s.endsWith("ってい")||s.endsWith("てくれま")
+            ||s.endsWith("しまし")||s.endsWith("くださ")||s.endsWith("たかっ")||s.endsWith("なかっ")
+            ;
+    }
     static int extraChoice(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String repair){
         String raw=f.raw;
         if(!valid(raw)||!safe(top)||shown.size()<3||shown.size()>28||repair!=null
             ||!top.equals(shown.get(1).getUserFacingText())||!fits(shown.get(1),raw,top))return 0;
         String lead=Shared263.read(top);
-        if(lead==null||lead.equals(raw)||lead.length()<5)return 0;
+        if(lead==null||(lead.equals(raw)&&!unfinished(top))||lead.length()<5)return 0;
         boolean prefix=lead.startsWith(raw);
         int dist=distance(raw,lead);
         if(prefix&&lead.length()==raw.length()+1)return 0;
@@ -227,6 +232,9 @@ final class Boost268 {
             String read=Shared263.read(word);
             if(read==null||read.equals(lead)||read.length()<6)continue;
             int gain=0;
+            if(word.length()<top.length()&&top.startsWith(word)&&!read.equals(raw))continue;
+            if(unfinished(top)&&word.startsWith(top)&&read.startsWith(raw)&&read.length()-raw.length()<=3&&future(r,read.substring(raw.length()))>=4)gain=26;
+            else
             if(read.equals(raw)){
                 if(prefix||dist<12||Math.abs(word.length()-top.length())>2)continue;
                 gain=24;

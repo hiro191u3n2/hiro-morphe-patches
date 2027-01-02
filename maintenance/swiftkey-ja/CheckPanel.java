@@ -50,20 +50,24 @@ public final class CheckPanel {
                 if(variant==1){int j=1+Integer.parseInt(a[0])%5;opts[0]=menu[j];opts[j]=gold;}
                 List<m40.b> list=items(raw,opts);
                 Flow263 f=frame(raw,list);
-                int idx=Boost268.extraChoice(f,list,list,opts[0],null);
+                fill(f);
+                String repair=Lexical266.repair(raw,opts[0]);
+                int before=Recheck266.choose(f,list,list,opts[0],repair);
+                int idx=Boost268.choose(f,list,list,opts[0],repair);
                 long ns=System.nanoTime();
-                int rerun=Boost268.extraChoice(f,list,list,opts[0],null);
+                int rerun=Boost268.choose(f,list,list,opts[0],repair);
+                check(before==0||before==idx,"changed prior decision");
                 latency[calls++]=System.nanoTime()-ns;
                 check(idx==rerun&&Math.abs(idx)<list.size(),"invalid or unstable index");
-                if(idx>0&&variant==0)bad[kind]++;
-                if(idx>0&&variant==1&&idx==stored(gold,list))good[kind]++;
-                if(idx>0)out[kind]++;
+                if(idx>0&&variant==0&&before==0){bad[kind]++;System.out.println("REGRESSION "+kind+" "+raw+" "+opts[0]+" "+Shared263.read(opts[0])+" -> "+opts[idx-1]);}
+                if(idx>0&&before==0&&variant==1&&idx==stored(gold,list))good[kind]++;
+                if(idx>0&&before==0)out[kind]++;
             }
             all[kind]++;
             List<m40.b> absent=items(raw,menu[1],menu[2],menu[3]);
-            Flow263 f=frame(raw,absent);
+            Flow263 f=frame(raw,absent);fill(f);
             for(int mode=1;mode<=2;mode++){
-                String extra=Boost268.recover(f,absent,menu[1],mode);
+                String prev=Extend266.alternative(f,absent,menu[1],mode); String extra=Boost268.alternative(f,absent,menu[1],mode);if(prev!=null){check(prev.equals(extra),"lost previous alternative");continue;}
                 if(extra!=null){
                     check(stored(extra,absent)<0,"duplicate");
                     if(extra.equals(gold)){keep[kind]++;break;}
@@ -75,13 +79,13 @@ public final class CheckPanel {
         System.out.println(path+" display-only test, equal counts of correct and displaced leaders. rows per condition="+all[0]);
         System.out.println("promoted="+Arrays.toString(out)+" rescued="+Arrays.toString(good)+" harmed="+Arrays.toString(bad));
         System.out.println("withheld tail recovered="+Arrays.toString(keep)+" other new choices="+Arrays.toString(missing));
-        System.out.println("warm extraChoice p50/p95 ns="+latency[calls/2]+"/"+latency[calls*95/100]);
+        System.out.println("warm choose p50/p95 ns="+latency[calls/2]+"/"+latency[calls*95/100]);
     }
     public static void main(String[] args)throws Exception{
         for(String key:new String[]{"","a","long-123","a.b@example.com","12345678","a bcd ef","あいうえおかきく"})
             check(!Boost268.valid(key),"non-roman input");
-        for(String p:args)evaluate(p);
         lex=new RankLex(new File("vocab"));
+        for(String p:args)evaluate(p);
         List<m40.b> st=items("kaettekita","帰ってきた","帰ってきたよ","帰ってきて");
         Flow263 fl=frame("kaettekita",st);fill(fl);
         System.out.println("original vs extended: "+Recheck266.choose(fl,st,st,"帰ってきた",null)+" "+Boost268.choose(fl,st,st,"帰ってきた",null));
