@@ -5,7 +5,7 @@ public class SpaceCases{
   ec0.f e=new ec0.f();
   e.a=e.token=text;e.b=e.c=e.j.entry.e=text.length();e.i.d=e.j.entry;
   wb0.n0 field=new wb0.n0();field.b.a=e;
-  if(state==1)field.b.e.Y=true;
+  field.b.e.Y=state!=1;
   if(state==2)e.b=0;
   if(state==3)field.f=false;
   if(state==4)e.i.d=new Object();

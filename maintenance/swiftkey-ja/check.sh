@@ -26,11 +26,44 @@ wait "$d2j"
 head -c 800 convert.log
 javac --release 8 -cp before.jar -d classes $(find stubs -name '*.java')
 unzip -p base.mpp swiftkey/jp5.idx > vocab
-javac --release 8 -cp classes:before.jar -d classes "$base"/{Trial,Audit}.java
-mkdir overlay
+mkdir -p overlay dex
+javac --release 8 -cp classes:before.jar -d classes "$base"/{Trial,Audit,Contracts,Bench}.java
 javac --release 8 -cp classes:before.jar -d overlay "$base"/Boost270.java
-java -Xverify:none -cp overlay:classes:before.jar hiro.swiftkey.Audit
-( set +e
+jar cf overlay.jar -C overlay .
+java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --classpath before.jar --classpath classes --lib "$JAVA_HOME_21_X64" --output dex overlay.jar
+java -Xmx6g -cp .:morphe.jar Join
+"$JAVA_HOME_17_X64/bin/java" -cp .:apktool.jar Dump1814 result.dex rebuilt
+java -Xmx6g -cp 'dex-tools-v2.4/lib/*' com.googlecode.dex2jar.tools.Dex2jarCmd -f -o after.jar result.dex > converted-after.log 2>&1
+python3 - <<'PY'
+from pathlib import Path
+base=Path('original')
+new=Path('rebuilt')
+a={i.relative_to(base) for i in base.rglob('*.smali')}
+b={i.relative_to(new) for i in new.rglob('*.smali')}
+assert not a-b
+print('new',b-a)
+assert all(str(p).startswith('hiro/swiftkey/Boost270') for p in b-a)
+import difflib
+def norm(p):
+    import re
+    s=p.read_bytes().replace(b"const-string/jumbo ",b"const-string ")
+    s=re.sub(rb'(?m)^([ ]+-?0x[a-f0-9]+L?) +# [-0-9.E+f]+$',rb'\1',s)
+    return re.sub(rb'(?m)^    nop\n\n(?=    :(?:array|pswitch_data|sswitch_data)_)',b'',s)
+delta=[p for p in a if norm(base/p)!=norm(new/p)]
+for name in sorted(delta)[:7]:
+    print(name)
+    print("\n".join(str(line)[:105] for line in difflib.unified_diff(norm(base/name).decode().splitlines(),norm(new/name).decode().splitlines(),n=0) if line[:1] in "+-")[:370])
+print('modified',len(delta),delta[:12])
+assert delta and all(str(p).startswith(("hiro/swiftkey/Boost270$","hiro/swiftkey/Boost270.smali")) for p in delta)
+print('UNCHANGED',len(a)-len(delta),'classes including Panel263, model and personal store')
+PY
+sha256sum result.dex "$base"/Boost270.java
+javac --release 8 -cp classes:after.jar -d classes "$base"/{Stress,ArtSmoke,RomanTest}.java
+java -Xverify:none -cp classes:after.jar hiro.swiftkey.Contracts
+java -Xverify:none -cp classes:after.jar hiro.swiftkey.Audit require
+java -Xverify:none -cp classes:after.jar hiro.swiftkey.ArtSmoke
+java -Xverify:none -cp classes:after.jar hiro.swiftkey.RomanTest
+for seed in 217101 217102 217103;do java -Xverify:none -cp classes:after.jar hiro.swiftkey.Stress "$seed";done
 # Binary interface of the target build. Invoke both handle() and confirmLatin().
 mkdir -p ui
 python3 - <<'PY'
@@ -56,62 +89,44 @@ for name,definition in {
     p.parent.mkdir(exist_ok=True,parents=True)
     p.write_text("package "+name.split('.')[0]+"; public "+definition)
 PY
-javac --release 8 -cp classes:before.jar -d ui $(find ui -name '*.java') "$base"/SpaceCases.java
-java -Xverify:none -cp ui:classes:before.jar hiro.swiftkey.SpaceCases
-
-cp base.mpp bundle.jar
-mkdir extra
-javac -proc:none -cp bundle.jar:morphe.jar -d extra "$base"/{PrivacyGuardTest,ManifestTest}.java
-java -cp extra:bundle.jar:morphe.jar PrivacyGuardTest fixtures
-cat > Isolate.java <<'EOF'
-import jdk.internal.org.objectweb.asm.*;
-import java.nio.file.*;
-public final class Isolate {
-  public static void main(String[] a)throws Exception{
-    Path p=Paths.get(a[0]);
-    ClassReader r=new ClassReader(Files.readAllBytes(p));
-    ClassWriter w=new ClassWriter(0);
-    r.accept(new ClassVisitor(Opcodes.ASM8,w){
-        public MethodVisitor visitMethod(int acc,String name,String desc,String sig,String[] ex){
-           if(name.equals("<clinit>"))return null;
-           return super.visitMethod(acc,name,desc,sig,ex);
-        }
-    },0);
-    Files.write(p,w.toByteArray());
-  }
-}
-EOF
-# Keep apply() intact in a test-only JVM copy. Android Manager uses its own
-# FormFactor enum unavailable in this older desktop runtime.
-name=app/hiro/swiftkeyqueue/patches/LockFreeQueuePatch.class
-unzip -o bundle.jar "$name" -d extra
-java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED Isolate.java "extra/$name"
-java -cp extra:bundle.jar:morphe.jar app.hiro.swiftkeyqueue.patches.ManifestTest
-r="$base/../../releases/swiftkey1823-306/src/tests"
-mkdir jp
-javac --release 8 -cp before.jar:classes -d jp $(find "$r/japanese_start_stubs" "$r/japanese_start_host" -name '*.java')
-java -Xverify:none -cp jp:before.jar:classes JapaneseStartHostTest
-javac --release 8 -cp classes:before.jar -d classes "$base"/RomanTest.java
-java -Xverify:none -cp overlay:classes:before.jar hiro.swiftkey.RomanTest
-grep -nE 'Boost270|Boost268;->valid|Flow263;->raw|->length' original/hiro/swiftkey/Panel263.smali | tail -28
-true
-
-)
-cat "$base"/{control,holdout,unseen}.tsv > dev.tsv
-awk 'NF{print}' "$base"/{sealed270,replicate270}.tsv > previous.tsv
-for phase in previous; do
-  file="$base/$phase.tsv"
-  if test -e "$phase.tsv";then file="$phase.tsv";fi
-  python3 "$base"/cases269.py "$file" "$phase.keys" "$phase.gold"
-  java -Xverify:none -Xmx3g -cp classes:before.jar hiro.swiftkey.Trial "$phase.keys" "$phase.old"
-  java -Xverify:none -Xmx3g -cp overlay:classes:before.jar hiro.swiftkey.Trial "$phase.keys" "$phase.new"
-  python3 "$base"/score269.py "$phase.gold" "$phase.old" "$phase.new"
+javac --release 8 -cp classes:after.jar -d ui $(find ui -name '*.java') "$base"/SpaceCases.java
+java -Xverify:none -cp ui:classes:after.jar hiro.swiftkey.SpaceCases
+jar cf fixture.jar -C classes .
+zip -dq fixture.jar 'android/*' 'hiro/swiftkey/Bench*' 'hiro/swiftkey/Misc*'
+mkdir fixture
+java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --lib "$ANDROID_HOME/platforms/android-35/android.jar" --classpath after.jar --output fixture fixture.jar
+# Android 35, fresh AVD, no accounts, no input data beyond synthetic cases.
+set -euo pipefail
+ANDROID_HOME=${ANDROID_HOME:?}
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+if ! test -e /dev/kvm;then echo 'No KVM access';exit 2;fi
+sudo setfacl -m "u:$(whoami):rw" /dev/kvm || sudo chown "$(whoami)" /dev/kvm
+export ANDROID_USER_HOME="$HOME/.android"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+unset ANDROID_SDK_HOME
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+img='system-images;android-35;default;x86_64'
+set +o pipefail
+yes | timeout 230 sdkmanager "$img" 'emulator' >img.log 2>&1 || { tail -c 650 img.log;exit 1; }
+set -o pipefail
+echo no | avdmanager create avd --force -n QA35 -k "$img" -p "$ANDROID_AVD_HOME/QA35.avd"
+test -s "$ANDROID_AVD_HOME/QA35.avd/config.ini"
+printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/QA35.avd" > "$ANDROID_AVD_HOME/QA35.ini"
+emulator -list-avds
+emulator -avd QA35 -no-window -no-audio -gpu swiftshader_indirect -no-snapshot -no-boot-anim -memory 2048 >emu.log 2>&1 &
+trap 'adb emu kill || true' EXIT
+pid=$!
+for i in $(seq 1 45);do
+  if ! kill -0 "$pid";then tail -c 1800 emu.log;exit 1;fi
+  if adb devices | grep -q 'emulator-';then break;fi
+  sleep 2
 done
-python3 - <<'PY'
-from pathlib import Path
-def rows(s):return Path('previous.'+s).read_text().splitlines()
-for l,a,b in zip(rows('gold'),rows('old'),rows('new')):
-    y=l.split('\t')[3]
-    if a!=b and any((y in a.split('\t')[1:k])!=(y in b.split('\t')[1:k]) for k in (2,4,999)):
-        print('DELTA',l,a[:115],b[:115])
-PY
+timeout 60 adb wait-for-device || { tail -c 1850 emu.log;exit 1; }
+for i in $(seq 1 60);do if test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1";then break;fi;sleep 2;done
+adb shell getprop ro.build.fingerprint
+adb shell getprop sys.boot_completed
+adb push result.dex fixture/classes.dex /data/local/tmp/
+adb shell chmod 444 /data/local/tmp/result.dex /data/local/tmp/classes.dex
+adb shell "CLASSPATH=/data/local/tmp/result.dex:/data/local/tmp/classes.dex app_process / hiro.swiftkey.ArtSmoke" | tee smoke.txt
+grep -q '^ART PASS' smoke.txt

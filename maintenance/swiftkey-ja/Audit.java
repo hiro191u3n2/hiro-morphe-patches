@@ -29,13 +29,17 @@ public final class Audit {
     want("reverse",""+Boost270.counterpart("駅に着いた",false),"駅に付いた");
     change("surname","山本を呼んだ",null);
     change("surname2","橋本を呼んだ",null);
+    change("call","松本を読んだ","松本を呼んだ");
+    change("staff","店員を読んで","店員を呼んで");
+    change("move","舞台を見に行きたい","舞台を観に行きたい");
+    change("unrelated","映画を見にくい",null);
     change("country","日本を呼んだ",null);
     change("childbook","絵本を呼んだ","絵本を読んだ");
     change("headache","頭痛に聞く","頭痛に効く");
     change("headache-negative","頭痛が聞く",null);
     change("ambiguous","名前を読んだ",null);
-    want("split-name",""+Boost270.context("山本を","呼んだ"),"0");
-    want("split-name2",""+Boost270.context("山","本を呼んだ"),"0");
+    want("split-name",""+Boost270.context("山本を","呼んだ"),"1");
+    want("split-name2",""+Boost270.context("山","本を呼んだ"),"1");
     want("split-positive",""+Boost270.context("映","画を観た"),"1");
     String raw="eigawomita";
     List<m40.b> shown=Trial.items(raw,"映画を見た","映画をみた");
@@ -53,7 +57,7 @@ public final class Audit {
     for(String x:one){
         String r=Shared263.read(x);if(r==null||!Boost268.valid(r))continue;
         List<m40.b> l=Trial.run(r,new String[]{x});
-        if(x.equals("映画が見つかった"))for(m40.b obj:l)if(obj.getUserFacingText().contains("見使")){
+        if(x.equals("映画が見つかった"))for(m40.b obj:l)if(obj.getUserFacingText().matches(".*見(使|つ買|付買).*")){
           want("bad-compound",obj.getUserFacingText(),null);break;
         }
         System.out.print("PANEL "+r);for(m40.b b:l)System.out.print(" "+b.getUserFacingText());System.out.println();

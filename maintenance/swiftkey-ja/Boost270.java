@@ -222,10 +222,12 @@ final class Boost270 {
         // start with raw input, even when the current top spelling is wrong.
         boolean soundJoin(String prefix,String suffix){
             if(suffix.isEmpty())return false;
-            if(prefix.isEmpty()||!Boost268.kanji(prefix.charAt(prefix.length()-1))||
-                    !Boost268.kanji(suffix.charAt(0)))return true;
-            // Do not split a verb mid-reading to create a new kanji compound.
-            return top.startsWith(prefix)&&top.length()>prefix.length()&&top.charAt(prefix.length())==suffix.charAt(0);
+            if(prefix.isEmpty()||!raw.equals(lead)||!completed(top)||stump(top)||
+               !top.startsWith(prefix)||prefix.length()>=top.length()||
+               !Boost268.kanji(suffix.charAt(0))||Boost268.kanji(top.charAt(prefix.length())))return true;
+            // Keep a completed verb intact when extending it. A particle is
+            // a plausible word boundary; an internal kana of the stem is not.
+            return "をにがはでもとへやの".indexOf(prefix.charAt(prefix.length()-1))>=0;
         }
         void complete(){
             int n=raw.length();
@@ -373,7 +375,7 @@ final class Boost270 {
         {"写真|動画|映像|カメラ|記念|風景","撮","取"},
         {"予約|休み|時間|番号|連絡|資格|許可","取","撮"},
         {"本|辞書|手紙|文章|記事|新聞|漫画","読","呼"},
-        {"友達|家族|先生|救急車","呼","読"},
+        {"友達|家族|先生|救急車|同僚|先輩|後輩|医師|医者|店員|警察|駅員|係員|警備員|担当者|看護師|運転手|職員|上司|部下","呼","読"},
         {"薬|頭痛|眠気|冷房|暖房|効果","効","聞"},
         {"橋|道路|横断歩道|交差点|川","渡","亘"},
         {"ピアノ|ギター|楽器|ベース|バイオリン","弾","引"},
@@ -385,7 +387,7 @@ final class Boost270 {
     static final String[] CASES={"を","を","に","を","を","を","を","を","を","を","が","を","を","を","を"};
     static final String[][] OBJECTS=new String[SENSE.length][];
     static final String[][] VERBS={
-        {"る","た","て","たら","たい","よう","ない","なかった","ます","ました","ません","ましょう","ています","ている","てた","てる","てください","てみた"},
+        {"る","た","て","たら","たい","よう","ない","なかった","ます","ました","ません","ましょう","ています","ている","てた","てる","てください","てみた","に行く","に行った","に行こう","に行きます","に行かない","にいく","にいこう","に行きたい","に行って","に来た","に来て","に来る"},
         {"た","て","たら","ています","ている","てた","てる","てください"},
         {"く","いた","いて","きます","きました","きたい","こう","かない","かなかった","きません","いている","いてる","いてください"},
         {"る","った","って","ります","りました","りたい","ろう","らない","らなかった","りません","っている","ってる","ってください"},
@@ -418,6 +420,10 @@ final class Boost270 {
                 end=before.length();
             }
             if(end<2||!inflected(s,pos+group[1].length(),KIND[i]))continue;
+            // Common two-kanji surnames ending in 本 are people, not books.
+            if(i==9&&end>=3&&before.charAt(end-1)=='を'&&before.charAt(end-2)=='本'&&
+               "山松橋坂岡宮藤杉塚竹岩森岸谷池河浜平榎柿".indexOf(before.charAt(end-3))>=0&&
+               (end==3||!Boost268.kanji(before.charAt(end-4))))return s.startsWith(group[1],pos)?i+1:-i-1;
             for(String word:OBJECTS[i]){
                 char particle=before.charAt(end-1);
                 if(i==10&&("頭痛".equals(word)||"眠気".equals(word))){

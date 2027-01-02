@@ -18,6 +18,10 @@ public class ArtSmoke {
   test(Boost270.context("本屋で","友達を呼ぶ")==1);
   test(Boost270.context("","本を呼ぶ")==0);
   test(Boost270.counterpart("名前を読んだ",true)==null);
+  test(Boost270.counterpart("山本を呼んだ",true)==null);
+  test("絵本を読んだ".equals(Boost270.counterpart("絵本を呼んだ",true)));
+  test(Boost270.context("頭痛に","効いた")==1);
+  test(Boost270.context("先に写真を","取り消した")==0);
   test("明日の夜".equals(Spacing257.join("明日 の 夜")));
   for(String s:new String[]{"山田 太郎","A Bテスト","Open AI","明日\n朝"," "})test(s.equals(Spacing257.join(s)));
   test(Emoji267.entry("ねこ",0).contains("🐱"));
@@ -38,7 +42,7 @@ public class ArtSmoke {
   g.timeReached(t2,editor,1499);test(e.nl==0);
   g.timeReached(t2,editor,1500);g.timeReached(t2,editor,1700);g.up(t2,editor,1800,true);g.end(t2);
   System.out.println("tap "+e.tap+" newline "+e.nl);
-  test(e.nl==1);
+  test(e.nl==1&&e.tap==1);
   long t3=g.begin(editor,2000);g.cancel(t3);g.timeReached(t3,editor,2800);
   long t4=g.begin(editor,3100);g.timeReached(t4,new Object(),3700);
   test(!g.owns(t3)&&e.nl==1);
