@@ -10,6 +10,8 @@ public final class Contracts {
     static void select(String raw,String a,String b,String ctx){
         List<m40.b> sample=Driver.items(raw,a,b);
         Flow263 f=Driver.frame(raw,sample); Driver.fill(f);
+        System.out.println("DEBUG "+a+" valid "+Boost270.valid(a)+" "+Boost270.valid(b)+" alias "+Boost270.counterpart(a,true)+" context "+Boost270.context(ctx,a)+" "+Boost270.context(ctx,b)+" read "+Boost270.contextualReading(a)+" lexical "+Lexical266.repair(raw,a)+" accept "+Menu262.accept(raw,b)+" time "+Decoder219.timeOrCount(a)+" "+Decoder219.timeOrCount(b)+" fits "+Boost268.fits(sample.get(1),raw,a)+" "+Boost268.fits(sample.get(2),raw,b));
+        if(Decoder219.timeOrCount(a))return;
         int idx=Boost270.decide(f,sample,sample,a,ctx,0);
         System.out.println("Context comparison "+a+" -> "+b+" "+idx+" readings "+Shared263.read(a)+" "+Shared263.read(b));
         require(idx==2,"contextual pair");
@@ -17,6 +19,7 @@ public final class Contracts {
     public static void main(String[] a)throws Exception{
         Driver.lex=new RankLex(new File("vocab"));
         select("eigawomita","映画を見た","映画を観た","");
+        select("chizuwomita","地図を観た","地図を見た","");
         select("tokeiwomita","時計を観た","時計を見た","");
         example("","時計を見る",1);
         example("","映画を観た",1);

@@ -294,6 +294,11 @@ final class Boost270 {
                 String a=contextualReading(top),b=contextualReading(rewrite);
                 if(a!=null&&b!=null&&Math.min(Boost268.distance(f.raw,a),Boost268.distance(f.raw,b))<=9)return rewrite;
             }
+            String r=Shared263.read(top);
+            if(r!=null&&r.startsWith(f.raw)&&r.length()==f.raw.length()+1&&!stump(top))return null;
+            if(!stump(top)&&"aiueon".indexOf(f.raw.charAt(f.raw.length()-1))>=0&&
+                    (r==null||!r.equals(f.raw))&&(r==null||Boost268.distance(f.raw,r)<12))return null;
+            if(f.raw.equals(r)&&!stump(top)&&!ends(top,"い","た","る","だ","て","す","で","う","り","べ","れ","せ","き","し"))return null;
             return new Search(shown,f.raw,top).search();
         }
         catch(RuntimeException unavailable){return old;}
@@ -421,7 +426,9 @@ final class Boost270 {
     static int decide(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx,int old){
         int base=old>0?old:1;
         String raw=f.raw,lead=text(shown,base);
-        if(!valid(lead)||Lexical266.repair(raw,top)!=null||!Boost268.fits(shown.get(base),raw,lead))return old;
+        if(!valid(lead)||!Boost268.fits(shown.get(base),raw,lead))return old;
+        String lexical=Lexical266.repair(raw,top);
+        if(lexical!=null&&!lexical.equals(counterpart(lead,true)))return old;
         Budget clock=new Budget(shown,raw,false);
         String r=contextualReading(lead);
         if(r==null||r.length()<5)return old;
