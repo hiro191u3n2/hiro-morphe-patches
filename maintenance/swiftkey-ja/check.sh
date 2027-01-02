@@ -1,4 +1,4 @@
-set -eu
+set -euo pipefail
 root="$PWD/../../releases/swiftkey1833-345/src/runtime"
 base=$PWD
 tmp="$1"
@@ -26,25 +26,57 @@ wait "$d2j"
 head -c 800 convert.log
 javac --release 8 -cp before.jar -d classes $(find stubs -name '*.java')
 python3 "$base/cases.py" "$base/holdout.tsv" > cases.tsv
-wc -l cases.tsv
-sed -n '/^\.method .* begin(/,/^.end method/p' original/hiro/swiftkey/Flow263.smali | head -54
-sed -n '/^\.method .* compare(/,/^.end method/p' original/hiro/swiftkey/Decoder219.smali | head -100
-sed -n '/^\.method .* profile(/,/^.end method/p' original/hiro/swiftkey/PersonalChoices.smali | head -62
-sed -n '/^\.method .* read(/,/^.end method/p' original/hiro/swiftkey/Keys259.smali | tail -46
-grep 'invoke-.*Shared263;->read' original/hiro/swiftkey/Flow263.smali || true
-cat stubs/m40/b.java
-cat > Probe.java <<'JAVA'
-package hiro.swiftkey;
-public class Probe {
- public static void main(String[] args){
- for(String a:args)System.out.println(a+"="+Shared263.read(a)+" / "+TapKana.hepburn(a));
- System.out.println("raw="+TapKana.read("denshaganakanakako"));
- Flow263 f=new Flow263(); f.begin("denshaganakanakako",new int[32768]);
- f.add("電車がなかなか子",1); f.add("電車がなかなか来ない",2);
- System.out.println("before build "+f.n+" "+f.raw);f.build();
- System.out.println("built "+f.n+" "+f.raw);
- }
-}
-JAVA
-javac --release 8 -cp before.jar:classes -d classes Probe.java
-java -Xverify:none -cp classes:before.jar hiro.swiftkey.Probe 今日は遅れる 帰ってきた 乾杯 入力 ご飯 映画を観た たべて 仕事
+python3 "$base/cases.py" "$base/control.tsv" > control.tsv
+wc -l cases.tsv control.tsv
+unzip -l base.mpp | grep -E "swiftkey/" | head -50 || :
+for cls in RankLex Fluency Flow263 Assist262; do
+  echo "###$cls"
+  grep '^.method ' "original/hiro/swiftkey/$cls.smali" | cut -c1-170 | head -92 || :
+done
+sed -n '/^\.method build(/,/^.end method/p' original/hiro/swiftkey/Flow263.smali | grep -v '^ dex
+javac --release 8 -encoding UTF-8 -cp classes:before.jar -d overlay "$base"/Boost268*.java
+jar cf overlay.jar -C overlay .
+java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --classpath before.jar --classpath classes --lib "$JAVA_HOME_21_X64" --output dex overlay.jar
+java -Xmx6g -cp .:morphe.jar Join
+java -cp .:apktool.jar Dump1814 result.dex rebuilt
+python3 - <<'PY'
+from pathlib import Path
+base=Path('original')
+new=Path('rebuilt')
+a={i.relative_to(base) for i in base.rglob('*.smali')}
+b={i.relative_to(new) for i in new.rglob('*.smali')}
+assert not a-b
+print('new',b-a)
+assert all(str(p).startswith('hiro/swiftkey/Boost268') for p in b-a)
+delta=[p for p in a if (base/p).read_bytes()!=(new/p).read_bytes()]
+print('modified',len(delta),delta[:12])
+assert delta==[Path('hiro/swiftkey/Panel263.smali')]
+original=(base/delta[0]).read_text()
+assert (new/delta[0]).read_text()==original.replace('Extend266;->alternative(', 'Boost268;->alternative(').replace('Recheck266;->choose(','Boost268;->choose(')
+PY
+javac --release 8 -encoding UTF-8 -cp overlay:classes:before.jar -d classes "$base"/Suite.java
+java -Xverify:none -Xmx4g -cp classes:overlay:before.jar hiro.swiftkey.Suite control.tsv cases.tsv
+ | head -76 || :
+mkdir -p overlay dex
+javac --release 8 -encoding UTF-8 -cp classes:before.jar -d overlay "$base"/Boost268*.java
+jar cf overlay.jar -C overlay .
+java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --classpath before.jar --classpath classes --lib "$JAVA_HOME_21_X64" --output dex overlay.jar
+java -Xmx6g -cp .:morphe.jar Join
+java -cp .:apktool.jar Dump1814 result.dex rebuilt
+python3 - <<'PY'
+from pathlib import Path
+base=Path('original')
+new=Path('rebuilt')
+a={i.relative_to(base) for i in base.rglob('*.smali')}
+b={i.relative_to(new) for i in new.rglob('*.smali')}
+assert not a-b
+print('new',b-a)
+assert all(str(p).startswith('hiro/swiftkey/Boost268') for p in b-a)
+delta=[p for p in a if (base/p).read_bytes()!=(new/p).read_bytes()]
+print('modified',len(delta),delta[:12])
+assert delta==[Path('hiro/swiftkey/Panel263.smali')]
+original=(base/delta[0]).read_text()
+assert (new/delta[0]).read_text()==original.replace('Extend266;->alternative(', 'Boost268;->alternative(').replace('Recheck266;->choose(','Boost268;->choose(')
+PY
+javac --release 8 -encoding UTF-8 -cp overlay:classes:before.jar -d classes "$base"/Suite.java
+java -Xverify:none -Xmx4g -cp classes:overlay:before.jar hiro.swiftkey.Suite control.tsv cases.tsv
