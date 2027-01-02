@@ -23,6 +23,9 @@ jobs:
             /maintenance/swiftkey-ja/
             /releases/swiftkey-release.json
             /releases/swiftkey1833-345/src/runtime/tools_java/Dump1814.java
+            /releases/swiftkey1833-345/src/runtime/tests/space_stubs/
+            /releases/swiftkey1833-345/src/runtime/tests/ranking_stubs/
+            /releases/swiftkey1833-345/src/runtime/stubs/
       - name: Check published input and inspect extension ABI
         shell: bash
         run: |
@@ -35,8 +38,6 @@ jobs:
           javac -cp "$RUNNER_TEMP/apktool.jar" -d "$RUNNER_TEMP" releases/swiftkey1833-345/src/runtime/tools_java/Dump1814.java
           cd "$RUNNER_TEMP"
           java -cp ".:apktool.jar" Dump1814 baseline.dex original
-          ls original/hiro/swiftkey | grep -v '\$'
-          grep -HE '^\.method .*\(.*Ll40/c;.*\).*List;' original/hiro/swiftkey/*.smali || true
       - name: Run development tests
         run: |
           if test -f maintenance/swiftkey-ja/check.sh; then
