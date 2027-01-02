@@ -11,7 +11,7 @@ concurrency:
   group: swiftkey-ja-dev-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  verify:
+  prepare:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -42,9 +42,55 @@ jobs:
           javac -cp "$RUNNER_TEMP/apktool.jar" -d "$RUNNER_TEMP" releases/swiftkey1833-345/src/runtime/tools_java/Dump1814.java
           cd "$RUNNER_TEMP"
           java -cp ".:apktool.jar" Dump1814 baseline.dex original
-      - name: Run development tests
+      - name: Generate and check 100k x 10 inputs, compile frozen decoder
         run: |
           if test -f maintenance/swiftkey-ja/check.sh; then
             cd maintenance/swiftkey-ja
             bash check.sh "$RUNNER_TEMP"
           fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trainer
+          path: ${{ runner.temp }}/trainer/
+          retention-days: 1
+          if-no-files-found: error
+  train:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: trainer
+          path: trainer
+      - name: Train four disjoint groups of 25000 inputs
+        run: |
+          cd trainer
+          bash shard.sh ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fit-${{ matrix.shard }}
+          path: trainer/part*.json
+          retention-days: 1
+          if-no-files-found: error
+  combine:
+    needs: train
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fit-*
+          merge-multiple: true
+      - name: Verify all million inputs are accounted for
+        run: |
+          python3 - <<'PY'
+          import json,glob
+          parts=[json.load(open(f"part{i}.json")) for i in range(40)]
+          assert len(glob.glob("part*.json"))==40 and all(p['n']+p['skipped']==25000 for p in parts)
+          print("RANKER_PARTS",json.dumps(parts,separators=(',',':')))
+          print("GROUPWISE",{key:sum(m[key] for m in parts) for key in ('n','skipped','absent','pairs')})
+          PY

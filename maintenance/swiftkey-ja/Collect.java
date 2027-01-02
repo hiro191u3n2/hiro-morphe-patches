@@ -54,10 +54,11 @@ public final class Collect {
         }
         int idx=Boost269.choose(f,orig,shown,top,"");
         int base=idx>0?idx:1;
+        if(!Boost270.valid(shown.get(base).getUserFacingText())||Lexical266.repair(raw,top)!=null)return shown;
         Boost270.Prior p=new Boost270.Prior(raw);
         for(int i=1;i<shown.size();i++){
             String w=shown.get(i).getUserFacingText();
-            if(!Boost270.valid(w)&&base!=i)continue;
+            if(!Boost270.valid(w))continue;
             String read=Shared263.read(w);
             out.print("\t"+w+":"+(base==i?"1":"0"));
             for(int x:Boost270.features(p,w,read,i,base))out.print(","+x);

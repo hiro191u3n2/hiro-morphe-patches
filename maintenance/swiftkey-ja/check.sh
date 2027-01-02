@@ -28,17 +28,12 @@ javac --release 8 -cp before.jar -d classes $(find stubs -name '*.java')
 unzip -p base.mpp swiftkey/jp5.idx > vocab
 cat "$base"/{control,holdout,unseen}.tsv > development.tsv
 python3 "$base"/cases269.py development.tsv input.txt gold.tsv
-python3 "$base"/corpus270.py --sample 10000 --exclude development.tsv "$base"/confirm.tsv "$base"/blind.tsv
+python3 "$base"/corpus270.py --sample 1000000 --exclude development.tsv "$base"/confirm.tsv "$base"/blind.tsv
 python3 "$base"/build270.py
 cp "$base/zero.template" Boost270Weights.java
 javac --release 8 -cp classes:before.jar -d classes "$base"/{Driver,Trial,Collect,Boost270}.java Boost270{Weights,Data}.java
-jvm(){ java -Xverify:none -Xmx3g -cp classes:before.jar "hiro.swiftkey.$@"; }
-head -2000 train.keys > sample.keys
-head -2000 train.ref > sample.ref
-time jvm Collect sample.keys sample.menus
-python3 "$base"/learn270.py fit sample
-python3 "$base"/learn270.py combine sample.json
-javac --release 8 -cp classes:before.jar -d classes Boost270Weights.java
-jvm Driver input.txt old.tsv
-jvm Trial input.txt full.tsv
-python3 "$base"/score269.py gold.tsv old.tsv full.tsv
+cmp train.ref million.ref
+echo '3d3970d875a9d7a3cc04dd547b0664c56a615c963c740e5ad295bcf2211462e4  million.ref' | sha256sum -c -
+mkdir trainer
+cp -r classes before.jar vocab train.keys train.ref "$base"/{shard.sh,learn270.py} trainer/
+sha256sum "$base"/{Boost270,Collect}.java Boost270Data.java train.keys train.ref

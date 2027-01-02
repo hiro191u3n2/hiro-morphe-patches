@@ -25,8 +25,8 @@ final class Boost270 {
                 int m=(lo+hi)>>>1;
                 String r=z[m];
                 int val=(r.charAt(0)<<16)|r.charAt(1);
-                if(goal<val)hi=m-1;
-                else if(goal>val)lo=m+1;
+                if(Integer.compareUnsigned(goal,val)<0)hi=m-1;
+                else if(Integer.compareUnsigned(goal,val)>0)lo=m+1;
                 else{score+=r.charAt(2)-65;break;}
             }
         }
@@ -166,7 +166,7 @@ final class Boost270 {
         "とく","そう","よう","ようか","って","った","よ","ね","な","か","る","て","た","う"
     };
     static final String[] ROMAN=new String[TAIL.length];
-    static {for(int i=0;i<TAIL.length;i++)ROMAN[i]=Keys259.read(TAIL[i]);}
+    static {for(int i=0;i<TAIL.length;i++)try{ROMAN[i]=Keys259.read(TAIL[i]);}catch(RuntimeException ignored){ROMAN[i]=null;}}
     static class Search {
         final List<m40.b> shown;
         final String raw,top,lead;
@@ -237,7 +237,7 @@ final class Boost270 {
             for(int k=1;k<Math.min(5,shown.size())&&!clock.done();k++){
                 String w=text(shown,k);
                 if(!valid(w))continue;
-                for(int p=w.length();p>=Math.max(2,w.length()-4);p--){
+                for(int p=w.length();p>=Math.max(2,w.length()-4)&&!clock.done();p--){
                     String root=w.substring(0,p);
                     String base=Shared263.read(root);
                     if(base==null||base.length()>n||!raw.startsWith(base))continue;
@@ -249,7 +249,13 @@ final class Boost270 {
                            !raw.regionMatches(base.length(),ending,0,typed))continue;
                         String rem=ending.substring(typed);
                         if(typed==0&&p!=w.length())continue;
-                        if(typed==0&&j<TAIL.length-7&&!ends(w,"て","で","い","れ","し","え","せ"))continue;
+                        if(typed==0){
+                            boolean particle=ends(TAIL[j],"ね","よ","な","か")&&TAIL[j].length()==1;
+                            if(particle&&!ends(w,"た","だ","い","す","る","て","で","う","ねん"))continue;
+                            if(!particle&&!(TAIL[j].equals("よう")&&ends(w,"べ","れ","め","せ","け","え","げ","て","き","し")))continue;
+                        }
+                        if(typed>0&&typed<3&&span(raw+rem)<Math.min(5,typed+rem.length()+1)
+                                &&prior.prob(rem)<10)continue;
                         int v=13+typed*4+prior.prob(rem)/4+Math.min(15,Boost269.tail(raw+rem,3))-k*3-rem.length();
                         if(typed==0&&ends(w,"ます","です","た","だ","る","い","て")&&ends(TAIL[j],"ね","よ","か"))v+=7;
                         if(typed==0&&!ends(TAIL[j],"ね","よ","か","な","よう"))v-=9;
@@ -264,17 +270,17 @@ final class Boost270 {
             boolean weak=min>=13||diversity<2&&min>=7;
             boolean partial=fragment||min<=9||lead!=null&&lead.startsWith(raw);
             if(partial)complete();
-            if(clock.done())return clock.stale()?null:answer;
+            if(clock.done())return null;
             String proposal=null;
-            if(weak&&(!partial||deep<24))proposal=beam(raw,clock);
+            if(weak&&min>=12&&(!partial||deep<24))proposal=beam(raw,clock);
             boolean more=proposal==null;
-            if(more&&min!=0&&deep>=17&&best<deep+7)proposal=extend;
+            if(more&&min>=9&&deep>=26&&best<deep+3&&diversity<=2)proposal=extend;
             if(proposal!=null&&!clock.done()){
                 String[] list=Recover262.suggest(proposal,TapKana.read(proposal));
                 for(int i=0;i<Math.min(list.length,6);i++)
                     offer(list[i],proposal,(more?deep+7:45)-i*3);
             }
-            return clock.stale()?null:answer;
+            return clock.done()?null:answer;
         }
     }
     static String alternative(Flow263 f,List<m40.b> shown,String top,int mode){
@@ -310,12 +316,18 @@ final class Boost270 {
                 int end=group[0].indexOf('|',start); if(end<0)end=group[0].length();
                 String key=group[0].substring(start,end);
                 int at=s.lastIndexOf(key,pos-1);
-                boolean prev=pos<3&&ctx!=null&&ctx.lastIndexOf(key)>=Math.max(0,ctx.length()-12);
-                if(at>=0&&pos-at<=9||prev)return s.startsWith(group[1],pos)?1:-1;
+                boolean direct=at>=0&&at+key.length()+1==pos&&"をにがはで".indexOf(s.charAt(pos-1))>=0;
+                boolean prev=pos==0&&ctx!=null&&(ctx.endsWith(key+"を")||ctx.endsWith(key+"に"));
+                if(direct||prev)return s.startsWith(group[1],pos)?1:-1;
                 start=end+1;
             }
         }
         return 0;
+    }
+    static boolean pair(String a,String b){
+        if(a.length()!=b.length())return false;
+        int n=0;for(int i=0;i<a.length();i++)if(a.charAt(i)!=b.charAt(i))n++;
+        return n==1;
     }
     static boolean stump(String s){
         return Boost269.ending(s)||ends(s,"しまし","いまし","ていま","くださ","くれな","でし","ませ","ましょ","まし","なかっ","られな","ませ","しよ","すれ","たいで");
@@ -373,9 +385,10 @@ final class Boost270 {
         int base=old>0?old:1;
         String raw=f.raw,lead=text(shown,base);
         if(!valid(lead)||Lexical266.repair(raw,top)!=null||!Boost268.fits(shown.get(base),raw,lead))return old;
-        String r=Shared263.read(lead);
-        Prior p=new Prior(raw);
         Budget clock=new Budget(shown,raw,false);
+        String r=Shared263.read(lead);
+        if(r==null||r.length()<5)return old;
+        Prior p=new Prior(raw);
         int before=score(features(p,lead,r,base,base));
         boolean exact=raw.equals(r)&&!stump(lead);
         int sense=context(ctx,lead);
@@ -397,7 +410,7 @@ final class Boost270 {
             if(!same&&!ahead&&!literal&&Boost268.distance(raw,keys)>27)continue;
             int style=same?personal(raw,ctx,lead,w):0;
             if(style<0)continue;
-            int local=same?context(ctx,w)-sense:0;
+            int local=same&&pair(lead,w)?context(ctx,w)-sense:0;
             boolean explicit=same&&(style>0||local==2);
             int change=score(features(p,w,keys,i,base))-before;
             if(same)change+=local*550+(style>0?2400:0);
@@ -413,6 +426,7 @@ final class Boost270 {
         if(slot==0||clock.stale())return old;
         String winner=text(shown,slot);
         if(Boost269.protectedByUser(raw,ctx,lead,winner))return old;
+        if(clock.done())return old;
         if(canLead&&(strong||max>=Boost270Weights.CUT&&max-other>=70))
             return slot==1?0:slot;
         if(old==0&&slot>3&&max>=-200&&!raw.equals(Shared263.read(text(shown,3))))return -slot;
