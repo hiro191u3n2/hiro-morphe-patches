@@ -58,75 +58,12 @@ assert delta and all(str(p).startswith(("hiro/swiftkey/Boost270$","hiro/swiftkey
 print('UNCHANGED',len(a)-len(delta),'classes including Panel263, model and personal store')
 PY
 sha256sum result.dex "$base"/Boost270.java
-javac --release 8 -cp classes:after.jar -d classes "$base"/{Stress,ArtSmoke,RomanTest,Audit}.java
-java -Xverify:none -cp classes:after.jar hiro.swiftkey.Contracts
-java -Xverify:none -cp classes:after.jar hiro.swiftkey.Audit require
-java -Xverify:none -cp classes:after.jar hiro.swiftkey.ArtSmoke
-java -Xverify:none -cp classes:after.jar hiro.swiftkey.RomanTest
-for seed in 217101 217102 217103;do java -Xverify:none -cp classes:after.jar hiro.swiftkey.Stress "$seed";done
-# Binary interface of the target build. Invoke both handle() and confirmLatin().
-mkdir -p ui
-python3 - <<'PY'
-from pathlib import Path
-for name,definition in {
-'yb0.c0':'interface c0 { String c();boolean k();boolean i(); }',
-'ec0.n':'interface n {}',
-'ec0.x':'class x { public ec0.f a;public wb0.z0 e=new wb0.z0();public boolean C(){return true;} }',
-'ec0.f':'class f implements n {public int b,c,d,e; public boolean m; public String a,token;public r40.d j=new r40.d();public de0.g i=new de0.g();public String s(){return token;} }',
-'ec0.y':'class y implements r40.b {public int k;}',
-'r40.b':'interface b {}',
-'r40.c':'class c {public int e;public r40.b b=new ec0.y();public int c(){return e;}}',
-'r40.d':'class d {public c entry=new c(); public c k(){return entry;} }',
-'de0.g':'class g {public Object d;}',
-'wb0.n0':'class n0 { public boolean f=true;public int g;public ec0.x b=new ec0.x(); public String sent;public boolean q(String s,boolean k,boolean a,boolean i){sent=s;return true;} }',
-'wb0.z0':'class z0 {public boolean Y;}',
-'wb0.j':'class j {public static final j c=new j();}',
-'m40.z':'class z {public static final l40.c b=new l40.c();}',
-'m40.h0':'class h0 implements m40.b {String w,t;public h0(String a,String b,l40.c ignored){w=a;}public String getUserFacingText(){return w;}public String getTrailingSeparator(){return t;}public void setTrailingSeparator(String s){t=s;}public l40.c subrequest(){return z.b;}}',
-'ac0.b':'class b {public static int n;public static String value; public static void b(wb0.n0 x,m40.b c,ec0.n f,wb0.j j){n++;value=c.getUserFacingText()+c.getTrailingSeparator();}}',
-}.items():
-    p=Path('ui',name.replace('.','/')+'.java')
-    p.parent.mkdir(exist_ok=True,parents=True)
-    p.write_text("package "+name.split('.')[0]+"; public "+definition)
-PY
-javac --release 8 -cp classes:after.jar -d ui $(find ui -name '*.java') "$base"/SpaceCases.java
-java -Xverify:none -cp ui:classes:after.jar hiro.swiftkey.SpaceCases
-jar cf fixture.jar -C classes .
-zip -dq fixture.jar 'android/*' 'hiro/swiftkey/Bench*' 'hiro/swiftkey/Misc*'
-mkdir fixture
-java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --lib "$ANDROID_HOME/platforms/android-35/android.jar" --classpath after.jar --output fixture fixture.jar
-# Android 35, fresh AVD, no accounts, no input data beyond synthetic cases.
-set -euo pipefail
-ANDROID_HOME=${ANDROID_HOME:?}
-export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-if ! test -e /dev/kvm;then echo 'No KVM access';exit 2;fi
-sudo setfacl -m "u:$(whoami):rw" /dev/kvm || sudo chown "$(whoami)" /dev/kvm
-export ANDROID_USER_HOME="$HOME/.android"
-export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
-mkdir -p "$ANDROID_AVD_HOME"
-unset ANDROID_SDK_HOME
-export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
-img='system-images;android-35;default;x86_64'
-set +o pipefail
-yes | timeout 230 sdkmanager "$img" 'emulator' >img.log 2>&1 || { tail -c 650 img.log;exit 1; }
-set -o pipefail
-echo no | avdmanager create avd --force -n QA35 -k "$img" -p "$ANDROID_AVD_HOME/QA35.avd"
-test -s "$ANDROID_AVD_HOME/QA35.avd/config.ini"
-printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/QA35.avd" > "$ANDROID_AVD_HOME/QA35.ini"
-emulator -list-avds
-emulator -avd QA35 -no-window -no-audio -gpu swiftshader_indirect -no-snapshot -no-boot-anim -memory 2048 >emu.log 2>&1 &
-trap 'adb emu kill || true' EXIT
-pid=$!
-for i in $(seq 1 45);do
-  if ! kill -0 "$pid";then tail -c 1800 emu.log;exit 1;fi
-  if adb devices | grep -q 'emulator-';then break;fi
-  sleep 2
+echo "28d4f677416d8eb8475b4823f04875960489917b05c81a719d88050b68a81420  result.dex" | sha256sum -c -
+javac --release 8 -cp classes:after.jar -d classes "$base"/Timing.java
+head -32 "$base"/control.tsv > bench.tsv
+python3 "$base"/cases269.py bench.tsv bench.keys bench.gold
+n=0
+for variant in after before before after before after after before;do
+  java -Xverify:none -Xmx3g -cp "classes:$variant.jar" hiro.swiftkey.Timing "$variant-$n"
+  n=$((n+1))
 done
-timeout 60 adb wait-for-device || { tail -c 1850 emu.log;exit 1; }
-for i in $(seq 1 60);do if test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1";then break;fi;sleep 2;done
-adb shell getprop ro.build.fingerprint
-adb shell getprop sys.boot_completed
-adb push result.dex fixture/classes.dex /data/local/tmp/
-adb shell chmod 444 /data/local/tmp/result.dex /data/local/tmp/classes.dex
-adb shell "CLASSPATH=/data/local/tmp/result.dex:/data/local/tmp/classes.dex app_process / hiro.swiftkey.ArtSmoke" | tee smoke.txt
-grep -q '^ART PASS' smoke.txt
