@@ -24,6 +24,24 @@ public class Swap72 {
      if(!good)bad++;
      System.out.println("SWAP72 "+op+" "+(good?"PASS":"FAIL")+" offer="+offered);
    }
+   for(int i=0;i<3;i++){
+      final String key="eigawomita";
+      final int op=i;
+      List<m40.b> list=Trial.items(key,"映画を見た","映画を観た");
+      Flow263 frame=Trial.frame(key,list);Trial.fill(frame);
+      list.set(2,new Trial.Candidate(key,"映画を観た"){
+         int reads=0;
+         public l40.c subrequest(){
+            if(++reads>1&&op==1)return new Trial.Candidate(key,"映画を観た").req;
+            if(reads>1&&op==2)req.k="eigawomitai";
+            return req;
+         }
+      });
+      int ranked=Boost270.decide(frame,list,list,"映画を見た","",0);
+      boolean good=ranked==(op==0?2:0);
+      if(!good)bad++;
+      System.out.println("WINNER72 "+op+" "+(good?"PASS":"FAIL")+" id="+ranked);
+   }
    if(a.length>0&&bad>0)throw new AssertionError(bad);
  }
 }

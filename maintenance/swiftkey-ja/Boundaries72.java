@@ -7,7 +7,7 @@ public final class Boundaries72 {
  static void matrix(){
    String[] spaces={"棚","机","箱","封筒","引き出し","ケース","冷蔵庫","アルバム","ロッカー"};
    String[] paths={"から","の中にある","の上にある","に置いてある","に入っていた","の上から"};
-   String[] attrs={"","古い","その","その古い","一枚の","家族の","昔の","あの大切な","その古い家族の"};
+   String[] attrs={"","古い","その","その古い","一枚の","家族の","昔の","あの大切な","その古い家族の","懐かしい","貴重な","一枚の古い白黒の家族の"};
    String[] ends={"取った","取って","取る","取りました","取ってください","取ったよね"};
    int n=0,splits=0;
    for(String source:spaces)for(String path:paths)for(String desc:attrs)for(String verb:ends){
@@ -20,7 +20,7 @@ public final class Boundaries72 {
       n++;
    }
    int positive=0;
-   for(String time:new String[]{"今から","これから","明日は","外で","旅行先で","部屋を出て","机を片付けて","棚から離れて","展望台から","カメラを持って"})for(String verb:ends){
+   for(String time:new String[]{"今から","これから","明日は","外で","旅行先で","部屋を出て","机を片付けて","棚から離れて","棚から離れて新しい","棚から出して別の","展望台から","カメラを持って"})for(String verb:ends){
      String root=time+"写真を",full=root+verb;
      expect((root+"撮"+verb.substring(1)).equals(Boost270.counterpart(full,true)),full);
      for(int split=0;split<=root.length();split++)expect(Boost270.context(root.substring(0,split),full.substring(split))==-1,full);

@@ -486,13 +486,26 @@ final class Boost270 {
         return end;
     }
     static boolean retrieval(String s,int end){
-        // Skip at most three noun modifiers. Never jump a verb or sentence break.
-        for(int i=0;i<3&&end>0;i++){
+        // The context window, not a count of adjectives, limits this scan.
+        int floor=Math.max(0,end-24);
+        while(end>floor){
             int previous=trimModifier(s,end);
             if(previous==end)break;
             end=previous;
         }
         if(end<3)return false;
+        if(storageAt(s,end))return true;
+        // For an unlisted short modifier, require an actual storage phrase
+        // just to its left. Keep the scan within the same noun phrase.
+        if("いなの".indexOf(s.charAt(end-1))<0)return false;
+        for(int left=end-1;left>=Math.max(floor,end-12)&&left>1;left--){
+            char c=s.charAt(left);
+            if(!Boost268.kanji(c)&&(c<'ぁ'||c>'ヺ')||"・をはてでもがに、。".indexOf(c)>=0)break;
+            if(left+1<end&&storageAt(s,left))return true;
+        }
+        return false;
+    }
+    static boolean storageAt(String s,int end){
         for(String rel:PLACE){
             int p=end-rel.length();
             if(p<=0||!s.startsWith(rel,p))continue;
@@ -672,6 +685,7 @@ final class Boost270 {
         int sense=context(ctx,lead);
         int max=-1000000,other=-1000000,slot=0;
         m40.b chosen=null;String expected=null;
+        l40.c chosenRequest=null;
         boolean strong=false,canLead=false;
         PersonalChoices.Profile user=null;
         boolean checked=false;
@@ -734,7 +748,7 @@ final class Boost270 {
             if(exact&&same&&!explicit&&local<=0)promotion=false;
             if(r!=null&&lead.length()>w.length()&&lead.indexOf('の')>0&&w.indexOf('の')<0)promotion=false;
             if(value>bestChoice||change>max){
-                bestChoice=value;chosen=b;expected=w;
+                bestChoice=value;chosen=b;expected=w;chosenRequest=b.subrequest();
                 other=max;max=change;slot=i;strong=explicit;canLead=promotion;
             }else if(change>other)other=change;
         }
@@ -742,7 +756,8 @@ final class Boost270 {
         if(Boost269.protectedByUser(raw,ctx,lead,expected))return old;
         if(clock.done())return old;
         // A recycled menu slot can keep its index while its content changes.
-        if(!unchanged(shown,slot,chosen,expected,raw)||!unchanged(shown,base,originalLead,lead,raw))return 0;
+        if(!unchanged(shown,slot,chosen,expected,raw)||!unchanged(shown,base,originalLead,lead,raw)||
+           chosenRequest==null||chosen.subrequest()!=chosenRequest||!raw.equals(chosenRequest.k))return 0;
         if(canLead&&(strong||max>=Boost270Weights.CUT&&max-other>=70))
             return slot==1?0:slot;
         if(old==0&&slot>3&&max>=-240&&!raw.equals(Shared263.read(text(shown,3))))return -slot;
