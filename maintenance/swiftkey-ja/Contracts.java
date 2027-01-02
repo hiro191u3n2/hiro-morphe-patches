@@ -8,15 +8,15 @@ public final class Contracts {
         require(Boost270.context(ctx,word)==expected,"context "+word);
     }
     static void select(String raw,String a,String b,String ctx){
-        List<m40.b> sample=Driver.items(raw,a,b);
-        Flow263 f=Driver.frame(raw,sample); Driver.fill(f);
+        List<m40.b> sample=Trial.items(raw,a,b);
+        Flow263 f=Trial.frame(raw,sample); Trial.fill(f);
         require(!Decoder219.timeOrCount(a),"unexpected protected input");
         int idx=Boost270.decide(f,sample,sample,a,ctx,0);
         System.out.println("Context comparison "+a+" -> "+b+" "+idx+" readings "+Shared263.read(a)+" "+Shared263.read(b));
         require(idx==2,"contextual pair");
     }
     public static void main(String[] a)throws Exception{
-        Driver.lex=new RankLex(new File("vocab"));
+        Trial.lex=new RankLex(new File("vocab"));
         select("eigawomita","映画を見た","映画を観た","");
         select("chizuwomita","地図を観た","地図を見た","");
         require(Decoder219.timeOrCount("時計を観た"),"time guard changed");
@@ -41,7 +41,7 @@ public final class Contracts {
             for(String s:table)require(s.equals(Boost270.row(table,s.substring(0,s.indexOf(',')))),"index");
         require(Boost270.span("arigatou")>=3||Boost270.span("taberu")>=3,"trie");
         require(Boost270Weights.W.length==35,"feature count");
-        List<m40.b> sample=Driver.items("ashitahahareru","明日は晴れる","明日は晴れた");
+        List<m40.b> sample=Trial.items("ashitahahareru","明日は晴れる","明日は晴れた");
         Boost270.Budget budget=new Boost270.Budget(sample,"ashitahahareru",false);
         Thread.currentThread().interrupt();
         require(budget.done(),"interruption ignored");

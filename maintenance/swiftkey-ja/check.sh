@@ -57,8 +57,11 @@ print('modified',len(delta),delta[:12])
 assert delta and all(str(p).startswith(("hiro/swiftkey/Boost270$","hiro/swiftkey/Boost270.smali")) for p in delta)
 print('UNCHANGED',len(a)-len(delta),'classes including Panel263, model and personal store')
 PY
-set +e
+javac --release 8 -cp classes:after.jar -d classes "$base"/Stress.java
 java -Xverify:none -cp classes:after.jar hiro.swiftkey.Audit require
+set +e
+java -Xverify:none -cp classes:after.jar hiro.swiftkey.Contracts
+java -Xverify:none -cp classes:after.jar hiro.swiftkey.Stress 217101
 javac --release 8 -cp classes:after.jar -d classes "$base"/Misc.java && java -Xverify:none -cp classes:after.jar hiro.swiftkey.Misc
 cp base.mpp bundle.jar
 javap -cp bundle.jar -c -p app.hiro.swiftkeyqueue.patches.LockFreeQueuePatch | grep -E 'String |ldc ' |tail -35
