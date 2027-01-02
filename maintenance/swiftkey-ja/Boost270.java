@@ -363,7 +363,12 @@ final class Boost270 {
             bit(ext&&delta==3)*10,bit(rank==base&&consonant)*10,bit(ext&&future>25)*10};
     }
     static int score(int[] v){
-        int n=0;for(int j=0;j<v.length;j++)n+=v[j]*Boost270Weights.W[j];
+        // Limit template-specific surface evidence on vocabulary outside training.
+        int n=0;
+        for(int j=0;j<v.length;j++){
+            int z=v[j]*Boost270Weights.W[j];
+            n+=j>=20&&j<=27?z/4:z;
+        }
         return n;
     }
     static int personal(String raw,String ctx,String lead,String word){
@@ -416,7 +421,18 @@ final class Boost270 {
             if(same)change+=local*550+(style>0?2400:0);
             if(explicit)change=Math.max(change,950);
             if(exact&&!same&&!ahead)continue;
-            boolean promotion=explicit||(!exact||same)&&(!ahead||p.stop<80||stump(lead));
+            int d=Boost268.distance(raw,r);
+            boolean prefix=r.startsWith(raw)&&!r.equals(raw);
+            // Do not exchange a well-aligned one-key hypothesis for a
+            // different continuation solely on a frequency advantage.
+            boolean keepOne=prefix&&r.length()==raw.length()+1&&!stump(lead);
+            boolean promotion=explicit||!exact&&!keepOne&&(
+                literal&&d>=12||ahead&&p.stop<77&&(stump(lead)||!prefix&&d>=6||prefix&&d>=18)
+                ||!ahead&&!same&&d>=18&&Boost268.distance(raw,keys)+7<=d);
+            if(ahead&&stump(lead))change+=320;
+            if(literal&&!exact&&d>=12)change+=150;
+            if(ahead&&p.stop>77)change-=200;
+            if(keepOne&&!explicit)change-=150;
             if(exact&&same&&!explicit&&local<=0)promotion=false;
             if(r!=null&&lead.length()>w.length()&&lead.indexOf('の')>0&&w.indexOf('の')<0)promotion=false;
             if(change>max){
@@ -429,7 +445,7 @@ final class Boost270 {
         if(clock.done())return old;
         if(canLead&&(strong||max>=Boost270Weights.CUT&&max-other>=70))
             return slot==1?0:slot;
-        if(old==0&&slot>3&&max>=-200&&!raw.equals(Shared263.read(text(shown,3))))return -slot;
+        if(old==0&&slot>3&&max>=-240&&!raw.equals(Shared263.read(text(shown,3))))return -slot;
         return old;
     }
 }
