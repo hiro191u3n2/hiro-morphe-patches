@@ -1,0 +1,3 @@
+feature	case	mode	expected	actual	result	log
+文脈と候補表示	要求欠落・例外・途中変更の生成10件	mock	入力無効時は候補を返さない	10件通過。正常時は追加、無効時はnull	pass	observations-8.txt
+先読み・補正と順位保護	順位10件、補正20件、一致検査4件	mock	再順位だけの失敗は旧順位、状態復帰	34件通過。旧4、対象以降の絶対値を1つ補正、項目数を8に復帰	pass	observations-8.txt

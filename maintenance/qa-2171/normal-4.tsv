@@ -1,0 +1,3 @@
+feature	case	mode	expected	actual	result	log
+文脈と候補表示	今から写真を取る、机の上の写真を取って	mock	前者の撮影を支持、後者の手渡しを保留	前者で0、後者で撮ってに変更	fail	observations-4.txt
+先読み・補正と順位保護	20組の固定、学習優位と確認しましたの末尾1〜4打	mock	固定優位なら変更しない。1〜3だけ昇格可能	20組で保護。残り1〜4打で2/2/2/0	pass	observations-4.txt

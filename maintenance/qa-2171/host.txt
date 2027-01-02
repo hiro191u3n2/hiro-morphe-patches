@@ -1,0 +1,184 @@
+GitHub run 53267281073 job 164959545926. CHECK failures followed by KILLED are isolated deliberate defects only. Release checks precede mutation testing.
+DEX classes=816 routes=[alternative, choose]
+modified 3 [PosixPath('hiro/swiftkey/Boost270.smali'), PosixPath('hiro/swiftkey/Boost270$Search.smali'), PosixPath('hiro/swiftkey/Boost270$Budget.smali')]
+UNCHANGED 813 classes including Panel263, model and personal store
+28d4f677416d8eb8475b4823f04875960489917b05c81a719d88050b68a81420  result.dex
+6c3f63f9114520cae80469b06843282299ffe0a8c13afc5aca847178a9c35fee  Boost270.java
+Context comparison 映画を見た -> 映画を観た 2 readings eigawomita null
+Context comparison 地図を観た -> 地図を見た 2 readings null chizuwomita
+PASS cancellation, contextual collisions, trie, model, unicode bigrams=4375
+CHECK station PASS expected=駅に着いた got=駅に着いた
+CHECK switch PASS expected=電気を付けた got=電気を付けた
+CHECK station-stem PASS expected=空港に着いています got=空港に着いています
+CHECK film PASS expected=映画を観た got=映画を観た
+CHECK clock PASS expected=時計を見る got=時計を見る
+CHECK compound PASS expected=null got=null
+CHECK subject PASS expected=null got=null
+CHECK scope PASS expected=null got=null
+CHECK position PASS expected=null got=null
+CHECK schedule PASS expected=null got=null
+CHECK kana PASS expected=null got=null
+CHECK nouns PASS expected=null got=null
+CHECK verb PASS expected=0 got=0
+CHECK verbsuffix PASS expected=1 got=1
+CHECK reverse PASS expected=駅に付いた got=駅に付いた
+CHECK surname PASS expected=null got=null
+CHECK surname2 PASS expected=null got=null
+CHECK call PASS expected=松本を呼んだ got=松本を呼んだ
+CHECK staff PASS expected=店員を呼んで got=店員を呼んで
+CHECK move PASS expected=舞台を観に行きたい got=舞台を観に行きたい
+CHECK unrelated PASS expected=null got=null
+CHECK camera PASS expected=null got=null
+CHECK album PASS expected=null got=null
+CHECK photo PASS expected=記念の写真を撮った got=記念の写真を撮った
+CHECK now PASS expected=今から写真を撮ります got=今から写真を撮ります
+CHECK soon PASS expected=これから写真を撮る got=これから写真を撮る
+CHECK shelf PASS expected=null got=null
+CHECK print PASS expected=null got=null
+CHECK book PASS expected=文庫本を読んだ got=文庫本を読んだ
+CHECK split-source PASS expected=0 got=0
+CHECK long-source PASS expected=0 got=0
+CHECK split-time PASS expected=1 got=1
+CHECK country PASS expected=null got=null
+CHECK childbook PASS expected=絵本を読んだ got=絵本を読んだ
+CHECK headache PASS expected=頭痛に効く got=頭痛に効く
+CHECK headache-negative PASS expected=null got=null
+CHECK ambiguous PASS expected=null got=null
+CHECK split-name PASS expected=1 got=1
+CHECK split-name2 PASS expected=1 got=1
+CHECK split-positive PASS expected=1 got=1
+CHECK cancel-rewrite PASS expected=null got=null
+CHECK stale-rewrite PASS expected=null got=null
+CHECK dead-offer PASS expected=null got=null
+CHECK dead-rank PASS expected=0 got=0
+CHECK current-winner PASS expected=true got=true
+CHECK changed-winner PASS expected=false got=false
+CHECK recycled-winner PASS expected=false got=false
+CHECK removed-winner PASS expected=false got=false
+CHECK shortened-menu PASS expected=false got=false
+PANEL eigawomita eigawomita 映画を観た 映画を見た 映画を見たよ
+PANEL ekinitsuita ekinitsuita 駅に着いた 駅に付いた 駅に付いたよ
+PANEL denkiwotsuketa denkiwotsuketa 電気を付けた 電気を着けた 電気を着けたよ
+PANEL shashinwotorikeshita shashinwotorikeshita 写真を取り消した 写真を取り消したよ 写真を取り消したい
+PANEL eigagamitsukatta eigagamitsukatta 映画が見つかった 映画が見つかったよ 映画が見つかったか
+AUDIT defects 0
+VM OpenJDK 64-Bit Server VM false
+tap 1 newline 0
+tap 1 newline 1
+JVM PASS checks=490
+READ konnichiha こんいちは null =>  今日は この日は 小道は こんにちは こんにち葉 今日が この道は こんにちが
+READ konnnichiha こんにちは null =>  今日は こんな日は こんにち葉 この日は こんにち払う 今日が こんなに落ち葉 こんにちが
+READ onna おんあ null => 
+READ onnna おんな null => 
+READ shinbun しんぶん null => 
+READ shimbun null null => 
+READ nihongo にほんご null => 
+READ konnya こんや null => 
+READ honnwoyonda ほんをよんだ null =>  本を読んだ 絵本を読んだ 本番を読んだ 本を呼んだ 本音を読んだ 骨を読んだ 絵本を呼んだ 本音を呼んだ
+READ yamamotowoyonda やまもとをよんだ null =>  山本を呼んだ 山道を読んだ 山本を読んだ 山の音を読んだ 山もとを読んだ 山盛りを呼んだ 山盛りを読んだ 山道を呼んだ
+READ konnichihasekai こんいちはせかい null =>  今日は狭い 今日は正解 今日は生態 こんにちは正解 今日は生会 こんにちは狭い 今日はでかい 今日は世界
+READ konbanha こんばんは null =>  今晩は こんなには この板は こんなの葉 この番は 今晩葉 こんなのは この番茶
+READ ge-muwosuru げーむをする null => 
+STRESS seed=217101 generated=2048 distinct=1974 valid=1087 fourThreadMenus=512 context=26
+STRESS seed=217102 generated=2048 distinct=1976 valid=1110 fourThreadMenus=512 context=26
+STRESS seed=217103 generated=2048 distinct=1969 valid=1107 fourThreadMenus=512 context=26
+PASS space=24
+PASS Privacy fixtures assertions=13 off=6
+PASS manifest fixtures=10
+PASS JapaneseStart scenarios=44 assertions=70
+CHECK station FAIL expected=駅に着いた got=null
+KILLED station
+CHECK compound FAIL expected=null got=映画を観直した
+KILLED compound
+CHECK cancel-rewrite FAIL expected=null got=映画を観た
+KILLED cancel-rewrite
+CHECK stale-rewrite FAIL expected=null got=映画を観た
+KILLED stale-rewrite
+sentences=32 conditions=320 duplicate_reading_groups=0 duplicate_rows_retained=0
+BENCH bench-old 0 320 1149342 6687190 122862
+BENCH bench-old 1 320 1204765 6753854 122859
+BENCH bench-old 2 320 1130318 6596903 122875
+BENCH bench-final 0 320 2311408 10458215 119057
+BENCH bench-final 1 320 1717838 9949511 119047
+BENCH bench-final 2 320 1544266 9651058 119041
+Scoring 32 sentences 320 inputs; missing initial menu 2
+RESULT bench-old.0 hits 1/3/any [189, 220, 239] wins/losses 0 0
+FIRST [28, 23, 21, 26, 26, 22, 16, 21, 6, 0]
+THREE [28, 27, 25, 28, 29, 24, 17, 24, 14, 4]
+ANY [30, 29, 26, 29, 31, 24, 17, 28, 19, 6]
+GAIN [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] LOSS [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+RESULT bench-final.0 hits 1/3/any [189, 220, 239] wins/losses 0 0
+FIRST [28, 23, 21, 26, 26, 22, 16, 21, 6, 0]
+THREE [28, 27, 25, 28, 29, 24, 17, 24, 14, 4]
+ANY [30, 29, 26, 29, 31, 24, 17, 28, 19, 6]
+GAIN [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] LOSS [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+PASS source vs packaged 320 menus
+sentences=65 conditions=650 duplicate_reading_groups=0 duplicate_rows_retained=0
+Scoring 65 sentences 650 inputs; missing initial menu 0
+RESULT extra71.old hits 1/3/any [423, 475, 523] wins/losses 0 0
+FIRST [57, 53, 43, 56, 56, 42, 34, 50, 21, 11]
+THREE [62, 55, 46, 59, 59, 45, 35, 56, 35, 23]
+ANY [63, 58, 54, 62, 62, 48, 40, 62, 41, 33]
+GAIN [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] LOSS [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+RESULT extra71.new hits 1/3/any [423, 475, 524] wins/losses 0 0
+FIRST [57, 53, 43, 56, 56, 42, 34, 50, 21, 11]
+THREE [62, 55, 46, 59, 59, 45, 35, 56, 35, 23]
+ANY [63, 58, 54, 62, 62, 48, 40, 62, 41, 34]
+GAIN [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] LOSS [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+sentences=154 conditions=1540 duplicate_reading_groups=0 duplicate_rows_retained=0
+Scoring 154 sentences 1540 inputs; missing initial menu 12
+RESULT dev.old hits 1/3/any [895, 1034, 1168] wins/losses 0 0
+FIRST [130, 117, 93, 124, 124, 98, 74, 101, 28, 6]
+THREE [134, 128, 111, 133, 138, 112, 83, 120, 56, 19]
+ANY [147, 141, 124, 145, 148, 125, 87, 141, 82, 28]
+GAIN [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] LOSS [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+RESULT dev.new hits 1/3/any [895, 1034, 1168] wins/losses 0 0
+FIRST [130, 117, 93, 124, 124, 98, 74, 101, 28, 6]
+THREE [134, 128, 111, 133, 138, 112, 83, 120, 56, 19]
+ANY [147, 141, 124, 145, 148, 125, 87, 141, 82, 28]
+GAIN [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] LOSS [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+sentences=120 conditions=1200 duplicate_reading_groups=0 duplicate_rows_retained=0
+Scoring 120 sentences 1200 inputs; missing initial menu 0
+RESULT blind.old hits 1/3/any [645, 805, 920] wins/losses 0 0
+FIRST [88, 80, 72, 88, 86, 65, 53, 77, 30, 6]
+THREE [104, 103, 83, 105, 109, 83, 59, 95, 46, 18]
+ANY [117, 114, 93, 118, 119, 97, 62, 113, 64, 23]
+GAIN [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] LOSS [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+RESULT blind.new hits 1/3/any [645, 805, 920] wins/losses 0 0
+FIRST [88, 80, 72, 88, 86, 65, 53, 77, 30, 6]
+THREE [104, 103, 83, 105, 109, 83, 59, 95, 46, 18]
+ANY [117, 114, 93, 118, 119, 97, 62, 113, 64, 23]
+GAIN [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] LOSS [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+sentences=120 conditions=1200 duplicate_reading_groups=0 duplicate_rows_retained=0
+Scoring 120 sentences 1200 inputs; missing initial menu 2
+RESULT confirm.old hits 1/3/any [635, 767, 888] wins/losses 0 0
+FIRST [91, 85, 67, 89, 91, 53, 52, 72, 30, 5]
+THREE [104, 97, 80, 104, 103, 71, 62, 86, 46, 14]
+ANY [114, 107, 93, 115, 114, 89, 69, 104, 61, 22]
+GAIN [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] LOSS [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+RESULT confirm.new hits 1/3/any [635, 767, 888] wins/losses 0 0
+FIRST [91, 85, 67, 89, 91, 53, 52, 72, 30, 5]
+THREE [104, 97, 80, 104, 103, 71, 62, 86, 46, 14]
+ANY [114, 107, 93, 115, 114, 89, 69, 104, 61, 22]
+GAIN [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] LOSS [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+sentences=440 conditions=4400 duplicate_reading_groups=0 duplicate_rows_retained=0
+Scoring 440 sentences 4400 inputs; missing initial menu 27
+RESULT previous.old hits 1/3/any [2550, 3012, 3415] wins/losses 0 0
+FIRST [350, 340, 267, 355, 353, 280, 185, 307, 97, 16]
+THREE [380, 375, 328, 394, 389, 324, 218, 363, 177, 64]
+ANY [413, 417, 371, 424, 420, 364, 238, 412, 250, 106]
+GAIN [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] LOSS [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+RESULT previous.new hits 1/3/any [2550, 3012, 3415] wins/losses 0 0
+FIRST [350, 340, 267, 355, 353, 280, 185, 307, 97, 16]
+THREE [380, 375, 328, 394, 389, 324, 218, 363, 177, 64]
+ANY [413, 417, 371, 424, 420, 364, 238, 412, 250, 106]
+GAIN [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] LOSS [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+GUARD condition, n, old, new, losses [('0', 20, 17, 17, 0), ('1', 20, 15, 15, 0), ('2', 20, 0, 0, 0), ('3', 20, 0, 0, 0), ('4', 20, 0, 0, 0), ('5', 20, 0, 0, 0), ('stop', 20, 17, 17, 0), ('omission', 20, 16, 16, 0)]
+GATE dev {'inputs': 1540, 'changed': 15, 'before1': 895, 'after1': 895, 'newmiss1': 0, 'before3': 1034, 'after3': 1034, 'newmiss3': 0, 'before999': 1168, 'after999': 1168, 'newmiss999': 0}
+GATE blind {'inputs': 1200, 'changed': 12, 'before1': 645, 'after1': 645, 'newmiss1': 0, 'before3': 805, 'after3': 805, 'newmiss3': 0, 'before999': 920, 'after999': 920, 'newmiss999': 0}
+GATE confirm {'inputs': 1200, 'changed': 11, 'before1': 635, 'after1': 635, 'newmiss1': 0, 'before3': 767, 'after3': 767, 'newmiss3': 0, 'before999': 888, 'after999': 888, 'newmiss999': 0}
+GATE previous {'inputs': 4400, 'changed': 46, 'before1': 2550, 'after1': 2550, 'newmiss1': 0, 'before3': 3012, 'after3': 3012, 'newmiss3': 0, 'before999': 3415, 'after999': 3415, 'newmiss999': 0}
+GATE extra71 {'inputs': 650, 'changed': 8, 'before1': 423, 'after1': 423, 'newmiss1': 0, 'before3': 475, 'after3': 475, 'newmiss3': 0, 'before999': 523, 'after999': 524, 'newmiss999': 0}
+GATE guard {'inputs': 160, 'changed': 11, 'before1': 65, 'after1': 65, 'newmiss1': 0, 'before3': 80, 'after3': 80, 'newmiss3': 0, 'before999': 100, 'after999': 100, 'newmiss999': 0}
+PAIRED {'inputs': 8990, 'changed': 92, 'before1': 5148, 'after1': 5148, 'newmiss1': 0, 'before3': 6093, 'after3': 6093, 'newmiss3': 0, 'before999': 6914, 'after999': 6915, 'newmiss999': 0}
+{"base": "2.1.70", "base_sha256": "a31af8d97836d6ecedf5a6d5024bbe26528fce96394418b2129e2aadd0a94aba", "changed": {"META-INF/MANIFEST.MF": "b9b33e822a0dbecb9130b4d8aa70d97b4bf564709f2b3902772cfe6fb9964632", "extensions/swiftkey_japanese.mpe": "28d4f677416d8eb8475b4823f04875960489917b05c81a719d88050b68a81420"}, "delta_bytes": 33232604, "delta_sha256": "ede9a65b4120d7e2cdff8bb330d791c92a58660e5b62f9ac7dbe8c569bcdf149", "entries_checked": 66, "replay_verified": true, "sha256": "01f35e8bbc6d1a4769d3e0d98e7e3ccffe902d66202b827279b83bb82b40df44", "upload_bytes": 554929957, "version": "2.1.71"}

@@ -1,0 +1,3 @@
+feature	case	mode	expected	actual	result	log
+文脈と候補表示	映画を見ましたの直接生成・不正入力・個人固定	mock	表示のみ、無効時棄却	有効時に観ました、壊れた入力で提案なし、固定時0	pass	observations-5.txt
+先読み・補正と順位保護	採点後に非先頭を交換し読み直す	mock	再読不一致時に昇格しない	異なる文字とnullで2を返す	fail	observations-5.txt

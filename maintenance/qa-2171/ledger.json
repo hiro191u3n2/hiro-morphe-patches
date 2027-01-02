@@ -1,0 +1,204 @@
+{
+  "improvements": {
+    "base_rev": "8305ea3afb1933ef01cbcf87c33a327acc0ee76b",
+    "rev": "e9f6a92e3c4d6c4530012ec960ea617bb6de8b4f",
+    "performance": {
+      "result": "improved",
+      "before": "320件を3周。中央値の中央 1.333ms、割り当て122641B/件",
+      "after": "同一入力。1.133ms、118994B/件。JVMでの補助判定のみ",
+      "log": "before.txt"
+    },
+    "quality": {
+      "result": "improved",
+      "before": "同じ17検査中12件失敗",
+      "after": "17件通過。駅に着いいた、電気を付けけた、映画が観つかった等を解消",
+      "log": "before.txt"
+    }
+  },
+  "features": [
+    "文脈と候補表示",
+    "先読み・補正と順位保護"
+  ],
+  "open": [],
+  "limits": [
+    "SwiftKey本体とGalaxy実機の接続なし。実機でのタッチ、辞書、確定、個人学習保存、バッテリーや速度は未検証。パッチの実行部分を分離して確認。",
+    "8～32文字の補助経路。短い動詞を単独入力した場合や文節に副詞を挟んだ場合の推測を強制しない。",
+    "助詞や物の所在、活用の判定は限定的。「机から古い写真を取った」では撮影の意味を優先し得る。「東京駅に付いた」など複合名詞は補正を見送る場合がある。分割入力では生成が前文を参照できない場合がある。"
+  ],
+  "rounds": [
+    {
+      "rev": "270ac7c1753ba6eebda1bc1d7728489761206767",
+      "phase": "normal",
+      "new": 1,
+      "reopened": 0,
+      "result": "fail",
+      "evidence": "normal-1.tsv",
+      "reviewer": "independent",
+      "fork_turns": "none",
+      "reviewer_id": "537e1457c9f16d35e247c027995ae63fa18ef207e591958b0304da03e4d8e3d3",
+      "challenge": {
+        "assumption": "語末の一致で名詞を特定できるか",
+        "basis": "人名を本と誤認してはならない",
+        "probe": "名字を目的語にした文と文節分割、個人保護、先読み閾値",
+        "finding": "人名を本と誤認し、読んだを優先"
+      }
+    },
+    {
+      "rev": "df77af82fad42a2967f2fde8be9028ef1cc40fcc",
+      "phase": "normal",
+      "new": 0,
+      "reopened": 0,
+      "result": "blocked",
+      "evidence": "normal-2.tsv",
+      "reviewer": "independent",
+      "fork_turns": "none",
+      "reviewer_id": "e4761a96d87a80763c9720f0147579bc935a5751796e330f52cbdf956dd5ea7c",
+      "challenge": {
+        "assumption": "先行文脈があれば短い動詞単独でも昇格するか",
+        "basis": "入力長の適用条件を確認",
+        "probe": "一括入力と前文確定後の4打鍵を比較",
+        "finding": "4字の単独入力はこの補助処理の対象外。全体の結果は不明"
+      }
+    },
+    {
+      "rev": "42e34a2449f8ba8cf37b3f49ce137b82008ea4ee",
+      "phase": "normal",
+      "new": 1,
+      "reopened": 0,
+      "result": "fail",
+      "evidence": "normal-3.tsv",
+      "reviewer": "independent",
+      "fork_turns": "none",
+      "reviewer_id": "7363abfb7a2b0f0362396a66b1c87f1393537b0b52b516333587b2011368cfd4",
+      "challenge": {
+        "assumption": "動詞と目的語が一致しても例外は生じるか",
+        "basis": "物を取る場面に撮影の意味はない",
+        "probe": "取り出しと撮影の対比、先頭副詞と文中副詞、終助詞",
+        "finding": "棚からカメラを取ってを撮ってに誤誘導"
+      }
+    },
+    {
+      "rev": "0cd87af5f3a150c8c8afb749d85d4471d66951c1",
+      "phase": "normal",
+      "new": 1,
+      "reopened": 0,
+      "result": "fail",
+      "evidence": "normal-4.tsv",
+      "reviewer": "independent",
+      "fork_turns": "none",
+      "reviewer_id": "c25ed462032d0ca6d01926901c8ec72acb139069c1772c13855bd459b80665ca",
+      "challenge": {
+        "assumption": "場所を示すからだけで物の受け取りを判定できるか",
+        "basis": "時間を示す場合と場所は違う",
+        "probe": "今から写真を取る、机の上の写真を取って、学習の有無、先読み幅の対照",
+        "finding": "時間と場所の意味を取り違えた"
+      }
+    },
+    {
+      "rev": "0cd87af5f3a150c8c8afb749d85d4471d66951c1",
+      "phase": "fault",
+      "new": 1,
+      "reopened": 0,
+      "result": "fail",
+      "evidence": "fault-5.tsv",
+      "reviewer": "independent",
+      "fork_turns": "none",
+      "reviewer_id": "779a6a4ad342ae7d5b14a84d664bb680e420498bcf138964145c61b62d64f41b",
+      "challenge": {
+        "assumption": "評価中の候補の同一性が保たれているか",
+        "basis": "再利用した位置を誤昇格してはならない",
+        "probe": "候補2の再読値を予約した又はnullに変更して回復",
+        "finding": "変更前の評価で2を返す"
+      }
+    },
+    {
+      "rev": "01588ac4280e167be8261e43a01528f0f40f27e9",
+      "phase": "normal",
+      "new": 1,
+      "reopened": 0,
+      "result": "fail",
+      "evidence": "normal-6.tsv",
+      "reviewer": "independent",
+      "fork_turns": "none",
+      "reviewer_id": "0191958e61f2d564ef33f42c2fcdd8ed4d96760f49dbd71fb1d065af6772d4da",
+      "challenge": {
+        "assumption": "入力の区切りや異読に関わらず意味を保つか",
+        "basis": "同音語だけを扱い保管場所を考慮",
+        "probe": "机の上から写真を取ったの分割、異なる既知の読みを比較",
+        "finding": "前文6文字の制限で判定が変わる。異読を同じとする経路も発見"
+      }
+    },
+    {
+      "rev": "9f8baa14de2ac6f75b85f839d06cc1c168c877c7",
+      "phase": "normal",
+      "new": 0,
+      "reopened": 0,
+      "result": "pass",
+      "evidence": "normal-7.tsv",
+      "reviewer": "independent",
+      "fork_turns": "none",
+      "reviewer_id": "cd8b667b360e9e9e964e75144cb48978d31eac95a5582e4676eccaad3150227c",
+      "challenge": {
+        "assumption": "語の区切りにより明確な時点と物の取得の判定が変わるか",
+        "basis": "同一の目的語・動詞で直接の時間と収納を区別し候補を保護",
+        "probe": "今から、箱から、机の上からの各文と1文字ずつの連続先読みを比較",
+        "finding": "直接の語句の照合は安定。修飾語を挟む文に限界あり"
+      }
+    },
+    {
+      "rev": "9f8baa14de2ac6f75b85f839d06cc1c168c877c7",
+      "phase": "fault",
+      "new": 0,
+      "reopened": 0,
+      "result": "pass",
+      "evidence": "fault-8.tsv",
+      "reviewer": "independent",
+      "fork_turns": "none",
+      "reviewer_id": "c21154fd668d2f7c0ef1730c448870e106ef7740e4f110016a46541980c4c87b",
+      "challenge": {
+        "assumption": "例外や中断、セッションが変化しても一時的な状態が復帰するか",
+        "basis": "先頭の移動と符号つき順位、項目数が次回に残らないこと",
+        "probe": "生成または順位計算中にセッション変更、基準計算・再順位だけに例外、4・5番への挿入と候補の交換",
+        "finding": "44/44。補正、復帰、無効化が期待どおり"
+      }
+    },
+    {
+      "rev": "9f8baa14de2ac6f75b85f839d06cc1c168c877c7",
+      "phase": "stress",
+      "new": 0,
+      "reopened": 0,
+      "result": "pass",
+      "evidence": "stress-9.tsv",
+      "reviewer": "independent",
+      "fork_turns": "none",
+      "reviewer_id": "906691f39dc284e48635bf611c42b9ff2c0c1a2e9f2fc29bea430f308cc3900e",
+      "challenge": {
+        "assumption": "再置換で候補が循環しないか、通常の完全一致を崩さないか",
+        "basis": "文脈が同じなら再適用で文字を増やさず、根拠が弱い時は順位を守る",
+        "probe": "全15群の活用と末尾を変えて反復、固定シードで昇格判定の対照",
+        "finding": "置換と逆変換で不整合0。明示的な丁寧語への例外あり"
+      },
+      "audit": "audit.txt"
+    },
+    {
+      "rev": "9f8baa14de2ac6f75b85f839d06cc1c168c877c7",
+      "phase": "fresh",
+      "new": 0,
+      "reopened": 0,
+      "result": "pass",
+      "evidence": "fresh-10.tsv",
+      "reviewer": "independent",
+      "fork_turns": "none",
+      "reviewer_id": "b5b173e9cd6a424c225eeea2f65dfbe0a8ed0a6c2f114b99177006cbaf4cf049",
+      "challenge": {
+        "assumption": "同音候補の読みが異なる時や文字を差し替えた時にも誤昇格するか",
+        "basis": "既知の異読なら同音語として扱わず、入替時は旧位置を無効化",
+        "probe": "地図を書いたと描いたの2種の読み、候補入替、長さ端、+4打を対比",
+        "finding": "既知の異読と交換は0。読みに欠落がある場合には限界あり"
+      },
+      "review": "review.txt",
+      "apk_sha256": "not-requested",
+      "mpp_sha256": "01f35e8bbc6d1a4769d3e0d98e7e3ccffe902d66202b827279b83bb82b40df44"
+    }
+  ]
+}

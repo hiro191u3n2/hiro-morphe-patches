@@ -1,0 +1,3 @@
+feature	case	mode	expected	actual	result	log
+文脈と候補表示	地図を書いたの異読と棚からの前文	mock	異読を保護、物の取得では順位を維持	双方とも0。片側の読み欠落時は2の可能性	pass	observations-10.txt
+先読み・補正と順位保護	長さ8/9/31/32、未完+4打、選択中の入替	mock	長さの上下限を守り、+4打や入替時は維持	8打で削除0、32打で挿入0、+4打と入替は昇格なし	pass	observations-10.txt

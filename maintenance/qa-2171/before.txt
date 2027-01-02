@@ -1,0 +1,33 @@
+Linux x64, Java 21 host, 2.1.70 DEX converted to JVM, isolated patch comparison. Same 320 menu inputs in order. BENCH <variant> <round> <n> <median ns> <p95 ns> <allocation B/menu>. Run 53265054288.
+BENCH before 0 320 1664349 8631820 122849
+BENCH before 1 320 1332741 8343386 122641
+BENCH before 2 320 1015475 7522374 122514
+CHECK station FAIL expected=駅に着いた got=駅に着いいた
+CHECK switch FAIL expected=電気を付けた got=電気を付けけた
+CHECK station-stem FAIL expected=空港に着いています got=空港に着いいています
+CHECK compound FAIL expected=null got=映画を観直した
+CHECK subject FAIL expected=null got=映画が観つかった
+CHECK position FAIL expected=null got=写真を撮り消した
+CHECK kana FAIL expected=null got=友達を呼み込む
+CHECK nouns FAIL expected=null got=写真を撮引先に送る
+CHECK verb FAIL expected=0 got=-1
+CHECK reverse FAIL expected=駅に付いた got=駅に付いいた
+CHECK cancel-rewrite FAIL expected=null got=映画を観た
+CHECK stale-rewrite FAIL expected=null got=映画を観た
+PANEL eigawomita eigawomita 映画を観た 映画を見た 映画を見たよ
+PANEL ekinitsuita ekinitsuita 駅に着いた 駅に付いた 駅に付いたよ
+PANEL denkiwotsuketa denkiwotsuketa 電気を付けた 電気を着けた 電気を着けたよ
+PANEL shashinwotorikeshita shashinwotorikeshita 写真を撮り消した 写真を取り消した 写真を取り消したよ
+PANEL eigagamitsukatta eigagamitsukatta 映画が観つかった 映画が見つかった 映画が見つかったよ
+AUDIT defects 12
+BENCH after 0 320 1275776 8411487 118994
+BENCH after 1 320 1133001 7466428 119017
+BENCH after 2 320 1124037 8030155 118984
+PANEL eigawomita eigawomita 映画を観た 映画を見た 映画を見たよ
+PANEL ekinitsuita ekinitsuita 駅に着いた 駅に付いた 駅に付いたよ
+PANEL denkiwotsuketa denkiwotsuketa 電気を付けた 電気を着けた 電気を着けたよ
+PANEL shashinwotorikeshita shashinwotorikeshita 写真を取り消した 写真を取り消したよ 写真を取り消したい
+PANEL eigagamitsukatta eigagamitsukatta 映画が見つかった 映画が見つかったよ 映画が見使ったよ
+AUDIT defects 0
+RESULT before.0 hits 1/3/any [189, 220, 239] wins/losses 0 0
+RESULT after.0 hits 1/3/any [189, 220, 239] wins/losses 0 0
