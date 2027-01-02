@@ -39,6 +39,7 @@ public final class CheckPanel {
     }
     static int improved,restored;
     static void evaluate(String path)throws Exception{
+        int[] initial=new int[10],updated=new int[10];
         int[] support=new int[3],available=new int[3],matched=new int[3];
         int[] out=new int[10],good=new int[10],bad=new int[10],missing=new int[10],keep=new int[10],all=new int[10];
         long[] latency=new long[2000];int calls=0;
@@ -73,6 +74,8 @@ public final class CheckPanel {
                 check(before==0||before==idx,"changed prior decision");
                 latency[calls++]=System.nanoTime()-ns;
                 check(idx==rerun&&Math.abs(idx)<list.size(),"invalid or unstable index");
+                if(stored(gold,list)==(before>0?before:1))initial[kind]++;
+                if(stored(gold,list)==(idx>0?idx:1))updated[kind]++;
                 if(idx>0&&variant==0&&before==0){bad[kind]++;System.out.println("REGRESSION "+kind+" "+raw+" "+opts[0]+" "+Shared263.read(opts[0])+" -> "+opts[idx-1]);}
                 if(idx>0&&before==0&&variant==1&&idx==stored(gold,list))good[kind]++;
                 if(idx>0&&before==0)out[kind]++;
@@ -92,11 +95,13 @@ public final class CheckPanel {
         Arrays.sort(latency,0,calls);
         System.out.println("remaining keys 1/2/3. key continuation supported="+Arrays.toString(support)+" stem read matches="+Arrays.toString(available)+" includes known form="+Arrays.toString(matched));
         System.out.println(path+" display-only test, equal counts of correct and displaced leaders. rows per condition="+all[0]);
+        System.out.println("paired leader hits old="+Arrays.toString(initial)+" new="+Arrays.toString(updated));
         System.out.println("promoted="+Arrays.toString(out)+" rescued="+Arrays.toString(good)+" harmed="+Arrays.toString(bad));
         System.out.println("withheld tail recovered="+Arrays.toString(keep)+" other new choices="+Arrays.toString(missing));
         System.out.println("warm choose p50/p95 ns="+latency[calls/2]+"/"+latency[calls*95/100]);
         for(int i=0;i<10;i++){
             check(all[i]==all[0]&&all[i]>0,"unbalanced conditions");
+            check(updated[i]-initial[i]==good[i]-bad[i],"unaccounted change");
             check(bad[i]==0,"lost an existing correct leader");
             improved+=good[i];
             restored+=keep[i];
@@ -105,6 +110,12 @@ public final class CheckPanel {
     public static void main(String[] args)throws Exception{
         for(String key:new String[]{"","a","long-123","a.b@example.com","12345678","a bcd ef","あいうえおかきく"})
             check(!Boost268.valid(key),"non-roman input");
+        for(String[] rule:Boost268.PARADIGMS)for(int i=1;i<rule.length;i++)
+            check(rule[i].startsWith(rule[0])&&rule[i].length()>rule[0].length(),"malformed form");
+        check(Boost268.distance("yokatta","yoktata")==6,"swap");
+        check(Boost268.distance("omoshiroi","omosiroi")==9,"deletion");
+        check(Boost268.distance("iimakara","imakara")==4,"repeat");
+        check(Boost268.distance("kyoukaeru","kyoukaeti")==12,"two adjacent mistakes");
         lex=new RankLex(new File("vocab"));
         for(String p:args)evaluate(p);
         check(improved>0&&restored>0,"no observed benefit");

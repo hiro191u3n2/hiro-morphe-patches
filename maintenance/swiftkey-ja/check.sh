@@ -27,7 +27,13 @@ head -c 800 convert.log
 javac --release 8 -cp before.jar -d classes $(find stubs -name '*.java')
 python3 "$base/cases.py" "$base/holdout.tsv" > cases.tsv
 python3 "$base/cases.py" "$base/control.tsv" > control.tsv
-wc -l cases.tsv control.tsv
+python3 "$base/cases.py" "$base/unseen.tsv" > unseen.tsv
+wc -l cases.tsv control.tsv unseen.tsv
+python3 - <<'PY'
+from pathlib import Path
+s=[line.split('\t')[4] for f in ['cases.tsv','control.tsv','unseen.tsv'] for line in Path(f).read_text().splitlines() if line.split('\t')[1]=='0']
+assert len(s)==len(set(s))==154
+PY
 unzip -p base.mpp swiftkey/jp5.idx > vocab
 mkdir -p overlay dex
 javac --release 8 -encoding UTF-8 -cp classes:before.jar -d overlay "$base"/Boost268*.java
@@ -36,13 +42,13 @@ java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --classpath before.jar --cl
 java -Xmx6g -cp .:morphe.jar Join
 "$JAVA_HOME_17_X64/bin/java" -cp .:apktool.jar Dump1814 result.dex rebuilt
 javac --release 8 -encoding UTF-8 -cp overlay:classes:before.jar -d classes "$base"/Suite.java "$base"/CheckPanel.java
-java -Xverify:none -Xmx4g -cp classes:overlay:before.jar hiro.swiftkey.Suite control.tsv cases.tsv
-java -Xverify:none -Xmx4g -cp classes:overlay:before.jar hiro.swiftkey.CheckPanel control.tsv cases.tsv | tee overlay.report
+java -Xverify:none -Xmx4g -cp classes:overlay:before.jar hiro.swiftkey.Suite control.tsv cases.tsv unseen.tsv
+java -Xverify:none -Xmx4g -cp classes:overlay:before.jar hiro.swiftkey.CheckPanel control.tsv cases.tsv unseen.tsv | tee overlay.report
 java -Xmx6g -cp 'dex-tools-v2.4/lib/*' com.googlecode.dex2jar.tools.Dex2jarCmd -f -o after.jar result.dex > converted-after.log 2>&1
-java -Xverify:none -Xmx4g -cp classes:after.jar hiro.swiftkey.Suite control.tsv cases.tsv
-java -Xverify:none -Xmx4g -cp classes:after.jar hiro.swiftkey.CheckPanel control.tsv cases.tsv | tee packed.report
+java -Xverify:none -Xmx4g -cp classes:after.jar hiro.swiftkey.Suite control.tsv cases.tsv unseen.tsv
+java -Xverify:none -Xmx4g -cp classes:after.jar hiro.swiftkey.CheckPanel control.tsv cases.tsv unseen.tsv | tee packed.report
 diff -u <(grep -v 'warm choose' overlay.report) <(grep -v 'warm choose' packed.report)
-echo 'Rebuilt DEX and Java prediction outputs agree on both sets.'
+echo 'Rebuilt DEX and Java prediction outputs agree on all three sets.'
 python3 - <<'PY'
 from pathlib import Path
 base=Path('original')

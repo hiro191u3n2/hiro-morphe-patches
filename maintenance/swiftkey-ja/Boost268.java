@@ -8,6 +8,10 @@ import java.util.List;
 final class Boost268 {
     private Boost268() {}
     static final int[] W={-2,-5,-1,-2,0,-1,2,0,-5,0};
+    // Smoothed error rate by position (100 = average) and hit rate by
+    // display rank x ending in the previous training runs. See calibrate.cjs.
+    static final int[] POSITION={108,115,101,93,97,95,93,97};
+    static final int[] CONFIDENCE={80,69,73,10,10,6,2,4,3};
     static final String[] FINAL={"です","ます","ない","たい","下さい","した","する","いる","った","ください","なる","だよ"};
     static final String[] BROKEN={"をを","がが","はは","にに","のの","ててて","るる","ますす","たたた"};
     // Constrained paradigm completions; added keys must also satisfy the key model.
@@ -82,6 +86,18 @@ final class Boost268 {
     }
     static boolean broken(String s){for(String w:BROKEN)if(s.contains(w))return true;return false;}
     static boolean kanji(char c){return c>='一'&&c<='龯';}
+    // Weak prior only. Below the first three places there are no labels.
+    static int rate(String s,int slot){
+        if(slot>3)return 0;
+        int bin=ends(s,FINAL)?0:("よねか".indexOf(s.charAt(s.length()-1))>=0?1:2);
+        return CONFIDENCE[3*(slot-1)+bin];
+    }
+    static int location(String raw,String read){
+        int i=0,n=read.length();
+        while(i<Math.min(raw.length(),n)&&raw.charAt(i)==read.charAt(i))i++;
+        if(i==n||i==raw.length())return 0;
+        return (POSITION[8*i/n]-100)/7;
+    }
     static int prior(String s){
         int k=0,t=0,p=0;boolean pair=false;
         for(int i=0;i<s.length();i++){
@@ -183,12 +199,15 @@ final class Boost268 {
                         String tail=rule[j].substring(rule[0].length());
                         String extra=Shared263.read(tail);
                         if(extra==null||extra.length()<2||!raw.endsWith(extra))continue;
-                        int newer=distance(raw,keys+extra);
+                        String whole=keys+extra;
+                        int newer=distance(raw,whole);
                         int sc=d-newer-i;
-                        if(newer>22||sc<12||sc<=bestScore)continue;
+                        if(newer>22||sc<12)continue;
+                        sc+=location(raw,whole);
+                        if(sc<=bestScore)continue;
                         String candidate=s+tail;
                         if(!broken(candidate)&&!Extend266.present(list,candidate)
-                                &&(keys+extra).equals(Shared263.read(candidate))){
+                                &&whole.equals(Shared263.read(candidate))){
                             bestScore=sc;best=candidate;
                         }
                     }
@@ -243,7 +262,8 @@ final class Boost268 {
         if(lead==null||(lead.equals(raw)&&!unfinished(top))||lead.length()<5)return 0;
         boolean prefix=lead.startsWith(raw);
         int dist=distance(raw,lead);
-        if(prefix&&lead.length()==raw.length()+1)return 0;
+        boolean fragment=unfinished(top)||top.endsWith("っ")||top.endsWith("てい")||top.endsWith("まし");
+        if(prefix&&lead.length()==raw.length()+1&&!fragment)return 0;
         if(!prefix&&(dist<9||dist>42))return 0;
         if(!prefix&&dist>=12&&viableStem(raw,top))return 0;
         String r=row(raw);
@@ -259,6 +279,7 @@ final class Boost268 {
             if(profile!=null&&profile.pinned!=null&&!profile.pinned.isEmpty())return 0;
         }
         int best=0,second=0,index=0;
+        int currentPrior=prior(top),protect=(rate(top,1)-70)/5;
         int limit=Math.min(shown.size(),dist>=18?14:8);
         for(int i=2;i<limit;i++){
             m40.b b=shown.get(i);
@@ -274,7 +295,8 @@ final class Boost268 {
             if(read==null||read.equals(lead)||read.length()<6)continue;
             int gain=0;
             if(top.startsWith(word)&&!read.equals(raw))continue;
-            if(unfinished(top)&&word.startsWith(top)&&read.startsWith(raw)&&read.length()-raw.length()<=3&&future(r,read.substring(raw.length()))>=4)gain=26;
+            if(fragment&&word.startsWith(top)&&read.startsWith(raw)&&read.length()-raw.length()<=3
+                  &&future(r,read.substring(raw.length()))>=(unfinished(top)?4:12))gain=26;
             else if(raw.startsWith(lead)&&raw.length()>lead.length()&&word.startsWith(top)
                     &&read.startsWith(raw)&&read.length()-raw.length()<=3
                     &&(read.equals(raw)||(stop<20&&future(r,read.substring(raw.length()))>=12)))gain=25;
@@ -291,7 +313,7 @@ final class Boost268 {
             }else if(!prefix&&dist>=18){
                 int edit=distance(raw,read);
                 if(edit>20||edit+12>dist||Math.abs(word.length()-top.length())>2)continue;
-                gain=Math.min(26,dist-edit);
+                gain=Math.min(26,dist-edit)+location(raw,read);
             }
             if(gain==0)continue;
             if(profile!=null){
@@ -299,7 +321,8 @@ final class Boost268 {
                 if(delta<0)continue;
                 gain+=Math.min(5,delta);
             }
-            int value=gain+Math.max(-5,Math.min(5,prior(word)-prior(top)))-i;
+            int preference=Math.max(-5,Math.min(5,prior(word)-currentPrior));
+            int value=gain+preference-i+rate(word,i)/8-protect;
             if(value>best){second=best;best=value;index=i;}
             else if(value>second)second=value;
         }
