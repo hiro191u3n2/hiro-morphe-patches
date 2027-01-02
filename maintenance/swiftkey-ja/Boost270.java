@@ -78,14 +78,15 @@ final class Boost270 {
             ns=weak?4400000:2400000;
         }
         boolean stale(){
-            return Thread.currentThread().isInterrupted()||PHONE&&
-                (UsageBridge.sessionId()!=session||request!=null&&request.k!=null&&!raw.equals(request.k));
+            return Thread.currentThread().isInterrupted()||request==null||!raw.equals(request.k)||
+                (PHONE&&UsageBridge.sessionId()!=session);
         }
         boolean done(){return stale()||PHONE&&System.nanoTime()-start>ns;}
     }
     // Same compact roman trie as the installed dictionary. Only accept an
     // attested terminal after appending the missing keys, including partial kana.
     static int step(int node,char c){
+        if(c<'a'||c>'z')return 0;
         int mask=MorphLex.MASK[MorphLex.INDEX[node>>>14].charAt(node&16383)-1]&0x3ffffff;
         int bit=1<<(c-97);
         if((mask&bit)==0)return 0;
@@ -100,7 +101,7 @@ final class Boost270 {
         return 0;
     }
     static int tri(int a,int b,int c){return c<=0?0:Boost270Data.COST.charAt(a*729+b*27+c)-65;}
-    static int key(String s,int i){return i<0||i>=s.length()?0:s.charAt(i)-96;}
+    static int key(String s,int i){if(i<0||i>=s.length())return 0;int k=s.charAt(i)-96;return k>=1&&k<=26?k:0;}
     // Beam retains competing paths across all three operations. Edits are
     // ordered left-to-right, so no proposal can repeatedly undo the last step.
     static class Beam {
@@ -173,16 +174,25 @@ final class Boost270 {
         final String raw,top,lead;
         final Prior prior;final Budget clock;
         int best=0,deep=0,diversity=0,min=100,scanned;
+        // Lifetime limited to this invocation. Reuse prefix readings across
+        // suffix and dictionary passes, including negative lookups.
+        final String[] roots=new String[32], sounds=new String[32];
+        String read(String s){
+            int z=(s.hashCode()^(s.hashCode()>>>12))&31;
+            if(s.equals(roots[z]))return sounds[z];
+            roots[z]=s;
+            return sounds[z]=Shared263.read(s);
+        }
         String answer,extend;
         Search(List<m40.b> menu,String raw,String top){
             this.raw=raw;this.top=top;shown=menu;
             clock=new Budget(shown,raw,false);
-            lead=Shared263.read(top);
+            lead=read(top);
             String[] unique=new String[8];
             for(int i=1;i<Math.min(9,shown.size());i++){
                 String word=text(shown,i);
                 if(!valid(word))continue;
-                String r=Shared263.read(word);
+                String r=read(word);
                 if(r==null)continue;
                 int d=Boost268.distance(raw,r);
                 min=Math.min(min,d);
@@ -195,9 +205,9 @@ final class Boost270 {
             prior=new Prior(raw);
         }
         void offer(String s,String expected,int v){
-            if(v<=best||scanned>=40||!valid(s)||s.equals(top)||Extend266.present(shown,s))return;
+            if(expected.length()>32||v<=best||scanned>=40||!valid(s)||s.equals(top)||Extend266.present(shown,s))return;
             scanned++;
-            if(!expected.equals(Shared263.read(s))||!Menu262.accept(raw,s))return;
+            if(!expected.equals(read(s))||!Menu262.accept(raw,s))return;
             answer=s;best=v;
         }
         void suffix(String rem,int v){
@@ -224,7 +234,7 @@ final class Boost270 {
                     if(!valid(w))continue;
                     for(int p=w.length()-1;p>0&&!clock.done();p--){
                         String part=w.substring(0,p);
-                        String r=Shared263.read(part);
+                        String r=read(part);
                         if(r!=null&&r.length()==i&&raw.startsWith(r)){prefix=part;break;}
                         if(r!=null&&r.length()<i)break;
                     }
@@ -241,7 +251,7 @@ final class Boost270 {
                 if(!valid(w))continue;
                 for(int p=w.length();p>=Math.max(2,w.length()-4)&&!clock.done();p--){
                     String root=w.substring(0,p);
-                    String base=Shared263.read(root);
+                    String base=read(root);
                     if(base==null||base.length()>n||!raw.startsWith(base))continue;
                     int typed=n-base.length();
                     if(typed>10)break;
@@ -253,8 +263,9 @@ final class Boost270 {
                         if(typed==0&&p!=w.length())continue;
                         if(typed==0){
                             boolean particle=ends(TAIL[j],"ね","よ","な","か")&&TAIL[j].length()==1;
+                            if(particle&&TAIL[j].equals("か")&&ends(w,"て","で","ください","だ","よう"))continue;
                             if(particle&&!ends(w,"た","だ","い","す","る","て","で","う","ねん"))continue;
-                            if(!particle&&!(TAIL[j].equals("よう")&&ends(w,"べ","れ","め","せ","け","え","げ","て","き","し")))continue;
+                            if(!particle&&!(TAIL[j].equals("よう")&&ends(w,"べ","れ","め","せ","け","え","げ")))continue;
                         }
                         if(typed>0&&typed<3&&span(raw+rem)<Math.min(5,typed+rem.length()+1)
                                 &&prior.prob(rem)<10)continue;
@@ -278,6 +289,13 @@ final class Boost270 {
             boolean more=proposal==null;
             if(more&&min>=9&&deep>=28&&best<deep+3&&diversity<=2&&fragment)proposal=extend;
             if(proposal!=null&&!clock.done()){
+                // Do not run another full decode for a well-represented reading.
+                int equivalent=0;
+                for(int k=1;k<Math.min(9,shown.size());k++){
+                    String item=text(shown,k);
+                    if(valid(item)&&proposal.equals(read(item))&&++equivalent>=2)
+                        return clock.done()?null:answer;
+                }
                 String[] list=Recover262.suggest(proposal,TapKana.read(proposal));
                 for(int i=0;i<Math.min(list.length,6);i++)
                     offer(list[i],proposal,(more?deep+7:45)-i*3);
@@ -300,19 +318,30 @@ final class Boost270 {
         }
         return s;
     }
+    static boolean current(Flow263 f,List<m40.b> shown){
+        if(Thread.currentThread().isInterrupted()||f==null||f.raw==null||shown==null||shown.size()<2)return false;
+        m40.b lead=shown.get(1);
+        if(lead==null)return false;
+        l40.c request=lead.subrequest();
+        return request!=null&&f.raw.equals(request.k);
+    }
     static String alternative(Flow263 f,List<m40.b> shown,String top,int mode){
         marker()[2]=0;
+        if(!current(f,shown))return null;
         String old=Boost269.alternative(f,shown,top,mode);
+        if(!current(f,shown))return null;
         if(!GENERATE||old!=null||mode!=2||shown.size()>=26||!Boost268.valid(f.raw)||!valid(top))return old;
         try{
+            Budget limit=new Budget(shown,f.raw,false);
             String rewrite=counterpart(top,true);
             if(valid(rewrite)&&!Extend266.present(shown,rewrite)&&Menu262.accept(f.raw,rewrite)){
                 String a=contextualReading(top),b=contextualReading(rewrite);
-                if(a!=null&&b!=null&&Math.min(Boost268.distance(f.raw,a),Boost268.distance(f.raw,b))<=9)return mark(f,shown,rewrite);
+                if(a!=null&&b!=null&&Math.min(Boost268.distance(f.raw,a),Boost268.distance(f.raw,b))<=9&&!limit.done())return mark(f,shown,rewrite);
             }
             // A typed, complete auxiliary verb needs no speculative terminal.
             if(ends(f.raw,"teru","teiru","kureru","rareru","morau","nakatta","mashita","masen","deshita")
                     &&completed(top))return null;
+            if(limit.done())return null;
             return mark(f,shown,new Search(shown,f.raw,top).search());
         }
         catch(RuntimeException unavailable){return old;}
@@ -335,38 +364,57 @@ final class Boost270 {
         {"地図|図形|絵|イラスト|漫画|似顔絵","描","書"},
         {"文章|手紙|書類|漢字|名前|日記","書","描"}
     };
-    static int context(String ctx,String s){
-        for(String[] group:SENSE){
+    // Only change a matched Japanese verb. A stem followed by the rest of a
+    // compound verb or by a noun is not evidence for a spelling change.
+    static final String[] CASES={"を","を","に","を","を","を","を","を","を","を","が","を","を","を","を"};
+    static final String[][] OBJECTS=new String[SENSE.length][];
+    static final String[][] VERBS={
+        {"る","た","て","たら","たい","よう","ない","なかった","ます","ました","ません","ましょう","ています","ている","てた","てる","てください","てみた"},
+        {"た","て","たら","ています","ている","てた","てる","てください"},
+        {"く","いた","いて","きます","きました","きたい","こう","かない","かなかった","きません","いている","いてる","いてください"},
+        {"る","った","って","ります","りました","りたい","ろう","らない","らなかった","りません","っている","ってる","ってください"},
+        {"んだ","んで","んだら","んでる","んでた","んでいる","んでください"}
+    };
+    static final int[] KIND={0,0,1,0,2,2,3,3,4,4,2,3,2,2,2};
+    static {
+        for(int i=0;i<SENSE.length;i++)OBJECTS[i]=SENSE[i][0].split("\\|");
+    }
+    static boolean inflected(String w,int pos,int kind){
+        int n=w.length()-pos;
+        for(String form:VERBS[kind]){
+            int extra=n-form.length();
+            if(extra<0||extra>1||!w.startsWith(form,pos))continue;
+            if(extra==0||"よねなか。！？".indexOf(w.charAt(w.length()-1))>=0)return true;
+        }
+        return false;
+    }
+    // Signed group number gives the matched reading and direction in one lookup.
+    static int match(String ctx,String s){
+        if(s==null||s.length()<2)return 0;
+        for(int i=0;i<SENSE.length;i++){
+            String[] group=SENSE[i];
             int pos=Math.max(s.lastIndexOf(group[1]),s.lastIndexOf(group[2]));
             if(pos<0)continue;
-            int start=0;
-            while(start<group[0].length()){
-                int end=group[0].indexOf('|',start); if(end<0)end=group[0].length();
-                String key=group[0].substring(start,end);
-                int at=s.lastIndexOf(key,pos-1);
-                boolean direct=at>=0&&at+key.length()+1==pos&&"をにがはで".indexOf(s.charAt(pos-1))>=0;
-                boolean prev=pos==0&&ctx!=null&&(ctx.endsWith(key+"を")||ctx.endsWith(key+"に"));
-                if(direct||prev)return s.startsWith(group[1],pos)?1:-1;
-                start=end+1;
+            String before=pos==0?ctx:s;
+            int end=pos==0?(ctx==null?0:ctx.length()):pos;
+            if(end<2||CASES[i].indexOf(before.charAt(end-1))<0)continue;
+            if(!inflected(s,pos+group[1].length(),KIND[i]))continue;
+            for(String word:OBJECTS[i]){
+                if(before.startsWith(word,end-1-word.length()))return s.startsWith(group[1],pos)?i+1:-i-1;
             }
         }
         return 0;
     }
-
-    // Only use a reading alias within an explicitly matched object and verb.
-    static String counterpart(String w,boolean repair){
-        if(w==null||context("",w)!=(repair?-1:1))return null;
-        for(String[] g:SENSE){
-            String from=g[repair?2:1],to=g[repair?1:2];
-            int pos=w.lastIndexOf(from);
-            if(pos<2||pos+1>=w.length()||"をにがはで".indexOf(w.charAt(pos-1))<0)continue;
-            for(String object:g[0].split("\\|")){
-                if(!w.substring(0,pos-1).endsWith(object))continue;
-                String result=w.substring(0,pos)+to+w.substring(pos+1);
-                if(context("",result)==(repair?1:-1))return result;
-            }
-        }
-        return null;
+    static int context(String ctx,String s){return Integer.signum(match(ctx,s));}
+    static String counterpart(String w,boolean repair){return other("",w,repair);}
+    static String other(String ctx,String w,boolean repair){
+        int id=match(ctx,w);
+        if(id==0||repair!=(id<0))return null;
+        String[] g=SENSE[Math.abs(id)-1];
+        String from=g[repair?2:1],to=g[repair?1:2];
+        int pos=w.lastIndexOf(from);
+        String result=w.substring(0,pos)+to+w.substring(pos+from.length());
+        return match(ctx,result)==-id?result:null;
     }
     static String contextualReading(String w){
         String r=Shared263.read(w);
@@ -422,14 +470,12 @@ final class Boost270 {
         }
         return n;
     }
-    static int personal(String raw,String ctx,String lead,String word){
-        if(!UsageBridge.personalAllowed())return 0;
-        PersonalChoices c=PersonalChoices.get();if(c==null)return 0;
+    static PersonalChoices.Profile profile(String raw,String ctx){
+        if(!UsageBridge.personalAllowed())return null;
+        PersonalChoices c=PersonalChoices.get();if(c==null)return null;
         PersonalChoices.Profile p=c.profile(raw,ctx);
         if(p==null){String y=TapKana.read(raw);if(y!=null)p=c.profile(y,ctx);}
-        if(p==null)return 0;
-        if(p.pinned!=null&&!p.pinned.isEmpty())return -1;
-        return Integer.compare(p.score(word),p.score(lead));
+        return p;
     }
     static boolean sameEnd(String a,String b){
         return a.length()>=2&&b.length()>=2&&a.regionMatches(a.length()-2,b,b.length()-2,2);
@@ -472,9 +518,11 @@ final class Boost270 {
         return Boost269.choose(f,orig,shown,top,ctx);
     }
     static int choose(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx){
+        if(!current(f,shown)){marker()[2]=0;return 0;}
         int old=baseChoice(f,orig,shown,top,ctx);
+        if(!current(f,shown))return 0;
         if(!RERANK||shown.size()<3||shown.size()>28||!Boost268.valid(f.raw))return old;
-        try{return decide(f,orig,shown,top,ctx,old);}
+        try{int choice=decide(f,orig,shown,top,ctx,old);return current(f,shown)?choice:0;}
         catch(RuntimeException e){return old;}
     }
     static int decide(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx,int old){
@@ -492,6 +540,15 @@ final class Boost270 {
         int sense=context(ctx,lead);
         int max=-1000000,other=-1000000,slot=0;
         boolean strong=false,canLead=false;
+        PersonalChoices.Profile user=null;
+        boolean checked=false;
+        int leadChoice=0,bestChoice=0;
+        int d=Boost268.distance(raw,r);
+        boolean prefix=r.startsWith(raw)&&!r.equals(raw);
+        // Do not exchange a well-aligned one-key hypothesis for a
+        // different continuation solely on a frequency advantage.
+        boolean keepOne=prefix&&r.length()==raw.length()+1&&!stump(lead);
+        boolean unfinished=stump(lead)||ends(lead,"くだ","くださ","いまし","ていま","てくれな","できま","しま","ませ","ましょ");
         for(int i=1;i<shown.size();i++){
             if(i==base)continue;
             if((i&3)==0&&clock.done())return old;
@@ -503,27 +560,30 @@ final class Boost270 {
             String keys=Shared263.read(w);
             boolean twins=pair(lead,w);
             int evidence=twins?context(ctx,w)-sense:0;
-            if(keys==null&&evidence==2&&w.equals(counterpart(lead,true)))keys=r;
+            if(keys==null&&evidence==2&&w.equals(other(ctx,lead,true)))keys=r;
             if(keys==null||keys.length()<5)continue;
             boolean contrast=evidence==2&&Math.min(Boost268.distance(raw,r),Boost268.distance(raw,keys))<=12;
             boolean same=keys.equals(r)||contrast,literal=keys.equals(raw);
             boolean ahead=keys.startsWith(raw)&&!literal;
             if(ahead&&keys.length()>raw.length()+3)continue;
             if(!same&&!ahead&&!literal&&Boost268.distance(raw,keys)>27)continue;
-            int style=same?personal(raw,ctx,lead,w):0;
+            if(exact&&!same&&!ahead)continue;
+            if(same&&!checked){
+                user=profile(raw,ctx);checked=true;
+                if(user!=null){
+                    if(user.pinned!=null&&!user.pinned.isEmpty())return old;
+                    leadChoice=bestChoice=user.score(lead);
+                }
+            }
+            int value=same&&user!=null?user.score(w):leadChoice;
+            if(value<bestChoice)continue;
+            int style=Integer.compare(value,leadChoice);
             if(style<0)continue;
             int local=same?evidence:0;
             boolean explicit=same&&(style>0||local==2);
             int change=score(features(p,w,keys,i,base))-before;
             if(same)change+=local*550+(style>0?2400:0);
             if(explicit)change=Math.max(change,4800);
-            if(exact&&!same&&!ahead)continue;
-            int d=Boost268.distance(raw,r);
-            boolean prefix=r.startsWith(raw)&&!r.equals(raw);
-            // Do not exchange a well-aligned one-key hypothesis for a
-            // different continuation solely on a frequency advantage.
-            boolean keepOne=prefix&&r.length()==raw.length()+1&&!stump(lead);
-            boolean unfinished=stump(lead)||ends(lead,"くだ","くださ","いまし","ていま","てくれな","できま","しま","ませ","ましょ");
             boolean certain=ends(w,"ます","ません","ました","でした","ください","です","ませんか","ましょう","ている","てる","ない","たい","なかった","でしょう");
             boolean promotion=explicit||!exact&&!keepOne&&!same&&ahead&&p.stop<77&&
                 (unfinished||!prefix&&d>=6&&certain&&"aiueon".indexOf(raw.charAt(raw.length()-1))<0);
@@ -539,7 +599,8 @@ final class Boost270 {
             if(keepOne&&!explicit)change-=150;
             if(exact&&same&&!explicit&&local<=0)promotion=false;
             if(r!=null&&lead.length()>w.length()&&lead.indexOf('の')>0&&w.indexOf('の')<0)promotion=false;
-            if(change>max){
+            if(value>bestChoice||change>max){
+                bestChoice=value;
                 other=max;max=change;slot=i;strong=explicit;canLead=promotion;
             }else if(change>other)other=change;
         }

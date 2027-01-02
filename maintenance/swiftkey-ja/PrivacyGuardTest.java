@@ -1,7 +1,7 @@
 import java.io.*;
 import java.util.*;
 import javax.xml.parsers.DocumentBuilderFactory;
-import org.w3c.dom.Document;
+import org.w3c.dom.*;
 import org.xml.sax.InputSource;
 import app.hiro.swiftkeyprivacy.patches.SwiftKeyPrivacyPatch;
 import app.morphe.patcher.util.proxy.mutableTypes.*;
