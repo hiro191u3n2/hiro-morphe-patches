@@ -63,21 +63,21 @@ public final class Driver {
     public static void main(String[] a)throws Exception{
         lex=new RankLex(new File("vocab"));
         List<String> inputs=Files.readAllLines(Paths.get(a[0]));
-        long[] latency=new long[inputs.size()];
+        long[] elapsed=new long[inputs.size()];long[] latency=new long[inputs.size()];
         int i=0;
         try(PrintWriter out=new PrintWriter(a[1],"UTF-8")){
             for(String raw:inputs){
                 check(raw.matches("[a-z-]+"),"unexpected input");
-                String[] source=start(raw);
+                long startTime=System.nanoTime(); String[] source=start(raw);
                 long t=System.nanoTime();
                 List<m40.b> list=run(raw,source);
-                latency[i++]=System.nanoTime()-t;
+                elapsed[i]=System.nanoTime()-startTime;latency[i++]=System.nanoTime()-t;
                 out.print(raw);
                 for(int j=1;j<list.size();j++)out.print("\t"+list.get(j).getUserFacingText());
                 out.println();
             }
         }
-        Arrays.sort(latency);
+        Arrays.sort(latency);Arrays.sort(elapsed); System.out.println(a[1]+" total ns median/p95 "+elapsed[i/2]+" "+elapsed[i*95/100]);
         System.out.println(a[1]+" recheck ns median/p95 "+latency[i/2]+" "+latency[i*95/100]);
     }
 }

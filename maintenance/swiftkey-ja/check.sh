@@ -1,10 +1,44 @@
-set -eu
+set -euo pipefail
+root="$PWD/../../releases/swiftkey1833-345/src/runtime"
 base=$PWD
-cd "$1"/original/hiro/swiftkey
-for m in mask scan decode; do sed -n "/^\.method .* $m(/,/^\.end method/p" Recover262.smali | grep -vE '^\s*(\.line|\.local|\.end local|\.restart|$)' | head -90; done
-cd "$1"
-cat "$base"/{control,holdout,unseen}.tsv > development.tsv
-time python3 "$base"/corpus270.py --sample 10000 --exclude development.tsv "$base"/confirm.tsv "$base"/blind.tsv
+tmp="$1"
+cd "$tmp"
+export PATH="$JAVA_HOME_21_X64/bin:$PATH"
+curl -fLsS --retry 3 -o tools.zip https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip
+echo "ee7c45eb3c1d2474a6145d8d447e651a736a22d9664b6d3d3be5a5a817dda23a  tools.zip" | sha256sum -c -
+unzip -qo tools.zip
+cp -R "$root/stubs" stubs
+cp -R "$root/tests/ranking_stubs/android" stubs/
+cp -R "$root/tests/space_stubs/." stubs/
+rm -rf stubs/hiro
+mkdir -p classes
+java -Xmx6g -cp 'dex-tools-v2.4/lib/*' com.googlecode.dex2jar.tools.Dex2jarCmd -f -o before.jar baseline.dex > convert.log 2>&1 &
+d2j=$!
 
-ls -lh train.* million.ref stats*.json
-sha256sum train.* million.ref stats*.json
+curl -fLsS --retry 3 -o morphe.jar https://github.com/MorpheApp/morphe-desktop/releases/download/v1.17.0-dev.6/morphe-desktop-1.17.0-dev.6-all.jar
+echo "b98ca01f1eaac8ea66a8c44a0555a08a9d200e8847dcc200723e5574b8d67c58  morphe.jar" | sha256sum -c -
+curl -fLsS --retry 3 -o r8.jar https://storage.googleapis.com/r8-releases/raw/8.7.18/r8.jar
+echo "badba8e0fd96dc9f41f53a0686f20fc08f1172a9816461fec13b6635b7c883fa  r8.jar" | sha256sum -c -
+export PATH="$JAVA_HOME_21_X64/bin:$PATH"
+javac -cp morphe.jar "$base/Join.java" -d .
+sed -i 's/interface b {/interface b { default String getPredictionInput(){return subrequest().k;} default String getCorrectionSpanReplacementText(){return getUserFacingText();}/' stubs/m40/b.java
+wait "$d2j"
+head -c 800 convert.log
+javac --release 8 -cp before.jar -d classes $(find stubs -name '*.java')
+unzip -p base.mpp swiftkey/jp5.idx > vocab
+cat "$base"/{control,holdout,unseen}.tsv > development.tsv
+python3 "$base"/cases269.py development.tsv input.txt gold.tsv
+python3 "$base"/corpus270.py --sample 10000 --exclude development.tsv "$base"/confirm.tsv "$base"/blind.tsv
+python3 "$base"/build270.py
+cp "$base/zero.template" Boost270Weights.java
+javac --release 8 -cp classes:before.jar -d classes "$base"/{Driver,Trial,Collect,Boost270}.java Boost270{Weights,Data}.java
+jvm(){ java -Xverify:none -Xmx3g -cp classes:before.jar "hiro.swiftkey.$@"; }
+head -2000 train.keys > sample.keys
+head -2000 train.ref > sample.ref
+time jvm Collect sample.keys sample.menus
+python3 "$base"/learn270.py fit sample
+python3 "$base"/learn270.py combine sample.json
+javac --release 8 -cp classes:before.jar -d classes Boost270Weights.java
+jvm Driver input.txt old.tsv
+jvm Trial input.txt full.tsv
+python3 "$base"/score269.py gold.tsv old.tsv full.tsv

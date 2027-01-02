@@ -1,0 +1,421 @@
+package hiro.swiftkey;
+
+import java.util.List;
+import java.util.Arrays;
+
+/** Japanese display alternatives only. The base decoder and automatic commit list are untouched. */
+final class Boost270 {
+    private Boost270(){}
+    static final boolean GENERATE=true, RERANK=true;
+    static final boolean PHONE="Dalvik".equals(System.getProperty("java.vm.name"));
+    static int clamp(int n,int l,int h){return Math.min(h,Math.max(l,n));}
+    static String text(List<m40.b> l,int i){m40.b b=l.get(i);return b==null?null:b.getUserFacingText();}
+    static boolean valid(String w){return w!=null&&w.length()>1&&Boost269.valid(w);}
+    static boolean ends(String s,String... choices){
+        for(String t:choices)if(s.endsWith(t))return true;
+        return false;
+    }
+    static int wordScore(String w){
+        int score=0;
+        String[] z=Boost270Data.BIGRAM;
+        for(int i=1;i<=w.length();i++){
+            int goal=(w.charAt(i-1)<<16)|(i<w.length()?w.charAt(i):'$');
+            int lo=0,hi=z.length-1;
+            while(lo<=hi){
+                int m=(lo+hi)>>>1;
+                String r=z[m];
+                int val=(r.charAt(0)<<16)|r.charAt(1);
+                if(goal<val)hi=m-1;
+                else if(goal>val)lo=m+1;
+                else{score+=r.charAt(2)-65;break;}
+            }
+        }
+        return score;
+    }
+    static String row(String[] data,String key){
+        int lo=0,hi=data.length-1;
+        while(lo<=hi){
+            int m=(lo+hi)>>>1;
+            String r=data[m];
+            int j=0;
+            while(j<key.length()&&r.charAt(j)==key.charAt(j))j++;
+            int d=r.charAt(j)-(j==key.length()?',':key.charAt(j));
+            if(d==0)return r;
+            if(d>0)hi=m-1;else lo=m+1;
+        }
+        return null;
+    }
+    static class Prior {
+        final String raw;
+        int stop=50;
+        String[] options;
+        Prior(String input){
+            raw=input;
+            for(int n=Math.min(raw.length(),5);n>=2;n--){
+                String data=row(Boost270Data.CONTEXT,raw.substring(raw.length()-n));
+                if(data==null)continue;
+                options=data.split(",");
+                stop=Integer.parseInt(options[1]); break;
+            }
+        }
+        int prob(String rem){
+            if(options!=null)for(int j=2;j<options.length;j+=2)
+                if(rem.equals(options[j]))return Integer.parseInt(options[j+1]);
+            return 0;
+        }
+    }
+    // No keystrokes are cached across frames. Time checks stop optional work
+    // before another pass and before hand-off. On the host use deterministic fuel.
+    static class Budget {
+        final long session,start,ns;
+        final l40.c request;
+        final String raw;
+        Budget(List<m40.b> menu,String raw,boolean weak){
+            this.raw=raw;start=System.nanoTime();
+            session=PHONE?UsageBridge.sessionId():0;
+            request=menu.get(1).subrequest();
+            ns=weak?4400000:2400000;
+        }
+        boolean stale(){
+            return Thread.currentThread().isInterrupted()||PHONE&&
+                (UsageBridge.sessionId()!=session||request!=null&&request.k!=null&&!raw.equals(request.k));
+        }
+        boolean done(){return stale()||PHONE&&System.nanoTime()-start>ns;}
+    }
+    // Same compact roman trie as the installed dictionary. Only accept an
+    // attested terminal after appending the missing keys, including partial kana.
+    static int step(int node,char c){
+        int mask=MorphLex.MASK[MorphLex.INDEX[node>>>14].charAt(node&16383)-1]&0x3ffffff;
+        int bit=1<<(c-97);
+        if((mask&bit)==0)return 0;
+        return MorphLex.BASE[node>>>7]+MorphLex.START[node>>>14].charAt(node&16383)-1+Integer.bitCount(mask&(bit-1));
+    }
+    static int span(String s){
+        for(int i=Math.max(0,s.length()-16);i<s.length()-2;i++){
+            int node=0;
+            for(int k=i;k<s.length();k++){node=step(node,s.charAt(k));if(node==0)break;}
+            if(node!=0&&MorphLex.TERM[node>>>14].charAt(node&16383)>=2)return s.length()-i;
+        }
+        return 0;
+    }
+    static int tri(int a,int b,int c){return c<=0?0:Boost270Data.COST.charAt(a*729+b*27+c)-65;}
+    static int key(String s,int i){return i<0||i>=s.length()?0:s.charAt(i)-96;}
+    // Beam retains competing paths across all three operations. Edits are
+    // ordered left-to-right, so no proposal can repeatedly undo the last step.
+    static class Beam {
+        final String[] keys=new String[5];
+        final int[] gain=new int[5],next=new int[5];
+        void offer(String s,int p,int drop,int c,int value){
+            if(value<=gain[4])return;
+            String add=c<0?""+s.charAt(p+1)+s.charAt(p):c==0?"":String.valueOf((char)(96+c));
+            String word=s.substring(0,p)+add+s.substring(p+drop);
+            int i=0;
+            while(i<keys.length&&gain[i]>=value){if(word.equals(keys[i]))return;i++;}
+            if(i==keys.length)return;
+            int last=i;
+            while(last<4&&keys[last]!=null&&!word.equals(keys[last]))last++;
+            for(int j=last;j>i;j--){keys[j]=keys[j-1];gain[j]=gain[j-1];next[j]=next[j-1];}
+            keys[i]=word;gain[i]=value;next[i]=p+add.length();
+        }
+        void extend(String s,int from,int total){
+            int n=s.length();
+            for(int p=from;p<n;p++){
+                int a=key(s,p-2),b=key(s,p-1),c=key(s,p),d=key(s,p+1),e=key(s,p+2),h=key(s,p+3);
+                int x=tri(a,b,c),y=tri(b,c,d),z=tri(c,d,e);
+                if(Math.max(x,Math.max(y,z))<9&&b!=c)continue;
+                int old=x+y+z;
+                int gain=old-tri(a,b,d)-tri(b,d,e)-(b==c?2:9);
+                if(n>8&&gain>0)offer(s,p,1,0,total+gain);
+                if(d>0&&d!=c){
+                    gain=old+tri(d,e,h)-tri(a,b,d)-tri(b,d,c)-tri(d,c,e)-tri(c,e,h)-5;
+                    if(gain>0)offer(s,p,2,-1,total+gain);
+                }
+                for(int j=1;j<=26;j++){
+                    if(c!=j&&Boost268.cost((char)(96+c),(char)(96+j))==6){
+                        gain=old-tri(a,b,j)-tri(b,j,d)-tri(j,d,e)-5;
+                        if(gain>0)offer(s,p,1,j,total+gain);
+                    }
+                    if(n<32&&x>=8){
+                        gain=x+y-tri(a,b,j)-tri(b,j,c)-tri(j,c,d)-3;
+                        if(gain>0)offer(s,p,0,j,total+gain);
+                    }
+                }
+            }
+        }
+    }
+    static String beam(String raw,Budget clock){
+        Beam b=new Beam();b.keys[0]=raw;
+        String best=null;int top=7;
+        for(int round=0;round<3&&!clock.done();round++){
+            Beam next=new Beam();
+            for(int i=0;i<5&&b.keys[i]!=null;i++)next.extend(b.keys[i],b.next[i],b.gain[i]);
+            for(int i=0;i<5&&next.keys[i]!=null;i++){
+                String r=next.keys[i];
+                int v=next.gain[i]+Math.min(7,span(r));
+                if(v>top&&Boost268.distance(raw,r)<=28){best=r;top=v;}
+            }
+            b=next;
+        }
+        return best;
+    }
+
+    static final String[] TAIL={
+        "ください","くださいね","ださい","さい","ですか","でした","でしたか","ます","ました",
+        "ますか","ましょう","しょう","ません","ない","ないで","ないよ","ないね","いた","いる",
+        "たい","たいな","たいね","だよ","だね","かも","かな","かなあ","てる","てた","てね",
+        "とく","そう","よう","ようか","って","った","よ","ね","な","か","る","て","た","う"
+    };
+    static final String[] ROMAN=new String[TAIL.length];
+    static {for(int i=0;i<TAIL.length;i++)ROMAN[i]=Keys259.read(TAIL[i]);}
+    static class Search {
+        final List<m40.b> shown;
+        final String raw,top,lead;
+        final Prior prior;final Budget clock;
+        int best=0,deep=0,diversity=0,min=100,scanned;
+        String answer,extend;
+        Search(List<m40.b> menu,String raw,String top){
+            this.raw=raw;this.top=top;shown=menu;
+            lead=Shared263.read(top);
+            String[] unique=new String[8];
+            for(int i=1;i<Math.min(9,shown.size());i++){
+                String word=text(shown,i);
+                if(!valid(word))continue;
+                String r=Shared263.read(word);
+                if(r==null)continue;
+                int d=Boost268.distance(raw,r);
+                min=Math.min(min,d);
+                if(d>18)continue;
+                int j=0;
+                while(j<diversity&&!r.equals(unique[j]))j++;
+                if(j==diversity)unique[diversity++]=r;
+            }
+            clock=new Budget(shown,raw,min>=12||diversity<=1);
+            prior=new Prior(raw);
+        }
+        void offer(String s,String expected,int v){
+            if(v<=best||scanned>=40||!valid(s)||s.equals(top)||Extend266.present(shown,s))return;
+            scanned++;
+            if(!expected.equals(Shared263.read(s))||!Menu262.accept(raw,s))return;
+            answer=s;best=v;
+        }
+        void suffix(String rem,int v){
+            if(rem.isEmpty()||rem.length()>3||raw.length()+rem.length()>32)return;
+            if(v+12<=deep)return;
+            String all=raw+rem;
+            int length=span(all);
+            int score=v+Math.min(length,12);
+            if(length>=3&&score>deep){deep=score;extend=all;}
+        }
+        // One separate slot for a surviving exact prefix; all prefix lookups
+        // start with raw input, even when the current top spelling is wrong.
+        void complete(){
+            int n=raw.length();
+            if(prior.options!=null)for(int j=2;j<prior.options.length;j+=2)
+                suffix(prior.options[j],10+Integer.parseInt(prior.options[j+1])/3);
+            for(int i=Math.max(0,n-16);i<=n-2&&!clock.done();i++){
+                String line=row(Boost270Data.LEX,raw.substring(i));
+                if(line==null)continue;
+                String[] a=line.split(",");
+                String prefix=i==0?"":null;
+                for(int k=1;k<Math.min(5,shown.size())&&prefix==null;k++){
+                    String w=text(shown,k);
+                    if(!valid(w))continue;
+                    for(int p=w.length()-1;p>0;p--){
+                        String part=w.substring(0,p);
+                        String r=Shared263.read(part);
+                        if(r!=null&&r.length()==i&&raw.startsWith(r)){prefix=part;break;}
+                        if(r!=null&&r.length()<i)break;
+                    }
+                }
+                for(int j=1;j<a.length;j+=3){
+                    String rem=a[j];
+                    int v=7+(n-i)*2+Integer.parseInt(a[j+2])+prior.prob(rem)/4;
+                    suffix(rem,v);
+                    if(prefix!=null)offer(prefix+a[j+1],raw+rem,v+5);
+                }
+            }
+            for(int k=1;k<Math.min(5,shown.size())&&!clock.done();k++){
+                String w=text(shown,k);
+                if(!valid(w))continue;
+                for(int p=w.length();p>=Math.max(2,w.length()-4);p--){
+                    String root=w.substring(0,p);
+                    String base=Shared263.read(root);
+                    if(base==null||base.length()>n||!raw.startsWith(base))continue;
+                    int typed=n-base.length();
+                    if(typed>10)break;
+                    for(int j=0;j<ROMAN.length;j++){
+                        String ending=ROMAN[j];
+                        if(ending==null||ending.length()<=typed||ending.length()>typed+3||
+                           !raw.regionMatches(base.length(),ending,0,typed))continue;
+                        String rem=ending.substring(typed);
+                        if(typed==0&&p!=w.length())continue;
+                        if(typed==0&&j<TAIL.length-7&&!ends(w,"て","で","い","れ","し","え","せ"))continue;
+                        int v=13+typed*4+prior.prob(rem)/4+Math.min(15,Boost269.tail(raw+rem,3))-k*3-rem.length();
+                        if(typed==0&&ends(w,"ます","です","た","だ","る","い","て")&&ends(TAIL[j],"ね","よ","か"))v+=7;
+                        if(typed==0&&!ends(TAIL[j],"ね","よ","か","な","よう"))v-=9;
+                        if(typed>1)suffix(rem,v-5);
+                        if(v>best)offer(root+TAIL[j],raw+rem,v);
+                    }
+                }
+            }
+        }
+        String search(){
+            boolean fragment="aiueon".indexOf(raw.charAt(raw.length()-1))<0;
+            boolean weak=min>=13||diversity<2&&min>=7;
+            boolean partial=fragment||min<=9||lead!=null&&lead.startsWith(raw);
+            if(partial)complete();
+            if(clock.done())return clock.stale()?null:answer;
+            String proposal=null;
+            if(weak&&(!partial||deep<24))proposal=beam(raw,clock);
+            boolean more=proposal==null;
+            if(more&&min!=0&&deep>=17&&best<deep+7)proposal=extend;
+            if(proposal!=null&&!clock.done()){
+                String[] list=Recover262.suggest(proposal,TapKana.read(proposal));
+                for(int i=0;i<Math.min(list.length,6);i++)
+                    offer(list[i],proposal,(more?deep+7:45)-i*3);
+            }
+            return clock.stale()?null:answer;
+        }
+    }
+    static String alternative(Flow263 f,List<m40.b> shown,String top,int mode){
+        String old=Boost269.alternative(f,shown,top,mode);
+        if(!GENERATE||old!=null||mode!=2||shown.size()>=26||!Boost268.valid(f.raw)||!valid(top))return old;
+        try{return new Search(shown,f.raw,top).search();}
+        catch(RuntimeException unavailable){return old;}
+    }
+
+    static final String[][] SENSE={
+        {"映画|舞台|試合|動画|ドラマ|番組|アニメ|映像","観","見"},
+        {"時計|様子|天気|画面|写真|資料|地図|景色","見","観"},
+        {"駅|空港|家|会社|目的地|会場|ホテル|自宅|学校","着い","付い"},
+        {"電気|明かり|印|名前|記号|電源","付け","着け"},
+        {"音楽|曲|アルバム|ラジオ|歌声|演奏","聴","聞"},
+        {"話|理由|道|事情|意見|予定|説明","聞","聴"},
+        {"写真|動画|映像|カメラ|記念|風景","撮","取"},
+        {"予約|休み|時間|番号|連絡|資格|許可","取","撮"},
+        {"本|辞書|手紙|文章|記事|新聞|漫画","読","呼"},
+        {"友達|名前|家族|先生|救急車","呼","読"},
+        {"薬|頭痛|眠気|冷房|暖房|効果","効","聞"},
+        {"橋|道路|横断歩道|交差点|川","渡","亘"},
+        {"ピアノ|ギター|楽器|ベース|バイオリン","弾","引"},
+        {"地図|図形|絵|イラスト|漫画|似顔絵","描","書"},
+        {"文章|手紙|書類|漢字|名前|日記","書","描"}
+    };
+    static int context(String ctx,String s){
+        for(String[] group:SENSE){
+            int pos=Math.max(s.lastIndexOf(group[1]),s.lastIndexOf(group[2]));
+            if(pos<0)continue;
+            int start=0;
+            while(start<group[0].length()){
+                int end=group[0].indexOf('|',start); if(end<0)end=group[0].length();
+                String key=group[0].substring(start,end);
+                int at=s.lastIndexOf(key,pos-1);
+                boolean prev=pos<3&&ctx!=null&&ctx.lastIndexOf(key)>=Math.max(0,ctx.length()-12);
+                if(at>=0&&pos-at<=9||prev)return s.startsWith(group[1],pos)?1:-1;
+                start=end+1;
+            }
+        }
+        return 0;
+    }
+    static boolean stump(String s){
+        return Boost269.ending(s)||ends(s,"しまし","いまし","ていま","くださ","くれな","でし","ませ","ましょ","まし","なかっ","られな","ませ","しよ","すれ","たいで");
+    }
+    static int bit(boolean b){return b?1:0;}
+    static int[] features(Prior p,String w,String r,int rank,int base){
+        String raw=p.raw;
+        boolean known=r!=null;
+        int d=known?Math.min(40,Boost268.distance(raw,r)):18;
+        boolean exact=known&&r.equals(raw);
+        int delta=known?r.length()-raw.length():0;
+        boolean ext=known&&delta>=1&&delta<=3&&r.startsWith(raw);
+        int future=ext?p.prob(r.substring(raw.length())):0;
+        boolean consonant="aiueon".indexOf(raw.charAt(raw.length()-1))<0;
+        int ok=wordScore(w);
+        int kana=0,kanji=0;
+        for(int j=0;j<w.length();j++){
+            char c=w.charAt(j);
+            if(c>=0x3040&&c<=0x309f)kana++;
+            if(Boost268.kanji(c))kanji++;
+        }
+        boolean end=ends(w,"ます","ました","です","ません","ください","たい","ない","った","たよ","よう","いて","てる","てた","てね","かも","かな","だね","だよ","ったら","れる","る","しい","いね","いい","たね");
+        int quality=clamp(Boost269.weight(w),-10,10);
+        int tail=known?Boost269.tail(r,3):0;
+        return new int[]{bit(rank==base)*10,bit(rank==1)*10,Math.min(10,rank),bit(rank<=3)*10,
+            bit(known)*10,bit(exact)*10,bit(ext)*10,bit(ext&&consonant)*10,
+            ext?delta*3:0,ext?future/10:0,ext?p.stop/10:0,exact?p.stop/10:0,
+            d/3,bit(d<=9)*10,bit(d>=18)*10,bit(d>=27)*10,bit(ext&&delta==1)*10,
+            clamp(delta,-3,3)*3,bit(stump(w))*10,bit(end)*10,quality,tail,ok/5,ok/w.length(),
+            bit(kanji==0)*10,Math.min(12,kanji*2),Math.min(12,kana),bit(kanji>0&&kana>0)*10,
+            bit(w.endsWith("を")||w.endsWith("に")||w.endsWith("が")||w.endsWith("の"))*10,
+            bit(ext&&end)*10,bit(ext&&rank==base)*10,bit(exact&&rank==base)*10,
+            bit(ext&&delta==3)*10,bit(rank==base&&consonant)*10,bit(ext&&future>25)*10};
+    }
+    static int score(int[] v){
+        int n=0;for(int j=0;j<v.length;j++)n+=v[j]*Boost270Weights.W[j];
+        return n;
+    }
+    static int personal(String raw,String ctx,String lead,String word){
+        if(!UsageBridge.personalAllowed())return 0;
+        PersonalChoices c=PersonalChoices.get();if(c==null)return 0;
+        PersonalChoices.Profile p=c.profile(raw,ctx);
+        if(p==null){String y=TapKana.read(raw);if(y!=null)p=c.profile(y,ctx);}
+        if(p==null)return 0;
+        if(p.pinned!=null&&!p.pinned.isEmpty())return -1;
+        return Integer.compare(p.score(word),p.score(lead));
+    }
+    static int choose(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx){
+        int old=Boost269.choose(f,orig,shown,top,ctx);
+        if(!RERANK||shown.size()<3||shown.size()>28||!Boost268.valid(f.raw))return old;
+        try{return decide(f,orig,shown,top,ctx,old);}
+        catch(RuntimeException e){return old;}
+    }
+    static int decide(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx,int old){
+        int base=old>0?old:1;
+        String raw=f.raw,lead=text(shown,base);
+        if(!valid(lead)||Lexical266.repair(raw,top)!=null||!Boost268.fits(shown.get(base),raw,lead))return old;
+        String r=Shared263.read(lead);
+        Prior p=new Prior(raw);
+        Budget clock=new Budget(shown,raw,false);
+        int before=score(features(p,lead,r,base,base));
+        boolean exact=raw.equals(r)&&!stump(lead);
+        int sense=context(ctx,lead);
+        int max=-1000000,other=-1000000,slot=0;
+        boolean strong=false,canLead=false;
+        for(int i=1;i<shown.size();i++){
+            if(i==base)continue;
+            if((i&3)==0&&clock.done())return old;
+            m40.b b=shown.get(i);
+            String w=text(shown,i);
+            if(!valid(w)||w.equals(lead)||!Boost268.fits(b,raw,w)||!Menu262.accept(raw,w)||Decoder219.timeOrCount(w))continue;
+            int loc=Extend266.find(f,w);
+            if(loc>=0&&f.pos[loc]>0&&(f.pos[loc]>=orig.size()||orig.get(f.pos[loc])!=b))continue;
+            String keys=Shared263.read(w);
+            if(keys==null||keys.length()<5)continue;
+            boolean same=keys.equals(r),literal=keys.equals(raw);
+            boolean ahead=keys.startsWith(raw)&&!literal;
+            if(ahead&&keys.length()>raw.length()+3)continue;
+            if(!same&&!ahead&&!literal&&Boost268.distance(raw,keys)>27)continue;
+            int style=same?personal(raw,ctx,lead,w):0;
+            if(style<0)continue;
+            int local=same?context(ctx,w)-sense:0;
+            boolean explicit=same&&(style>0||local==2);
+            int change=score(features(p,w,keys,i,base))-before;
+            if(same)change+=local*550+(style>0?2400:0);
+            if(explicit)change=Math.max(change,950);
+            if(exact&&!same&&!ahead)continue;
+            boolean promotion=explicit||(!exact||same)&&(!ahead||p.stop<80||stump(lead));
+            if(exact&&same&&!explicit&&local<=0)promotion=false;
+            if(r!=null&&lead.length()>w.length()&&lead.indexOf('の')>0&&w.indexOf('の')<0)promotion=false;
+            if(change>max){
+                other=max;max=change;slot=i;strong=explicit;canLead=promotion;
+            }else if(change>other)other=change;
+        }
+        if(slot==0||clock.stale())return old;
+        String winner=text(shown,slot);
+        if(Boost269.protectedByUser(raw,ctx,lead,winner))return old;
+        if(canLead&&(strong||max>=Boost270Weights.CUT&&max-other>=70))
+            return slot==1?0:slot;
+        if(old==0&&slot>3&&max>=-200&&!raw.equals(Shared263.read(text(shown,3))))return -slot;
+        return old;
+    }
+}
