@@ -119,6 +119,25 @@ public final class CheckPanel {
         lex=new RankLex(new File("vocab"));
         for(String p:args)evaluate(p);
         check(improved>0&&restored>0,"no observed benefit");
+        int particleChecks=0;
+        for(String p:args)for(String sample:Files.readAllLines(Paths.get(p))){
+            String[] a=sample.split("\t");
+            if(!a[1].equals("0"))continue;
+            for(String particle:new String[]{"よ","ね","か"}){
+                String stem=a[3],term=stem+particle;
+                String read=Shared263.read(stem),lead=Shared263.read(term);
+                if(read==null||lead==null||!lead.startsWith(read)||lead.length()!=read.length()+2)continue;
+                for(int left=0;left<=3;left++){
+                    String raw=lead.substring(0,lead.length()-left);
+                    if(!Boost268.valid(raw))continue;
+                    check(Boost268.nearer(raw,term,lead,stem,read,Boost268.row(raw),Boost268.distance(raw,lead))==0,
+                            "removed intended particle");
+                    particleChecks++;
+                }
+            }
+        }
+        check(particleChecks>500,"insufficient particle controls");
+        System.out.println("Unchanged particle controls="+particleChecks);
         List<m40.b> st=items("kaettekita","帰ってきた","帰ってきたよ","帰ってきて");
         Flow263 fl=frame("kaettekita",st);fill(fl);
         System.out.println("original vs extended: "+Recheck266.choose(fl,st,st,"帰ってきた",null)+" "+Boost268.choose(fl,st,st,"帰ってきた",""));

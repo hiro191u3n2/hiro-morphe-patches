@@ -254,6 +254,28 @@ final class Boost268 {
         return s.endsWith("かもしれ")||s.endsWith("ってい")||s.endsWith("てくれま")
             ||s.endsWith("しまし")||s.endsWith("くださ")||s.endsWith("たかっ")||s.endsWith("なかっ");
     }
+    // Prefer a supported nearer ending when the host has also guessed an
+    // untyped particle. Do not trim matching text, or infer an end on the
+    // strength of just a short prefix with two plausible completions.
+    static int nearer(String raw,String top,String lead,String word,String read,
+                      String model,int baseCost){
+        if(!top.startsWith(word)||top.length()!=word.length()+1
+                ||"よねか".indexOf(top.charAt(word.length()))<0
+                ||!lead.startsWith(read)||lead.length()!=read.length()+2
+                ||unfinished(word)||word.endsWith("っ")||model==null)return 0;
+        if(lead.startsWith(raw)){
+            int remaining=read.length()-raw.length();
+            if(remaining<2||remaining>3||stop(model)>=26)return 0;
+            int score=future(model,read.substring(raw.length()));
+            return score>=12||(score>=4&&ends(word,FINAL))?27:0;
+        }
+        // A strong literal match at the end separates typos in the middle
+        // from the user still typing an optional particle.
+        if(baseCost<21||baseCost>42||read.length()<8||!raw.endsWith(read.substring(read.length()-4))
+                ||Math.abs(raw.length()-read.length())>2||stop(model)<12)return 0;
+        int cost=distance(raw,read);
+        return cost<=23&&cost+16<=baseCost?26:0;
+    }
     static int rank(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String repair,String context){
         String raw=f.raw;
         if(!valid(raw)||!safe(top)||shown.size()<3||shown.size()>28||repair!=null
@@ -293,8 +315,9 @@ final class Boost268 {
             } else if(i<4)continue;
             String read=Shared263.read(word);
             if(read==null||read.equals(lead)||read.length()<6)continue;
-            int gain=0;
-            if(top.startsWith(word)&&!read.equals(raw))continue;
+            int gain=nearer(raw,top,lead,word,read,r,dist);
+            if(gain==0&&top.startsWith(word)&&!read.equals(raw))continue;
+            if(gain==0){
             if(fragment&&word.startsWith(top)&&read.startsWith(raw)&&read.length()-raw.length()<=3
                   &&future(r,read.substring(raw.length()))>=(unfinished(top)?4:12))gain=26;
             else if(raw.startsWith(lead)&&raw.length()>lead.length()&&word.startsWith(top)
@@ -314,6 +337,7 @@ final class Boost268 {
                 int edit=distance(raw,read);
                 if(edit>20||edit+12>dist||Math.abs(word.length()-top.length())>2)continue;
                 gain=Math.min(26,dist-edit)+location(raw,read);
+            }
             }
             if(gain==0)continue;
             if(profile!=null){
