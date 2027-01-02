@@ -11,7 +11,7 @@ import com.android.tools.smali.dexlib2.immutable.reference.*;
 import com.android.tools.smali.dexlib2.writer.pool.DexPool;
 import com.android.tools.smali.dexlib2.writer.io.FileDataStore;
 
-/** Keep the v2.1.70 argument registers and signatures unchanged. */
+/** Extend alternative with the same context already used by choose. */
 public final class Join {
   static final String NS="Lhiro/swiftkey/", HOOK=NS+"Boost270;";
   static final Set<String> hits=new TreeSet<>(), impl=new TreeSet<>();
@@ -33,8 +33,16 @@ public final class Join {
           boolean contextual=call.getName().equals("choose");
           if(contextual && (op.getRegisterCount()!=5||op.getRegisterG()!=10||op.getRegisterF()!=14))
             throw new AssertionError("unexpected ranking ABI");
-          ins=new ImmutableInstruction35c(Opcode.INVOKE_STATIC,op.getRegisterCount(),op.getRegisterC(),op.getRegisterD(),op.getRegisterE(),op.getRegisterF(),op.getRegisterG(),
-            new ImmutableMethodReference(HOOK,call.getName(),call.getParameterTypes(),call.getReturnType()));
+          if(!contextual){
+            if(op.getRegisterCount()!=4||op.getRegisterC()!=0||op.getRegisterD()!=13||
+               op.getRegisterE()!=14||op.getRegisterF()!=8)throw new AssertionError("unexpected generation ABI");
+            // v10 already holds the preceding text for choose. No new registers.
+            List<CharSequence> params=new ArrayList<>(call.getParameterTypes());
+            params.add("Ljava/lang/String;");
+            MethodReference extended=new ImmutableMethodReference(HOOK,call.getName(),params,call.getReturnType());
+            if(!impl.contains(sig(extended)))throw new AssertionError(sig(extended));
+            ins=new ImmutableInstruction35c(Opcode.INVOKE_STATIC,5,0,13,14,8,10,extended);
+          }
         }
       }
       out.add(ins);

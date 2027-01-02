@@ -36,6 +36,16 @@ public class Probe72 {
    check("split",Boost270.context("アルバムから昔の","写真を取った"),0);
    check("split2",Boost270.context("机の上に","ある写真を取って"),0);
    check("split3",Boost270.context("映画を","観ましたよね"),1);
+   fixed("arrival","駅に付く","駅に着く");
+   fixed("polite","会社に付きました","会社に着きました");
+   fixed("polite2","本を呼んでいます","本を読んでいます");
+   fixed("topic","電気を着けたよ。","電気を付けたよ。");
+   fixed("punct","映画を見ましたか？","映画を観ましたか？");
+   fixed("storage","冷蔵庫に貼ってあるその写真を取って",null);
+   fixed("plate","車の登録番号を撮った",null);
+   fixed("call","タクシーを読んでください","タクシーを呼んでください");
+   fixed("read","雑誌を呼んだ","雑誌を読んだ");
+   fixed("light","電気を着けた","電気を付けた");
    for(String word:new String[]{"机から古い写真を取った","棚から古い写真を取った","机の上にある写真を取って","写真を取った","今から写真を取る","東京駅に付いた","昨日駅に付いた","映画を見たよね","薬が聞いてきた","薬を聞いた","友達を読んだ","地図を描いた","地図を書いた","映画を見ました","写真を撮った","東京駅に着いた"}){
       String raw=Shared263.read(word);
       System.out.print("MENU72 "+word+" "+raw);

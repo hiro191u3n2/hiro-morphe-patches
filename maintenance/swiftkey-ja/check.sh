@@ -26,11 +26,18 @@ wait "$d2j"
 head -c 800 convert.log
 javac --release 8 -cp before.jar -d classes $(find stubs -name '*.java')
 unzip -p base.mpp swiftkey/jp5.idx > vocab
-javac --release 8 -cp classes:before.jar -d classes "$base"/{Probe72,Audit,Trial,Bench}.java
-java -Xverify:none -cp classes:before.jar hiro.swiftkey.Audit require
-java -Xverify:none -cp classes:before.jar hiro.swiftkey.Probe72
-cd original/hiro/swiftkey
-sed -n '2600,3770p' Panel263.smali | grep -nE 'v10([^0-9]|$)|Boost270|\.method|move-result-object v14|move-object v14|:catch' | tail -92
-sed -n '3520,3560p' Panel263.smali
-sed -n '/^\.method .* fits(/,/^\.end method/p' Boost268.smali | grep -v '^$' | head -100
-grep '^\.method' 'PersonalChoices$Profile.smali'
+javac --release 8 -cp classes:before.jar -d classes "$base"/{Probe72,Audit,Trial,Bench,Swap72}.java
+sed -n '3482,3530p' original/hiro/swiftkey/Panel263.smali
+head -32 "$base"/control.tsv > bench.tsv
+python3 "$base"/cases269.py bench.tsv bench.keys bench.gold
+mkdir -p overlay
+javac --release 8 -cp classes:before.jar -d overlay "$base"/Boost270.java
+for v in before after;do
+ cp=classes:before.jar
+ if test "$v" = after;then cp=overlay:classes:before.jar;fi
+ echo "PHASE $v"
+ for cls in Probe72 Swap72; do java -Xverify:none -cp "$cp" hiro.swiftkey.$cls;done
+ java -Xverify:none -Xmx3g -cp "$cp" hiro.swiftkey.Bench "$v"
+done
+java -Xverify:none -cp overlay:classes:before.jar hiro.swiftkey.Audit require
+python3 "$base"/score269.py bench.gold before.0 after.0

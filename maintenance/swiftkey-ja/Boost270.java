@@ -184,9 +184,9 @@ final class Boost270 {
             return sounds[z]=Shared263.read(s);
         }
         String answer,extend;
-        Search(List<m40.b> menu,String raw,String top){
+        Search(List<m40.b> menu,String raw,String top,Budget limit){
             this.raw=raw;this.top=top;shown=menu;
-            clock=new Budget(shown,raw,false);
+            clock=limit;
             lead=read(top);
             String[] unique=new String[8];
             for(int i=1;i<Math.min(9,shown.size());i++){
@@ -282,7 +282,7 @@ final class Boost270 {
                                 &&prior.prob(rem)<10)continue;
                         int v=13+typed*4+prior.prob(rem)/4+Math.min(15,Boost269.tail(raw+rem,3))-k*3-rem.length();
                         if(typed==0&&ends(w,"ます","です","た","だ","る","い","て")&&ends(TAIL[j],"ね","よ","か"))v+=7;
-                        if(typed==0&&!ends(TAIL[j],"ね","よ","か","な","よう"))v-=9;
+
                         if(typed>1)suffix(rem,v-5);
                         if(v>best)offer(root+TAIL[j],raw+rem,v);
                     }
@@ -336,33 +336,65 @@ final class Boost270 {
         l40.c request=lead.subrequest();
         return request!=null&&f.raw.equals(request.k);
     }
+    // The same key sequence may arrive again after an edit or a session change.
+    static boolean intact(Flow263 f,List<m40.b> shown,m40.b head,l40.c request,
+                          String raw,String label,int size,long session){
+        return shown.size()==size&&raw.equals(f.raw)&&shown.get(1)==head&&
+            label!=null&&label.equals(head.getUserFacingText())&&head.subrequest()==request&&
+            raw.equals(request.k)&&!Thread.currentThread().isInterrupted()&&
+            (!PHONE||UsageBridge.sessionId()==session);
+    }
     static String alternative(Flow263 f,List<m40.b> shown,String top,int mode){
+        return alternative(f,shown,top,mode,"");
+    }
+    static String alternative(Flow263 f,List<m40.b> shown,String top,int mode,String ctx){
         marker()[2]=0;
         try{
             if(!current(f,shown)||top==null)return null;
             long session=PHONE?UsageBridge.sessionId():0;
-            String result=generate(f,shown,top,mode);
-            if(!current(f,shown)||(PHONE&&UsageBridge.sessionId()!=session)){marker()[2]=0;return null;}
+            int size=shown.size();
+            m40.b head=shown.get(1); l40.c request=head.subrequest();
+            String raw=f.raw,label=head.getUserFacingText();
+            if(request==null||!top.equals(label))return null;
+            String result=generate(f,shown,top,mode,ctx);
+            if(result==null)return null;
+            if(invalidExtension(top,result,ctx)||!intact(f,shown,head,request,raw,label,size,session)){
+                marker()[2]=0;return null;
+            }
             return result;
         }catch(RuntimeException invalidMenu){marker()[2]=0;return null;}
     }
-    static String generate(Flow263 f,List<m40.b> shown,String top,int mode){
+    // Only reject newly generated alternatives. Do not remove original choices.
+    static boolean invalidExtension(String top,String candidate,String ctx){
+        if(candidate.endsWith("たい")&&candidate.length()==top.length()+1&&candidate.startsWith(top)&&
+           ends(top,"ました","でした","った","着いた","書いた","描いた","聞いた","聴いた","効いた","歩いた","届いた","付いた"))return true;
+        if(top.endsWith("よね")&&candidate.length()>top.length()&&
+           candidate.startsWith("寝",top.length()-1)&&candidate.regionMatches(0,top,0,top.length()-1))return true;
+        int at=top.lastIndexOf("写真を取");
+        if(at>=0&&candidate.startsWith("写真を撮",at)&&candidate.regionMatches(0,top,0,at)){
+            String prior=top.substring(0,at);
+            if(ctx!=null&&!ctx.isEmpty()&&at<32)prior=ctx.substring(Math.max(0,ctx.length()-32))+prior;
+            if(retrieval(prior,prior.length()))return true;
+        }
+        return false;
+    }
+    static String generate(Flow263 f,List<m40.b> shown,String top,int mode,String ctx){
         if(!current(f,shown))return null;
         String old=Boost269.alternative(f,shown,top,mode);
         if(!current(f,shown))return null;
         if(!GENERATE||old!=null||mode!=2||shown.size()>=26||!Boost268.valid(f.raw)||!valid(top))return old;
         try{
             Budget limit=new Budget(shown,f.raw,false);
-            String rewrite=counterpart(top,true);
+            String rewrite=other(ctx,top,true);
             if(valid(rewrite)&&!Extend266.present(shown,rewrite)&&Menu262.accept(f.raw,rewrite)){
-                String a=contextualReading(top),b=contextualReading(rewrite);
+                String a=contextualReading(ctx,top),b=contextualReading(ctx,rewrite);
                 if(a!=null&&a.equals(b)&&Boost268.distance(f.raw,a)<=9&&!limit.done())return mark(f,shown,rewrite);
             }
             // A typed, complete auxiliary verb needs no speculative terminal.
             if(ends(f.raw,"teru","teiru","kureru","rareru","morau","nakatta","mashita","masen","deshita")
                     &&completed(top))return null;
             if(limit.done())return null;
-            return mark(f,shown,new Search(shown,f.raw,top).search());
+            return mark(f,shown,new Search(shown,f.raw,top,limit).search());
         }
         catch(RuntimeException unavailable){return old;}
     }
@@ -370,16 +402,16 @@ final class Boost270 {
     static final String[][] SENSE={
         {"映画|舞台|試合|動画|ドラマ|番組|アニメ|映像","観","見"},
         {"時計|様子|天気|画面|写真|資料|地図|景色","見","観"},
-        {"駅|空港|家|会社|目的地|会場|ホテル|自宅|学校","着い","付い"},
+        {"駅|空港|家|会社|目的地|会場|ホテル|自宅|学校|実家|職場|病院|現地|バス停|お店","着","付"},
         {"電気|明かり|印|名前|記号|電源","付け","着け"},
-        {"音楽|曲|アルバム|ラジオ|歌声|演奏","聴","聞"},
+        {"音楽|曲|楽曲|新曲|名曲|アルバム|ラジオ|歌声|演奏","聴","聞"},
         {"話|理由|道|事情|意見|予定|説明","聞","聴"},
         {"写真|動画|映像|風景","撮","取"},
         {"予約|休み|時間|番号|連絡|資格|許可","取","撮"},
-        {"本|絵本|脚本|文庫本|単行本|参考書|教科書|小説|辞書|手紙|文章|記事|新聞|漫画","読","呼"},
-        {"友達|家族|先生|救急車|同僚|先輩|後輩|医師|医者|店員|警察|駅員|係員|警備員|担当者|看護師|運転手|職員|上司|部下","呼","読"},
+        {"本|絵本|脚本|文庫本|単行本|参考書|教科書|小説|雑誌|メール|説明書|論文|新刊|辞書|手紙|文章|記事|新聞|漫画","読","呼"},
+        {"友達|友人|家族|先生|タクシー|社長|部長|課長|子供|子ども|救急車|同僚|先輩|後輩|医師|医者|店員|警察|駅員|係員|警備員|担当者|看護師|運転手|職員|上司|部下","呼","読"},
         {"薬|頭痛|眠気|冷房|暖房|効果","効","聞"},
-        {"橋|道路|横断歩道|交差点|川","渡","亘"},
+        {"橋|歩道橋|道路|横断歩道|交差点|川","渡","亘"},
         {"ピアノ|ギター|楽器|ベース|バイオリン","弾","引"},
         {"地図|図形|絵|イラスト|漫画|似顔絵","描","書"},
         {"文章|手紙|書類|漢字|名前|日記","書","描"}
@@ -389,22 +421,24 @@ final class Boost270 {
     static final String[] CASES={"を","を","に","を","を","を","を","を","を","を","が","を","を","を","を"};
     static final String[][] OBJECTS=new String[SENSE.length][];
     static final String[][] VERBS={
-        {"る","た","て","たら","たい","よう","ない","なかった","ます","ました","ません","ましょう","ています","ている","てた","てる","てください","てみた","に行く","に行った","に行こう","に行きます","に行かない","にいく","にいこう","に行きたい","に行って","に来た","に来て","に来る"},
-        {"た","て","たら","ています","ている","てた","てる","てください"},
-        {"く","いた","いて","きます","きました","きたい","こう","かない","かなかった","きません","いている","いてる","いてください"},
-        {"る","った","って","ります","りました","りたい","ろう","らない","らなかった","りません","っている","ってる","ってください"},
-        {"んだ","んで","んだら","んでる","んでた","んでいる","んでください"}
+        {"る","た","て","ていた","ていました","たら","たい","よう","ない","なかった","ます","ました","ません","ましょう","ています","ている","てた","てる","てください","てみた","に行く","に行った","に行こう","に行きます","に行かない","にいく","にいこう","に行きたい","に行って","に来た","に来て","に来る"},
+        {"いた","いて","いたら","いています","いている","いてた","いてる","いてください","く","きます","きました","きたい","かない","かなかった","きません","こう","いていた","いていました","いたばかり"},
+        {"く","いた","いて","いています","いていました","いてきた","いてきました","いていた","きます","きました","きたい","こう","かない","かなかった","きません","いている","いてる","いてください"},
+        {"る","った","って","っています","っていました","っていた","ります","りました","りたい","ろう","らない","らなかった","りません","っている","ってる","ってください"},
+        {"んだ","んで","んでいます","んでいました","んでいた","んだら","んでる","んでた","んでいる","んでください"}
     };
     static final int[] KIND={0,0,1,0,2,2,3,3,4,4,2,3,2,2,2};
     static {
         for(int i=0;i<SENSE.length;i++)OBJECTS[i]=SENSE[i][0].split("\\|");
     }
     static boolean inflected(String w,int pos,int kind){
-        int n=w.length()-pos;
+        int end=w.length();
+        if(end>pos&&"。！？!?".indexOf(w.charAt(end-1))>=0)end--;
         for(String form:VERBS[kind]){
-            int extra=n-form.length();
-            if(extra<0||extra>1||!w.startsWith(form,pos))continue;
-            if(extra==0||"よねなか。！？".indexOf(w.charAt(w.length()-1))>=0)return true;
+            int extra=end-pos-form.length();
+            if(extra<0||extra>2||!w.startsWith(form,pos))continue;
+            if(extra==0||extra==1&&"よねなか".indexOf(w.charAt(end-1))>=0)return true;
+            if(extra==2&&(w.startsWith("よね",end-2)||w.startsWith("かな",end-2)))return true;
         }
         return false;
     }
@@ -415,13 +449,14 @@ final class Boost270 {
             String[] group=SENSE[i];
             int pos=Math.max(s.lastIndexOf(group[1]),s.lastIndexOf(group[2]));
             if(pos<0)continue;
+            if(!inflected(s,pos+group[1].length(),KIND[i]))continue;
             String before=pos==0?ctx:s;
             int end=pos==0?(ctx==null?0:ctx.length()):pos;
-            if(pos>0&&pos<16&&ctx!=null&&!ctx.isEmpty()){
-                before=ctx.substring(Math.max(0,ctx.length()-16))+s.substring(0,pos);
+            if(pos>0&&pos<32&&ctx!=null&&!ctx.isEmpty()){
+                before=ctx.substring(Math.max(0,ctx.length()-32))+s.substring(0,pos);
                 end=before.length();
             }
-            if(end<2||!inflected(s,pos+group[1].length(),KIND[i]))continue;
+            if(end<2)continue;
             // Common two-kanji surnames ending in 本 are people, not books.
             if(i==9&&end>=3&&before.charAt(end-1)=='を'&&before.charAt(end-2)=='本'&&
                "山松橋坂岡宮藤杉塚竹岩森岸谷池河浜平榎柿".indexOf(before.charAt(end-3))>=0&&
@@ -431,8 +466,9 @@ final class Boost270 {
                 if(i==10&&("頭痛".equals(word)||"眠気".equals(word))){
                     if(particle!='に')continue;
                 }else if(CASES[i].indexOf(particle)<0)continue;
-                if(i==6&&before.startsWith(word,end-1-word.length())&&retrieval(before,end-1-word.length()))continue;
-                if(objectAt(before,end-1,word))return s.startsWith(group[1],pos)?i+1:-i-1;
+                if(!objectAt(before,end-1,word))continue;
+                if(i==6&&retrieval(before,end-1-word.length()))return 0;
+                return s.startsWith(group[1],pos)?i+1:-i-1;
             }
         }
         return 0;
@@ -440,8 +476,23 @@ final class Boost270 {
     // A physical source suggests retrieval. Temporal から (今から, これから)
     // does not carry that meaning.
     static final String[] STORAGE={"机","棚","箱","袋","封筒","引き出し","引出し","財布","アルバム","バッグ","かばん","鞄","ポケット","冷蔵庫","ケース","ファイル","テーブル","床","本棚","ロッカー","カバン","ソファ","壁","引出"};
-    static final String[] PLACE={"から","の上の","の中の","の中から","の上から","にある","に置いた"};
+    static final String[] PLACE={"から","の上の","の中の","の中から","の上から","にある","に置いた",
+        "の中にある","の上にある","に置いてある","に飾ってある","に貼ってある","に入っている","の中に入っていた",
+        "に入っていた","に入れた","にしまった","の上に置いた","の上に置いてある","に挟んだ","に入れてある"};
+    static final String[] MODIFIER={"この","その","あの","古い","新しい","小さい","大きい","小さな","大きな","白黒の","昔の",
+        "前の","昨日の","一枚の","二枚の","家族の","子供の","子どもの","記念の","旅行の","思い出の","大切な","大事な","お気に入りの"};
+    static int trimModifier(String s,int end){
+        for(String m:MODIFIER)if(s.startsWith(m,end-m.length()))return end-m.length();
+        return end;
+    }
     static boolean retrieval(String s,int end){
+        // Skip at most three noun modifiers. Never jump a verb or sentence break.
+        for(int i=0;i<3&&end>0;i++){
+            int previous=trimModifier(s,end);
+            if(previous==end)break;
+            end=previous;
+        }
+        if(end<3)return false;
         for(String rel:PLACE){
             int p=end-rel.length();
             if(p<=0||!s.startsWith(rel,p))continue;
@@ -452,6 +503,8 @@ final class Boost270 {
     static boolean objectAt(String s,int end,String word){
         int start=end-word.length();
         if(start<0||!s.startsWith(word,start))return false;
+        if(word.equals("駅"))return true;
+        if(word.equals("番号")&&start>0&&Boost268.kanji(s.charAt(start-1))&&!s.startsWith("整理",start-2))return false;
         // A standalone noun must not match the last character of a surname.
         if(start==0||word.length()!=1||!Boost268.kanji(s.charAt(start-1)))return true;
         if(word.equals("本"))return "絵台脚古".indexOf(s.charAt(start-1))>=0;
@@ -478,11 +531,11 @@ final class Boost270 {
         String result=w.substring(0,pos)+to+w.substring(pos+from.length());
         return match(ctx,result)==-id?result:null;
     }
-    static String contextualReading(String w){
+    static String contextualReading(String ctx,String w){
         String r=Shared263.read(w);
         if(r!=null)return r;
-        String a=counterpart(w,true);
-        if(a==null)a=counterpart(w,false);
+        String a=other(ctx,w,true);
+        if(a==null)a=other(ctx,w,false);
         return a==null?null:Shared263.read(a);
     }
     static boolean pair(String a,String b){
@@ -583,8 +636,12 @@ final class Boost270 {
         try{
             if(orig==null||top==null||!current(f,shown))return 0;
             long session=PHONE?UsageBridge.sessionId():0;
+            int size=shown.size();
+            m40.b head=shown.get(1); l40.c request=head.subrequest();
+            String raw=f.raw,label=head.getUserFacingText();
+            if(request==null||!top.equals(label))return 0;
             int result=rank(f,orig,shown,top,ctx);
-            return current(f,shown)&&(!PHONE||UsageBridge.sessionId()==session)?result:0;
+            return result!=0&&intact(f,shown,head,request,raw,label,size,session)?result:0;
         }catch(RuntimeException invalidMenu){return 0;}
         finally{marker()[2]=0;}
     }
@@ -602,11 +659,12 @@ final class Boost270 {
     static int decide(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx,int old){
         int base=old>0?old:1;
         String raw=f.raw,lead=text(shown,base);
-        if(!valid(lead)||!Boost268.fits(shown.get(base),raw,lead))return old;
+        m40.b originalLead=shown.get(base);
+        if(!valid(lead)||!Boost268.fits(originalLead,raw,lead))return old;
         String lexical=Lexical266.repair(raw,top);
-        if(lexical!=null&&!lexical.equals(counterpart(lead,true)))return old;
+        if(lexical!=null&&!lexical.equals(other(ctx,lead,true)))return old;
         Budget clock=new Budget(shown,raw,false);
-        String r=contextualReading(lead);
+        String r=contextualReading(ctx,lead);
         if(r==null||r.length()<5)return old;
         Prior p=new Prior(raw);
         int before=score(features(p,lead,r,base,base));
@@ -628,7 +686,7 @@ final class Boost270 {
             if(i==base)continue;
             if((i&3)==0&&clock.done())return old;
             m40.b b=shown.get(i);
-            String w=text(shown,i);
+            String w=b==null?null:b.getUserFacingText();
             if(!valid(w)||w.equals(lead)||!Boost268.fits(b,raw,w)||!Menu262.accept(raw,w)||Decoder219.timeOrCount(w))continue;
             int loc=Extend266.find(f,w);
             if(loc>=0&&f.pos[loc]>0&&(f.pos[loc]>=orig.size()||orig.get(f.pos[loc])!=b))continue;
@@ -684,7 +742,7 @@ final class Boost270 {
         if(Boost269.protectedByUser(raw,ctx,lead,expected))return old;
         if(clock.done())return old;
         // A recycled menu slot can keep its index while its content changes.
-        if(!unchanged(shown,slot,chosen,expected,raw)||!lead.equals(text(shown,base)))return 0;
+        if(!unchanged(shown,slot,chosen,expected,raw)||!unchanged(shown,base,originalLead,lead,raw))return 0;
         if(canLead&&(strong||max>=Boost270Weights.CUT&&max-other>=70))
             return slot==1?0:slot;
         if(old==0&&slot>3&&max>=-240&&!raw.equals(Shared263.read(text(shown,3))))return -slot;
