@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: swiftkey-ja-runtime-${{ github.ref }}
+  group: swiftkey-ja-dev-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   verify:
