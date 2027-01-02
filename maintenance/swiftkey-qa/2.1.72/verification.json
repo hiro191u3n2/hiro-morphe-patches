@@ -1,0 +1,172 @@
+{
+  "base": "2.1.71",
+  "version": "2.1.72",
+  "package": "com.touchtype.swiftkey.beta",
+  "target": "9.13.16.4",
+  "candidate": "ee35715a77eebc05ff029061e230c08190584a76",
+  "improvements": {
+    "base_rev": "01f35e8bbc6d1a4769d3e0d98e7e3ccffe902d66202b827279b83bb82b40df44",
+    "rev": "5b8c269e69453fdcc2b09e8044a00c95a653f58a78a7d21716da0f082b54a57f",
+    "performance": {
+      "result": "improved",
+      "before": "117957 bytes/input",
+      "after": "115878 bytes/input; latency varied between JVM configurations",
+      "log": "timing.txt"
+    },
+    "quality": {
+      "result": "improved",
+      "before": "5148 top-1 / 8990",
+      "after": "5149 top-1 / 8990, no top-1 losses",
+      "log": "host.txt"
+    }
+  },
+  "mpp_sha256": "67e00812d7811f1d71e9190f2ce706c4192be14ab0edab20d10ffabddfb29ee6",
+  "dex_sha256": "5b8c269e69453fdcc2b09e8044a00c95a653f58a78a7d21716da0f082b54a57f",
+  "size": 554931858,
+  "scope": "standalone MPP extension and host fixtures",
+  "limits": [
+    "Galaxy S26 Ultra and physical keyboard touch interaction untested",
+    "No private APK installation, power or persistence measurements",
+    "Synthetic menu ranking does not measure user accuracy",
+    "Ambiguous readings may limit promotion"
+  ],
+  "trials": {
+    "random": {
+      "generator": "Stress.java",
+      "seeds": [
+        217201,
+        217202,
+        217203,
+        217204
+      ],
+      "trials": 8192,
+      "distinct": 7807,
+      "valid": 4379,
+      "log": "host.txt"
+    },
+    "mutants": {
+      "detected": [
+        "switch",
+        "compound",
+        "cancel-rewrite",
+        "stale-rewrite",
+        "slot",
+        "head",
+        "split-photo",
+        "place",
+        "instrument"
+      ],
+      "missed": 0,
+      "log": "host.txt"
+    }
+  },
+  "history": [
+    {
+      "rev": "d6d25c4bb9a070634cededc34240ead1921ede5f9abbfaea7fd427e778959876",
+      "result": "fail",
+      "failed": 21,
+      "checked": 62,
+      "log": "before.txt"
+    },
+    {
+      "phase": "normal",
+      "rev": "06c15ef4d7efc1549528807e8ac84cd12ec1fe7b184ff0d1727c9f90dec5d7d7",
+      "result": "fail",
+      "reviewer_id": "7422a758c92bb21b6284169bf1389fa998ecab700ca9153d729720141432d59b",
+      "passed_checks": 63,
+      "subsequent_findings": [
+        "storage predicates",
+        "instrument suffix"
+      ],
+      "log": "before.txt"
+    }
+  ],
+  "rounds": [
+    {
+      "phase": "normal",
+      "rev": "5b8c269e69453fdcc2b09e8044a00c95a653f58a78a7d21716da0f082b54a57f",
+      "reviewer_id": "3c8b1d9a15cc3cfc76dd861efaf777ded05b1c5426fb68b920eb2d7ae36654bb",
+      "evidence": "normal.txt",
+      "github_run": 53272744879,
+      "challenge": {
+        "assumption": "再表示後に同音表記の順位が変わる",
+        "basis": "同じ条件で誤った変化がないこと",
+        "probe": "別入力を挟み6組の候補順を比較",
+        "finding": "全6組の順序が一致。描いたの補助読みは別試験で確認"
+      },
+      "passed": 17,
+      "failed": 0,
+      "mode": "host",
+      "result": "pass"
+    },
+    {
+      "phase": "fault",
+      "rev": "5b8c269e69453fdcc2b09e8044a00c95a653f58a78a7d21716da0f082b54a57f",
+      "reviewer_id": "8773055e5ac128f1e6cd4a04ecf652a68cbdf52fc3b1c883897a0e4c24531777",
+      "evidence": "fault.txt",
+      "github_run": 53273053978,
+      "challenge": {
+        "assumption": "拒否した改行が遅延タイマーで繰り返される",
+        "basis": "別の欄やタップに副作用を残さない",
+        "probe": "拒否、再通知、取消、欄変更、短押し",
+        "finding": "拒否時は1回だけ試行し、復帰後の操作のみ反映"
+      },
+      "passed": 18,
+      "failed": 0,
+      "mode": "host",
+      "result": "pass"
+    },
+    {
+      "phase": "stress",
+      "rev": "5b8c269e69453fdcc2b09e8044a00c95a653f58a78a7d21716da0f082b54a57f",
+      "reviewer_id": "f9c46f9f4c50479ecec887b25336b96f86023a40f45dbaa6f8fafc87ded75f6a",
+      "evidence": "stress.txt",
+      "github_run": 53273228004,
+      "challenge": {
+        "assumption": "候補の元の順序と並行操作で結果が変わる",
+        "basis": "同じ入力への結果が安定する",
+        "probe": "順序を逆にした写真と資格を4スレッドで256回照合",
+        "finding": "各直列結果と同一、12タップ後の改行は1回"
+      },
+      "passed": 20,
+      "failed": 0,
+      "mode": "host",
+      "result": "pass"
+    },
+    {
+      "phase": "fresh",
+      "rev": "5b8c269e69453fdcc2b09e8044a00c95a653f58a78a7d21716da0f082b54a57f",
+      "reviewer_id": "b72534f0d0c0e81479820d6172a2a68581faa952befe77437950b70aa7213aa7",
+      "evidence": "fresh.txt",
+      "github_run": 53273468659,
+      "challenge": {
+        "assumption": "文頭を確定すると助詞の違いを見落とす",
+        "basis": "根拠のない文脈で同音語を切り替えない",
+        "probe": "薬がと薬を、駅にと駅をの分割文脈、欄の変更、499msと500ms",
+        "finding": "4組で正負が分離し、助詞違い2組と定義外1組で判定を保留"
+      },
+      "passed": 24,
+      "failed": 0,
+      "mode": "host",
+      "result": "pass"
+    }
+  ],
+  "art": {
+    "emulator": [
+      35,
+      37
+    ],
+    "assertions_per_run": 519,
+    "log": "art.txt"
+  },
+  "records": {
+    "host.txt": "4f74501ba4f9dcbc1b05106765083ac630f0d8308cc2e4bcc6a9a72b3ee99bfd",
+    "before.txt": "9a1cc18beb6c58db8a5243d155a4b080022fd408b3a62da05d0daf1f89f7208f",
+    "timing.txt": "4e0f12f4c296799baf6602de0616bbb032561333b52891d03cff200807de47a3",
+    "art.txt": "379902ba40ef1f8efaee846dd950e6dc4dd0f80f7ab17b10f462e52fcd614975",
+    "normal.txt": "0c1f284d6fb08c8cee951845bd86cf240c467366ebe85d437ed3094b7422e641",
+    "fault.txt": "98855018d2d209810039c018dd20664c344865d504127bd476311212f7947323",
+    "stress.txt": "d793cc0a65a5215d0709837b42e11e5599de77bbe49f47756479231de445a87a",
+    "fresh.txt": "cf51d27df45b7c74329724b0c774d7bf7f16627d54c4995d7c2e5e61cb9c27a7"
+  }
+}

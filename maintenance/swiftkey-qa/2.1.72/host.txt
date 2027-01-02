@@ -1,0 +1,184 @@
+DEX classes=816 routes=[alternative, choose]
+UNCHANGED 813 classes including model and personal store. Panel263 only supplies existing v10 to alternative.
+5b8c269e69453fdcc2b09e8044a00c95a653f58a78a7d21716da0f082b54a57f  result.dex
+LATE72 total=261 failures=0
+ROUND A checks=63 failed=0
+A probe 机に置いてあった写真を取って = 0 -> null
+A probe 机に置いておいた写真を取って = 0 -> null
+A probe 引き出しにしまっておいた写真を取って = 0 -> null
+A probe 壁に貼ってある写真を取る = 0 -> null
+A probe 壁に貼っている写真を取る = 0 -> null
+A probe データベースを引いた = 0 -> null
+A probe ベースを引いた = -1 -> ベースを弾いた
+A probe 目薬が聞いた = -1 -> 目薬が効いた
+A probe 映画を見たかった = -1 -> 映画を観たかった
+PASS cancellation, contextual collisions, trie, model, unicode bigrams=4375
+CHECK station PASS expected=駅に着いた got=駅に着いた
+CHECK switch PASS expected=電気を付けた got=電気を付けた
+CHECK station-stem PASS expected=空港に着いています got=空港に着いています
+CHECK film PASS expected=映画を観た got=映画を観た
+CHECK clock PASS expected=時計を見る got=時計を見る
+CHECK compound PASS expected=null got=null
+CHECK subject PASS expected=null got=null
+CHECK scope PASS expected=null got=null
+CHECK position PASS expected=null got=null
+CHECK schedule PASS expected=null got=null
+CHECK kana PASS expected=null got=null
+CHECK nouns PASS expected=null got=null
+CHECK verb PASS expected=0 got=0
+CHECK verbsuffix PASS expected=1 got=1
+CHECK reverse PASS expected=駅に付いた got=駅に付いた
+CHECK surname PASS expected=null got=null
+CHECK surname2 PASS expected=null got=null
+CHECK call PASS expected=松本を呼んだ got=松本を呼んだ
+CHECK staff PASS expected=店員を呼んで got=店員を呼んで
+CHECK move PASS expected=舞台を観に行きたい got=舞台を観に行きたい
+CHECK unrelated PASS expected=null got=null
+CHECK camera PASS expected=null got=null
+CHECK album PASS expected=null got=null
+CHECK photo PASS expected=記念の写真を撮った got=記念の写真を撮った
+CHECK now PASS expected=今から写真を撮ります got=今から写真を撮ります
+CHECK soon PASS expected=これから写真を撮る got=これから写真を撮る
+CHECK shelf PASS expected=null got=null
+CHECK print PASS expected=null got=null
+CHECK book PASS expected=文庫本を読んだ got=文庫本を読んだ
+CHECK split-source PASS expected=0 got=0
+CHECK long-source PASS expected=0 got=0
+CHECK split-time PASS expected=1 got=1
+CHECK country PASS expected=null got=null
+CHECK childbook PASS expected=絵本を読んだ got=絵本を読んだ
+CHECK headache PASS expected=頭痛に効く got=頭痛に効く
+CHECK headache-negative PASS expected=null got=null
+CHECK ambiguous PASS expected=null got=null
+CHECK split-name PASS expected=1 got=1
+CHECK split-name2 PASS expected=1 got=1
+CHECK split-positive PASS expected=1 got=1
+CHECK cancel-rewrite PASS expected=null got=null
+CHECK stale-rewrite PASS expected=null got=null
+CHECK dead-offer PASS expected=null got=null
+CHECK dead-rank PASS expected=0 got=0
+CHECK current-winner PASS expected=true got=true
+CHECK changed-winner PASS expected=false got=false
+CHECK recycled-winner PASS expected=false got=false
+CHECK removed-winner PASS expected=false got=false
+CHECK shortened-menu PASS expected=false got=false
+AUDIT defects 0
+JVM PASS checks=518
+READ konnichiha こんいちは null =>  今日は この日は 小道は こんにちは こんにち葉 今日が この道は こんにちが
+READ konnnichiha こんにちは null =>  今日は こんな日は こんにち葉 この日は こんにち払う 今日が こんなに落ち葉 こんにちが
+READ onna おんあ null => 
+READ onnna おんな null => 
+READ shinbun しんぶん null => 
+READ shimbun null null => 
+READ nihongo にほんご null => 
+READ konnya こんや null => 
+READ honnwoyonda ほんをよんだ null =>  本を読んだ 絵本を読んだ 本番を読んだ 本を呼んだ 本音を読んだ 骨を読んだ 絵本を呼んだ 本音を呼んだ
+READ yamamotowoyonda やまもとをよんだ null =>  山本を呼んだ 山道を読んだ 山本を読んだ 山の音を読んだ 山もとを読んだ 山盛りを呼んだ 山盛りを読んだ 山道を呼んだ
+READ konnichihasekai こんいちはせかい null =>  今日は狭い 今日は正解 今日は生態 こんにちは正解 今日は生会 こんにちは狭い 今日はでかい 今日は世界
+READ konbanha こんばんは null =>  今晩は こんなには この板は こんなの葉 この番は 今晩葉 こんなのは この番茶
+READ ge-muwosuru げーむをする null => 
+P72 desk PASS expected=null got=null
+P72 shelf PASS expected=null got=null
+P72 album PASS expected=null got=null
+P72 ontop PASS expected=null got=null
+P72 source PASS expected=null got=null
+P72 box PASS expected=null got=null
+P72 time PASS expected=今から写真を撮った got=今から写真を撮った
+P72 landscape PASS expected=展望台から風景を撮った got=展望台から風景を撮った
+P72 restart PASS expected=机から離れて写真を撮った got=机から離れて写真を撮った
+P72 suffix PASS expected=東京駅に着いた got=東京駅に着いた
+P72 station PASS expected=昨日駅に着いた got=昨日駅に着いた
+P72 destination PASS expected=null got=null
+P72 film PASS expected=映画を観たよね got=映画を観たよね
+P72 notfilm PASS expected=null got=null
+P72 drug PASS expected=薬が効いてきた got=薬が効いてきた
+P72 easily PASS expected=見やすい映画を観に行こう got=見やすい映画を観に行こう
+P72 reading PASS expected=先生を呼んだ got=先生を呼んだ
+P72 repeat PASS expected=先生を呼んでください got=先生を呼んでください
+P72 ng PASS expected=null got=null
+P72 voice PASS expected=本を読んでいる got=本を読んでいる
+P72 negative PASS expected=null got=null
+P72 split PASS expected=0 got=0
+P72 split2 PASS expected=0 got=0
+P72 split3 PASS expected=1 got=1
+P72 arrival PASS expected=駅に着く got=駅に着く
+P72 polite PASS expected=会社に着きました got=会社に着きました
+P72 polite2 PASS expected=本を読んでいます got=本を読んでいます
+P72 topic PASS expected=電気を付けたよ。 got=電気を付けたよ。
+P72 punct PASS expected=映画を観ましたか？ got=映画を観ましたか？
+P72 storage PASS expected=null got=null
+P72 plate PASS expected=null got=null
+P72 call PASS expected=タクシーを呼んでください got=タクシーを呼んでください
+P72 read PASS expected=雑誌を読んだ got=雑誌を読んだ
+P72 light PASS expected=電気を付けた got=電気を付けた
+TOTAL72 34 failed=0
+SWAP72 0 PASS offer=映画を観た
+SWAP72 1 PASS offer=null
+SWAP72 2 PASS offer=null
+SWAP72 3 PASS offer=null
+WINNER72 0 PASS id=2
+WINNER72 1 PASS id=0
+WINNER72 2 PASS id=0
+WINNER72 3 PASS id=0
+FALLBACK72 2 0 PASS id=2
+FALLBACK72 2 1 PASS id=0
+FALLBACK72 2 2 PASS id=0
+FALLBACK72 2 3 PASS id=0
+FALLBACK72 -4 0 PASS id=-4
+FALLBACK72 -4 1 PASS id=0
+FALLBACK72 -4 2 PASS id=0
+FALLBACK72 -4 3 PASS id=0
+MATRIX72 source=4860 split=73980 capture=72
+CTX72 [棚から古い] 写真を取った => 写真を取ったよ
+CTX72 [アルバムから昔の] 写真を取った => 写真を取ったよ
+CTX72 [机の上にある] 写真を取った => 写真を取ったよ
+CTX72 [今から] 写真を取った => 写真を撮った
+PASS boundaries72=79616
+STRESS seed=217201 generated=2048 distinct=1989 valid=1110 fourThreadMenus=512 context=26
+STRESS seed=217202 generated=2048 distinct=1968 valid=1090 fourThreadMenus=512 context=26
+STRESS seed=217203 generated=2048 distinct=1964 valid=1085 fourThreadMenus=512 context=26
+STRESS seed=217204 generated=2048 distinct=1966 valid=1094 fourThreadMenus=512 context=26
+TOTAL DISTINCT 7807 VALID 4379
+PASS space=24
+{"base": "2.1.71", "base_sha256": "01f35e8bbc6d1a4769d3e0d98e7e3ccffe902d66202b827279b83bb82b40df44", "changed": {"META-INF/MANIFEST.MF": "6c96efd88e82597c0e2c91a92d4c8e98c1a069fbf2bbc017aebc27db622a2690", "extensions/swiftkey_japanese.mpe": "5b8c269e69453fdcc2b09e8044a00c95a653f58a78a7d21716da0f082b54a57f"}, "delta_bytes": 33712855, "delta_sha256": "09bd5a7224066b8beb87dc37d50f35e18c5b33eb7d83bb909703398714f95e92", "entries_checked": 66, "replay_verified": true, "sha256": "67e00812d7811f1d71e9190f2ce706c4192be14ab0edab20d10ffabddfb29ee6", "upload_bytes": 554931858, "version": "2.1.72"}
+PASS Privacy fixtures assertions=13 off=6
+PASS manifest fixtures=10
+PASS JapaneseStart scenarios=44 assertions=70
+CHECK switch FAIL expected=電気を付けた got=null
+KILLED switch
+CHECK compound FAIL expected=null got=映画を観直した
+KILLED compound
+CHECK cancel-rewrite FAIL expected=null got=映画を観た
+KILLED cancel-rewrite
+CHECK stale-rewrite FAIL expected=null got=映画を観た
+KILLED stale-rewrite
+LATE72 FAIL fallback1 got=-4 expected=0
+LATE72 FAIL fallback2 got=-4 expected=0
+LATE72 FAIL fallback3 got=-4 expected=0
+KILLED slot
+LATE72 FAIL validate1 got=true expected=false
+LATE72 FAIL validate2 got=true expected=false
+LATE72 FAIL validate3 got=true expected=false
+KILLED head
+LATE72 FAIL prefix:箱から古い/1 got=false expected=true
+LATE72 FAIL prefix:箱から古い/2 got=false expected=true
+LATE72 FAIL prefix:箱から古い/3 got=false expected=true
+KILLED split-photo
+LATE72 FAIL location:机の上にあった got=机の上にあった写真を撮った expected=null
+KILLED place
+LATE72 FAIL compound:データベース got=データベースを弾いた expected=null
+LATE72 FAIL compound-split:データベース/0 got=-1 expected=0
+LATE72 FAIL compound-split:データベース/1 got=-1 expected=0
+KILLED instrument
+PASS source vs packaged 320 menus
+GUARD condition, n, old, new, losses [('0', 20, 17, 17, 0), ('1', 20, 15, 15, 0), ('2', 20, 0, 0, 0), ('3', 20, 0, 0, 0), ('4', 20, 0, 0, 0), ('5', 20, 0, 0, 0), ('stop', 20, 17, 17, 0), ('omission', 20, 16, 16, 0)]
+GATE dev {'inputs': 1540, 'changed': 3, 'before1': 895, 'after1': 895, 'newmiss1': 0, 'before3': 1034, 'after3': 1034, 'newmiss3': 0, 'before999': 1168, 'after999': 1168, 'newmiss999': 0}
+GATE blind {'inputs': 1200, 'changed': 5, 'before1': 645, 'after1': 645, 'newmiss1': 0, 'before3': 805, 'after3': 805, 'newmiss3': 0, 'before999': 920, 'after999': 920, 'newmiss999': 0}
+GATE confirm {'inputs': 1200, 'changed': 4, 'before1': 635, 'after1': 635, 'newmiss1': 0, 'before3': 767, 'after3': 767, 'newmiss3': 0, 'before999': 888, 'after999': 888, 'newmiss999': 0}
+GATE previous {'inputs': 4400, 'changed': 14, 'before1': 2550, 'after1': 2551, 'newmiss1': 0, 'before3': 3012, 'after3': 3013, 'newmiss3': 0, 'before999': 3415, 'after999': 3415, 'newmiss999': 0}
+GATE extra71 {'inputs': 650, 'changed': 5, 'before1': 423, 'after1': 423, 'newmiss1': 0, 'before3': 475, 'after3': 475, 'newmiss3': 0, 'before999': 524, 'after999': 524, 'newmiss999': 0}
+GATE guard {'inputs': 160, 'changed': 3, 'before1': 65, 'after1': 65, 'newmiss1': 0, 'before3': 80, 'after3': 80, 'newmiss3': 0, 'before999': 100, 'after999': 100, 'newmiss999': 0}
+PAIRED {'inputs': 8990, 'changed': 31, 'before1': 5148, 'after1': 5149, 'newmiss1': 0, 'before3': 6093, 'after3': 6094, 'newmiss3': 0, 'before999': 6915, 'after999': 6915, 'newmiss999': 0}
+Verified 23 packages, 105 installed versions, 30030 badge checks
+Verified SwiftKey catalog, previous releases, skipped updates and same-version controls
+Verified only Hiro_SwiftKey_Patches_v2.1.72.mpp 554931858 67e00812d7811f1d71e9190f2ce706c4192be14ab0edab20d10ffabddfb29ee6

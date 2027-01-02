@@ -1,0 +1,39 @@
+5b8c269e69453fdcc2b09e8044a00c95a653f58a78a7d21716da0f082b54a57f  result.dex
+Fctx [写真を, 撮った, 取った] 1,-1
+Fctx [予約を, 取った, 撮った] 1,-1
+Fctx [先生に, 会いました, 合いました] 0,0
+Fctx [サイズが, 合いました, 会いました] 0,0
+Fctx [, 会いました, 合いました] 0,0
+Fsplit 薬が|[kikimashita, 聞きました, 効きました] => null / [kikimashita, 聞きました, 効きました] ctx=-1,1
+Fsplit 事情を|[kikimashita, 聴きました, 聞きました] => null / [kikimashita, 聴きました, 聞きました] ctx=-1,1
+Fsplit 音楽を|[kikimashita, 聞きました, 聴きました] => null / [kikimashita, 聞きました, 聴きました] ctx=-1,1
+Fsplit 駅に|[tsukimashita, 付きました, 着きました] => null / [tsukimashita, 付きました, 着きました] ctx=-1,1
+Fsplit 薬を|[kikimashita, 聞きました, 効きました] => null / [kikimashita, 聞きました, 効きました] ctx=0,0
+Fsplit 駅を|[tsukimashita, 付きました, 着きました] => null / [tsukimashita, 付きました, 着きました] ctx=0,0
+Fsplit 先生に|[aimashita, 合いました, 会いました] => null / [aimashita, 合いました, 会いました] ctx=0,0
+Frank shashinwototta [shashinwototta, 写真を撮った, 写真を取った, 写真を取ったよ, 写真を撮ったよ]
+Frank yoyakuwototta [yoyakuwototta, 予約を取った, 予約を撮った, 予約を撮ったよ, 予約を取ったよ]
+Frank senseiniaimashita [senseiniaimashita, 先生に会いました, 先生に合いました]
+Frank saizugaaimashita [saizugaaimashita, サイズが合いました, サイズが会いました]
+Frank aimashita [aimashita, 合いました, 会いました]
+Ftwice [shashinwototta, 写真を取った] / [shashinwototta, 写真を取った]
+Fstale [aimashita, 会いました] / [aimashita, 会いました]
+Fspace [東京 駅] => [東京駅]
+Fspace [東京　駅] => [東京駅]
+Fspace [New York] => [New York]
+Fspace [東京 OpenAI] => [東京 OpenAI]
+Fspace [A  B] => [A  B]
+Fspace [前
+後] => [前
+後]
+Femoji ねこ =🐱,🐾
+Femoji さくら =🌸,🍡
+Femoji ありがとう +🙏,😊
+Femoji ねこです null
+Femoji ぬぬめへ null
+ROUND ZFresh checks=24 failed=0
+TIMING confirm 0 320 1070930 6511999 116955 1834746
+TIMING confirm 1 320 1275073 6422076 116952 2024766
+TIMING confirm 2 320 1084681 6540251 116967 1847764
+RESULT confirm.0 hits 1/3/any [189, 220, 239] wins/losses 0 0
+RESULT confirm.2 hits 1/3/any [189, 220, 239] wins/losses 0 0
