@@ -63,11 +63,5 @@ assert panel in delta and all(p==panel or str(p).startswith(("hiro/swiftkey/Boos
 print('UNCHANGED',len(a)-len(delta),'classes including model and personal store. Panel263 only supplies existing v10 to alternative.')
 PY
 sha256sum result.dex "$base"/Boost270.java
-javac --release 8 -cp classes:after.jar -d classes "$base"/Timing.java
-head -32 "$base"/control.tsv > bench.tsv
-python3 "$base"/cases269.py bench.tsv bench.keys bench.gold
-n=0
-for variant in after before before after before after after before;do
-  java -Xverify:none -Xmx3g -cp "classes:$variant.jar" hiro.swiftkey.Timing "$variant-$n"
-  n=$((n+1))
-done
+javac --release 8 -cp classes:after.jar -d classes "$base"/Late72.java
+java -Xverify:none -cp classes:after.jar hiro.swiftkey.Late72
