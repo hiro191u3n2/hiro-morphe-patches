@@ -1,35 +1,68 @@
 import java.io.File;
-import java.util.TreeMap;
-import java.util.Map;
-import java.util.Set;
-import java.util.HashSet;
+import java.util.*;
 import com.android.tools.smali.dexlib2.*;
-import com.android.tools.smali.dexlib2.iface.ClassDef;
+import com.android.tools.smali.dexlib2.iface.*;
+import com.android.tools.smali.dexlib2.iface.instruction.*;
+import com.android.tools.smali.dexlib2.iface.instruction.formats.*;
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference;
+import com.android.tools.smali.dexlib2.immutable.*;
+import com.android.tools.smali.dexlib2.immutable.instruction.*;
+import com.android.tools.smali.dexlib2.immutable.reference.*;
 import com.android.tools.smali.dexlib2.writer.pool.DexPool;
 import com.android.tools.smali.dexlib2.writer.io.FileDataStore;
-import brut.androlib.smali.SmaliBuilder;
 
+/** Redirect only the two existing static call sites. No change to register use,
+ * branch lengths, debug offset tables, automatic candidates or pin handling. */
 public final class Join {
-  public static void main(String[] a) throws Exception {
-    new SmaliBuilder(26).build(new File("changed"), new File("overlay.dex"));
+  static final String NS="Lhiro/swiftkey/", HOOK=NS+"Boost268;";
+  static final Set<String> hits=new TreeSet<>(), impl=new TreeSet<>();
+  static final Map<String,String> routes=new HashMap<>();
+  static String sig(MethodReference m) {
+    return m.getName()+"("+String.join("",m.getParameterTypes())+")"+m.getReturnType();
+  }
+  static Method redirect(Method m) {
+    MethodImplementation body=m.getImplementation();
+    if(!m.getName().equals("finish")||body==null)return m;
+    ArrayList<Instruction> out=new ArrayList<>();
+    for(Instruction ins:body.getInstructions()){
+      if(ins instanceof Instruction35c && ins.getOpcode()==Opcode.INVOKE_STATIC){
+        Instruction35c op=(Instruction35c)ins;
+        MethodReference call=(MethodReference)op.getReference();
+        String owner=routes.get(call.getName());
+        if(owner!=null&&call.getDefiningClass().equals(NS+owner+";")){
+          if(!impl.contains(sig(call))||!hits.add(call.getName()))throw new AssertionError(call.toString());
+          ins=new ImmutableInstruction35c(Opcode.INVOKE_STATIC,op.getRegisterCount(),op.getRegisterC(),op.getRegisterD(),op.getRegisterE(),op.getRegisterF(),op.getRegisterG(),
+            new ImmutableMethodReference(HOOK,call.getName(),call.getParameterTypes(),call.getReturnType()));
+        }
+      }
+      out.add(ins);
+    }
+    ImmutableMethodImplementation code=new ImmutableMethodImplementation(body.getRegisterCount(),out,body.getTryBlocks(),body.getDebugItems());
+    return new ImmutableMethod(m.getDefiningClass(),m.getName(),m.getParameters(),m.getReturnType(),m.getAccessFlags(),m.getAnnotations(),m.getHiddenApiRestrictions(),code);
+  }
+  public static void main(String[] args)throws Exception{
+    routes.put("alternative","Extend266");routes.put("choose","Recheck266");
     Opcodes op=Opcodes.forApi(26);
     Map<String,ClassDef> classes=new TreeMap<>();
-    Set<String> expected=new HashSet<>();
-    for(String name:a)expected.add("Lhiro/swiftkey/"+name+";");
-    for(String input:new String[]{"baseline.dex","overlay.dex","dex/classes.dex"}){
-      for(ClassDef cls:DexFileFactory.loadDexFile(new File(input),op).getClasses()){
-        String type=cls.getType();
-        if(input.startsWith("dex/")&&!type.startsWith("Lhiro/swiftkey/Boost268"))throw new IllegalArgumentException(type);
-        boolean replacing=classes.put(type,cls)!=null;
-        if(input.equals("overlay.dex")?(!replacing||!expected.remove(type)):replacing)
-          throw new IllegalStateException(type);
-      }
+    for(ClassDef c:DexFileFactory.loadDexFile(new File("dex/classes.dex"),op).getClasses()){
+      if(!c.getType().startsWith(NS+"Boost268"))throw new AssertionError(c.getType());
+      if(c.getType().equals(HOOK))for(Method m:c.getMethods())if((m.getAccessFlags()&8)!=0)impl.add(sig(m));
+      classes.put(c.getType(),c);
     }
-    if(!expected.isEmpty()||!classes.containsKey("Lhiro/swiftkey/Boost268;"))throw new IllegalStateException(expected.toString());
-    DexPool p=new DexPool(op);
-    for(ClassDef c:classes.values())p.internClass(c);
+    for(ClassDef c:DexFileFactory.loadDexFile(new File("baseline.dex"),op).getClasses()){
+      String name=c.getType();
+      if(name.equals(NS+"Panel263;")){
+        List<Method> methods=new ArrayList<>();
+        for(Method m:c.getMethods())methods.add(redirect(m));
+        c=new ImmutableClassDef(name,c.getAccessFlags(),c.getSuperclass(),c.getInterfaces(),c.getSourceFile(),c.getAnnotations(),c.getFields(),methods);
+      }
+      if(classes.put(name,c)!=null)throw new AssertionError(name);
+    }
+    if(!hits.equals(routes.keySet()))throw new AssertionError(hits);
+    DexPool pool=new DexPool(op);
+    for(ClassDef c:classes.values())pool.internClass(c);
     FileDataStore out=new FileDataStore(new File("result.dex"));
-    try{p.writeTo(out);}finally{out.close();}
-    System.out.println("Joined "+classes.size()+" DEX classes");
+    try{pool.writeTo(out);}finally{out.close();}
+    System.out.println("DEX classes="+classes.size()+" routes="+hits);
   }
 }
