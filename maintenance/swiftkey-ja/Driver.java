@@ -62,7 +62,6 @@ public final class Driver {
     }
     public static void main(String[] a)throws Exception{
         lex=new RankLex(new File("vocab"));
-        for(int x=271;x<58500;x+=2804) System.out.println("WORD "+x+" "+lex.word(x)+" "+lex.reading(x)+" "+lex.weights[x]);
         List<String> inputs=Files.readAllLines(Paths.get(a[0]));
         long[] latency=new long[inputs.size()];
         int i=0;
@@ -73,11 +72,8 @@ public final class Driver {
                 long t=System.nanoTime();
                 List<m40.b> list=run(raw,source);
                 latency[i++]=System.nanoTime()-t;
-                out.print(raw+"\t"+source.length);
-                for(int j=1;j<list.size();j++){
-                   String s=list.get(j).getUserFacingText(),r=Shared263.read(s);
-                   out.print("\t"+s+":"+r+":"+(r==null?-1:Boost268.distance(raw,r)));
-                }
+                out.print(raw);
+                for(int j=1;j<list.size();j++)out.print("\t"+list.get(j).getUserFacingText());
                 out.println();
             }
         }
