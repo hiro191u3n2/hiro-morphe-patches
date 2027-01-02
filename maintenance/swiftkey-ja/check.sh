@@ -57,15 +57,36 @@ print('modified',len(delta),delta[:12])
 assert delta and all(str(p).startswith(("hiro/swiftkey/Boost270$","hiro/swiftkey/Boost270.smali")) for p in delta)
 print('UNCHANGED',len(a)-len(delta),'classes including Panel263, model and personal store')
 PY
-javac --release 8 -cp classes:after.jar -d classes "$base"/Stress.java
+sha256sum result.dex
 java -Xverify:none -cp classes:after.jar hiro.swiftkey.Audit require
-set +e
 java -Xverify:none -cp classes:after.jar hiro.swiftkey.Contracts
-java -Xverify:none -cp classes:after.jar hiro.swiftkey.Stress 217101
-javac --release 8 -cp classes:after.jar -d classes "$base"/Misc.java && java -Xverify:none -cp classes:after.jar hiro.swiftkey.Misc
-cp base.mpp bundle.jar
-javap -cp bundle.jar -c -p app.hiro.swiftkeyqueue.patches.LockFreeQueuePatch | grep -E 'String |ldc ' |tail -35
-cd rebuilt/hiro/swiftkey
-for f in 'SpaceConversion handle' 'SpaceConversion confirmLatin' 'LineEnterGesture begin' 'EmojiFooter widths'; do set -- $f;sed -n "/^\.method .* $2(/,/^\.end method/p" "$1.smali" | grep -vE '^\s*(\.line|\.local|\.end local|\.restart|$)'|head -55; done
-grep '^\.method' 'LineEnterGesture$Callbacks.smali'
-true
+javac --release 8 -cp classes:after.jar -d classes "$base"/Stress.java
+java -Xverify:none -cp classes:after.jar hiro.swiftkey.Stress 217102
+for f in 'LineEnterGesture up' 'SpaceConversion confirmLatin' 'TapKana read'; do set -- $f;sed -n "/^\.method .* $2(/,/^\.end method/p" "rebuilt/hiro/swiftkey/$1.smali" | grep -vE '^\s*(\.line|\.local|\.end local|\.restart|$)'| tail -73;done
+javac --release 8 -cp classes:after.jar -d classes "$base"/ArtSmoke.java
+jar cf fixture.jar -C classes .
+zip -dq fixture.jar 'android/*' 'hiro/swiftkey/Bench*' 'hiro/swiftkey/Misc*'
+mkdir fixture
+java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --lib "$ANDROID_HOME/platforms/android-35/android.jar" --classpath after.jar --output fixture fixture.jar
+java -Xverify:none -cp classes:after.jar hiro.swiftkey.ArtSmoke
+# Android 35, fresh AVD, no accounts, no input data beyond synthetic cases.
+set -euo pipefail
+ANDROID_HOME=${ANDROID_HOME:?}
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+if ! test -e /dev/kvm;then echo 'No KVM access';exit 2;fi
+sudo chmod 666 /dev/kvm
+img='system-images;android-35;default;x86_64'
+set +o pipefail
+yes | sdkmanager "$img" 'emulator' >img.log 2>&1 || { tail -c 650 img.log;exit 1; }
+set -o pipefail
+echo no | avdmanager create avd --force -n QA35 -k "$img"
+emulator -avd QA35 -no-window -no-audio -gpu swiftshader_indirect -no-snapshot -no-boot-anim -memory 2048 >emu.log 2>&1 &
+trap 'adb emu kill || true' EXIT
+timeout 165 adb wait-for-device || { tail -c 900 emu.log;exit 1; }
+for i in $(seq 1 60);do if test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1";then break;fi;sleep 2;done
+adb shell getprop ro.build.fingerprint
+adb shell getprop sys.boot_completed
+adb push result.dex fixture/classes.dex /data/local/tmp/
+adb shell chmod 444 /data/local/tmp/result.dex /data/local/tmp/classes.dex
+adb shell "CLASSPATH=/data/local/tmp/result.dex:/data/local/tmp/classes.dex app_process / hiro.swiftkey.ArtSmoke" | tee smoke.txt
+grep -q '^ART PASS' smoke.txt

@@ -220,6 +220,13 @@ final class Boost270 {
         }
         // One separate slot for a surviving exact prefix; all prefix lookups
         // start with raw input, even when the current top spelling is wrong.
+        boolean soundJoin(String prefix,String suffix){
+            if(suffix.isEmpty())return false;
+            if(prefix.isEmpty()||!Boost268.kanji(prefix.charAt(prefix.length()-1))||
+                    !Boost268.kanji(suffix.charAt(0)))return true;
+            // Do not split a verb mid-reading to create a new kanji compound.
+            return top.startsWith(prefix)&&top.length()>prefix.length()&&top.charAt(prefix.length())==suffix.charAt(0);
+        }
         void complete(){
             int n=raw.length();
             if(prior.options!=null)for(int j=2;j<prior.options.length;j+=2)
@@ -243,7 +250,7 @@ final class Boost270 {
                     String rem=a[j];
                     int v=7+(n-i)*2+Integer.parseInt(a[j+2])+prior.prob(rem)/4;
                     suffix(rem,v);
-                    if(prefix!=null)offer(prefix+a[j+1],raw+rem,v+5);
+                    if(prefix!=null&&soundJoin(prefix,a[j+1]))offer(prefix+a[j+1],raw+rem,v+5);
                 }
             }
             for(int k=1;k<Math.min(5,shown.size())&&!clock.done();k++){
@@ -357,7 +364,7 @@ final class Boost270 {
         {"写真|動画|映像|カメラ|記念|風景","撮","取"},
         {"予約|休み|時間|番号|連絡|資格|許可","取","撮"},
         {"本|辞書|手紙|文章|記事|新聞|漫画","読","呼"},
-        {"友達|名前|家族|先生|救急車","呼","読"},
+        {"友達|家族|先生|救急車","呼","読"},
         {"薬|頭痛|眠気|冷房|暖房|効果","効","聞"},
         {"橋|道路|横断歩道|交差点|川","渡","亘"},
         {"ピアノ|ギター|楽器|ベース|バイオリン","弾","引"},
@@ -397,6 +404,10 @@ final class Boost270 {
             if(pos<0)continue;
             String before=pos==0?ctx:s;
             int end=pos==0?(ctx==null?0:ctx.length()):pos;
+            if(pos>0&&pos<6&&ctx!=null&&!ctx.isEmpty()){
+                before=ctx.substring(Math.max(0,ctx.length()-6))+s.substring(0,pos);
+                end=before.length();
+            }
             if(end<2||CASES[i].indexOf(before.charAt(end-1))<0)continue;
             if(!inflected(s,pos+group[1].length(),KIND[i]))continue;
             for(String word:OBJECTS[i]){
@@ -405,7 +416,17 @@ final class Boost270 {
         }
         return 0;
     }
-    static int context(String ctx,String s){return Integer.signum(match(ctx,s));}
+    static int context(String ctx,String s){
+        // 読む/呼ぶ are distinct readings. Credit a positive usage, but never
+        // change these stems unless the inflected forms are actually homophones.
+        if(s!=null&&(s.endsWith("呼ぶ")||s.endsWith("読む"))){
+            int i=s.endsWith("呼ぶ")?9:8;
+            String before=s.substring(0,s.length()-2);
+            if(ctx!=null&&before.length()<6)before=ctx.substring(Math.max(0,ctx.length()-6))+before;
+            for(String obj:OBJECTS[i])if(before.endsWith(obj+"を"))return 1;
+        }
+        return Integer.signum(match(ctx,s));
+    }
     static String counterpart(String w,boolean repair){return other("",w,repair);}
     static String other(String ctx,String w,boolean repair){
         int id=match(ctx,w);

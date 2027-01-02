@@ -1,0 +1,47 @@
+package hiro.swiftkey;
+import java.util.*;
+public class ArtSmoke {
+ static int checks;
+ static void test(boolean condition){checks++;if(!condition)throw new AssertionError("test "+checks);}
+ static class Events implements LineEnterGesture.Callbacks {
+   int tap,nl;
+   public boolean insertNewline(long t){nl++;return true;}
+   public void replayTap(long t){tap++;}
+ }
+ public static void main(String[] a){
+  System.out.println("VM "+System.getProperty("java.vm.name")+" "+Boost270.PHONE);
+  test("駅に着いた".equals(Boost270.counterpart("駅に付いた",true)));
+  test("電気を付けた".equals(Boost270.counterpart("電気を着けた",true)));
+  test(Boost270.counterpart("映画が見つかった",true)==null);
+  test(Boost270.counterpart("写真を取り消した",true)==null);
+  test(Boost270.context("映画","を観た")==1);
+  test(Boost270.context("本屋で","友達を呼ぶ")==1);
+  test(Boost270.context("","本を呼ぶ")==0);
+  test(Boost270.counterpart("名前を読んだ",true)==null);
+  test("明日の夜".equals(Spacing257.join("明日 の 夜")));
+  for(String s:new String[]{"山田 太郎","A Bテスト","Open AI","明日\n朝"," "})test(s.equals(Spacing257.join(s)));
+  test(Emoji267.entry("ねこ",0).contains("🐱"));
+  test(Emoji267.entry("乾杯",0).contains("🍻"));
+  test("こんにちは".equals(Emoji267.read("konnichiha")));
+  test("げーむ".equals(TapKana.read("ge-mu")));
+  for(int n:new int[]{-1,0,1,4,5,7,10,120,600,720,1080,1440,2147483647})
+    for(int size:new int[]{-1,0,1,16,120,600,2147483647}){
+      int[] w=EmojiFooter.widths(n,size);long sum=0;
+      for(int x:w){test(x>=0);sum+=x;}test(sum==Math.max(0,n));
+    }
+  Events e=new Events();LineEnterGesture g=new LineEnterGesture(500,e);
+  Object editor=new Object();
+  long t=g.begin(editor,100);
+  g.up(t,editor,120,true);g.end(t);
+  System.out.println("tap "+e.tap+" newline "+e.nl);
+  long t2=g.begin(editor,1000);
+  g.timeReached(t2,editor,1499);test(e.nl==0);
+  g.timeReached(t2,editor,1500);g.timeReached(t2,editor,1700);g.up(t2,editor,1800,true);g.end(t2);
+  System.out.println("tap "+e.tap+" newline "+e.nl);
+  test(e.nl==1);
+  long t3=g.begin(editor,2000);g.cancel(t3);g.timeReached(t3,editor,2800);
+  long t4=g.begin(editor,3100);g.timeReached(t4,new Object(),3700);
+  test(!g.owns(t3)&&e.nl==1);
+  System.out.println((Boost270.PHONE?"ART":"JVM")+" PASS checks="+checks);
+ }
+}
