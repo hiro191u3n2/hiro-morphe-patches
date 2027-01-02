@@ -16,6 +16,7 @@ def delta(label,old,new):
     assert n[0]>=0 and n[1]>=0 and n[2]>0 and usual>=0,'stop: quality regression'
 delta('gold.tsv','old.tsv','full.tsv')
 delta('independent.gold','baseline.blind','built.blind')
+delta('confirmset.gold','baseline.confirm','built.confirm')
 for (_,k,y),a,b in zip(read('guard.ref'),read('previous.guard'),read('next.guard'),strict=True):
     if k in ('0','stop') and a[1:2]==[y]:assert b[1:2]==[y],"lost a complete literal"
 print('QUALITY RELEASE PASS')

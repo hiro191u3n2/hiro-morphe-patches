@@ -188,7 +188,7 @@ final class Boost269 {
     static String repair(Flow263 f,String raw,List<m40.b> shown,String top){
         String lead=Shared263.read(top);
         int d=lead==null?100:Boost268.distance(raw,lead);
-        if(d<12||(lead!=null&&lead.startsWith(raw)))return null;
+        if(d<18||(lead!=null&&lead.startsWith(raw)))return null;
         String fixed=spelling(raw);
         String joined=splice(f,shown,raw,fixed,d);
         if(joined!=null)return joined;
@@ -261,6 +261,7 @@ final class Boost269 {
             if(b==null)continue;
             String x=b.getUserFacingText();
             if(!valid(x)||!Boost268.fits(b,raw,x)||!Menu262.accept(raw,x)||x.length()<lead.length()-1)continue;
+            if(x.length()>lead.length()+3)continue;
             String next=Shared263.read(x);
             if(next==null||!next.startsWith(raw)||next.length()==raw.length()||next.length()>raw.length()+3)continue;
             int future=Boost268.future(model,next.substring(raw.length()));
@@ -286,7 +287,7 @@ final class Boost269 {
         while(tail<m-head&&a.charAt(a.length()-1-tail)==b.charAt(b.length()-1-tail))tail++;
         // Exchanges across two content words are easily confused with
         // alternate readings of a single kanji.
-        return m-head-tail<=1;
+        return a.length()-head-tail<=1;
     }
     static int reconsider(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String context,int old){
         String raw=f.raw;
@@ -323,6 +324,9 @@ final class Boost269 {
             if(prefix&&!perfect&&!future)continue;
             if(!perfect&&!future&&Boost268.distance(raw,keys)>23)continue;
             if(lead.startsWith(word))continue;
+            // Dropping a written particle can turn two noun phrases into
+            // a single, incorrectly interpreted compound.
+            if(lead.length()>word.length()&&lead.indexOf('の')>0&&word.indexOf('の')<0)continue;
             if(Math.abs(lead.length()-word.length())>3)continue;
             int gain=quality(raw,word,keys,model)-before-Math.min(5,(i-1)/2);
             if(gain>best){choice=word;index=i;second=best;best=gain;}
