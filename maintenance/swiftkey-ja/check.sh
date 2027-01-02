@@ -27,7 +27,7 @@ head -c 800 convert.log
 javac --release 8 -cp before.jar -d classes $(find stubs -name '*.java')
 unzip -p base.mpp swiftkey/jp5.idx > vocab
 mkdir -p overlay dex
-javac --release 8 -cp classes:before.jar -d classes "$base"/{Trial,Audit,Contracts,Bench}.java
+javac --release 8 -cp classes:before.jar -d classes "$base"/{Trial,Contracts,Bench}.java
 javac --release 8 -cp classes:before.jar -d overlay "$base"/Boost270.java
 jar cf overlay.jar -C overlay .
 java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --classpath before.jar --classpath classes --lib "$JAVA_HOME_21_X64" --output dex overlay.jar
@@ -58,7 +58,7 @@ assert delta and all(str(p).startswith(("hiro/swiftkey/Boost270$","hiro/swiftkey
 print('UNCHANGED',len(a)-len(delta),'classes including Panel263, model and personal store')
 PY
 sha256sum result.dex "$base"/Boost270.java
-javac --release 8 -cp classes:after.jar -d classes "$base"/{Stress,ArtSmoke,RomanTest}.java
+javac --release 8 -cp classes:after.jar -d classes "$base"/{Stress,ArtSmoke,RomanTest,Audit}.java
 java -Xverify:none -cp classes:after.jar hiro.swiftkey.Contracts
 java -Xverify:none -cp classes:after.jar hiro.swiftkey.Audit require
 java -Xverify:none -cp classes:after.jar hiro.swiftkey.ArtSmoke

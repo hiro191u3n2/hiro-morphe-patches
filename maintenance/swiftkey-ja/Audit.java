@@ -61,6 +61,16 @@ public final class Audit {
        public l40.c subrequest(){throw new IllegalStateException("disposed editor");}});
     want("dead-offer",Boost270.alternative(f,shown,"映画を見た",2),null);
     want("dead-rank",""+Boost270.choose(f,shown,shown,"映画を見た",""),"0");
+    List<m40.b> menu=Trial.items(raw,"映画を見た","映画を観た");
+    m40.b scored=menu.get(2);
+    want("current-winner",""+Boost270.unchanged(menu,2,scored,"映画を観た",raw),"true");
+    want("changed-winner",""+Boost270.unchanged(menu,2,scored,"予約した",raw),"false");
+    menu.set(2,new Trial.Candidate(raw,"映画を観た"));
+    want("recycled-winner",""+Boost270.unchanged(menu,2,scored,"映画を観た",raw),"false");
+    menu.set(2,null);
+    want("removed-winner",""+Boost270.unchanged(menu,2,scored,"映画を観た",raw),"false");
+    menu.remove(2);
+    want("shortened-menu",""+Boost270.unchanged(menu,2,scored,"映画を観た",raw),"false");
     String[] one={"映画を見た","駅に付いた","電気を着けた","写真を取り消した","映画が見つかった"};
     for(String x:one){
         String r=Shared263.read(x);if(r==null||!Boost268.valid(r))continue;

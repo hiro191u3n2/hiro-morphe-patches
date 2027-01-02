@@ -227,7 +227,9 @@ final class Boost270 {
                !Boost268.kanji(suffix.charAt(0))||Boost268.kanji(top.charAt(prefix.length())))return true;
             // Keep a completed verb intact when extending it. A particle is
             // a plausible word boundary; an internal kana of the stem is not.
-            return "をにがはでもとへやの".indexOf(prefix.charAt(prefix.length()-1))>=0;
+            int last=prefix.length()-1;
+            if("をにがはでもとへやの".indexOf(prefix.charAt(last))>=0)return true;
+            return !Boost268.kanji(prefix.charAt(last))&&(last<1||!Boost268.kanji(prefix.charAt(last-1)));
         }
         void complete(){
             int n=raw.length();
@@ -593,6 +595,10 @@ final class Boost270 {
         try{int choice=decide(f,orig,shown,top,ctx,old);return current(f,shown)?choice:0;}
         catch(RuntimeException e){return old;}
     }
+    static boolean unchanged(List<m40.b> shown,int slot,m40.b chosen,String expected,String raw){
+        if(chosen==null||expected==null||slot<1||slot>=shown.size()||shown.get(slot)!=chosen)return false;
+        return expected.equals(chosen.getUserFacingText())&&Boost268.fits(chosen,raw,expected);
+    }
     static int decide(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx,int old){
         int base=old>0?old:1;
         String raw=f.raw,lead=text(shown,base);
@@ -607,6 +613,7 @@ final class Boost270 {
         boolean exact=raw.equals(r)&&!stump(lead);
         int sense=context(ctx,lead);
         int max=-1000000,other=-1000000,slot=0;
+        m40.b chosen=null;String expected=null;
         boolean strong=false,canLead=false;
         PersonalChoices.Profile user=null;
         boolean checked=false;
@@ -668,14 +675,15 @@ final class Boost270 {
             if(exact&&same&&!explicit&&local<=0)promotion=false;
             if(r!=null&&lead.length()>w.length()&&lead.indexOf('の')>0&&w.indexOf('の')<0)promotion=false;
             if(value>bestChoice||change>max){
-                bestChoice=value;
+                bestChoice=value;chosen=b;expected=w;
                 other=max;max=change;slot=i;strong=explicit;canLead=promotion;
             }else if(change>other)other=change;
         }
         if(slot==0||clock.stale())return old;
-        String winner=text(shown,slot);
-        if(Boost269.protectedByUser(raw,ctx,lead,winner))return old;
+        if(Boost269.protectedByUser(raw,ctx,lead,expected))return old;
         if(clock.done())return old;
+        // A recycled menu slot can keep its index while its content changes.
+        if(!unchanged(shown,slot,chosen,expected,raw)||!lead.equals(text(shown,base)))return 0;
         if(canLead&&(strong||max>=Boost270Weights.CUT&&max-other>=70))
             return slot==1?0:slot;
         if(old==0&&slot>3&&max>=-240&&!raw.equals(Shared263.read(text(shown,3))))return -slot;
