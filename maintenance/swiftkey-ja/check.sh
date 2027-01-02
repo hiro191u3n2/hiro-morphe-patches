@@ -25,21 +25,21 @@ sed -i 's/interface b {/interface b { default String getPredictionInput(){return
 wait "$d2j"
 head -c 800 convert.log
 javac --release 8 -cp before.jar -d classes $(find stubs -name '*.java')
-
-for i in 'TapRank$Plan' 'TapRank$Source' 'TapRank$Supplement' TapRank SenseRank MozcPool CorrectionKanji KeySwap UsageBridge; do 
- echo "###$i"
- grep -E '^\.method (public |static |constructor )|^\.field ' "original/hiro/swiftkey/$i.smali" | cut -c1-155 | head -100 || :
-done
-sed -n '/^.method .* finish(/,/^.end method/p' original/hiro/swiftkey/UsageBridge.smali | grep 'invoke-' | cut -c1-180
-sed -n '/^.method .* refine(/,/^.end method/p' original/hiro/swiftkey/UsageBridge.smali | grep -B18 'TapRank;->plan'
-sed -n '/^.method .* allowed(/,/^.end method/p' original/hiro/swiftkey/Assist262.smali | grep -v '^$'
+python3 "$base/cases.py" "$base/holdout.tsv" > cases.tsv
+wc -l cases.tsv
+sed -n '/^\.method .* begin(/,/^.end method/p' original/hiro/swiftkey/Flow263.smali | head -54
+sed -n '/^\.method .* compare(/,/^.end method/p' original/hiro/swiftkey/Decoder219.smali | head -100
+sed -n '/^\.method .* profile(/,/^.end method/p' original/hiro/swiftkey/PersonalChoices.smali | head -62
+sed -n '/^\.method .* read(/,/^.end method/p' original/hiro/swiftkey/Keys259.smali | tail -46
+grep 'invoke-.*Shared263;->read' original/hiro/swiftkey/Flow263.smali || true
+cat stubs/m40/b.java
 cat > Probe.java <<'JAVA'
 package hiro.swiftkey;
 public class Probe {
  public static void main(String[] args){
- for(String a:args)System.out.println(a+"="+Shared263.read(a)+" / "+TapKana.hepburn(Shared263.read(a)));
+ for(String a:args)System.out.println(a+"="+Shared263.read(a)+" / "+TapKana.hepburn(a));
  System.out.println("raw="+TapKana.read("denshaganakanakako"));
- Flow263 f=new Flow263(); f.begin("denshaganakanakako",new int[8192]);
+ Flow263 f=new Flow263(); f.begin("denshaganakanakako",new int[32768]);
  f.add("電車がなかなか子",1); f.add("電車がなかなか来ない",2);
  f.build();
  System.out.println("built "+f.n+" "+f.raw);
