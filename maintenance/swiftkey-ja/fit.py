@@ -63,11 +63,24 @@ def packed(weights):
     s=''.join(k+chr(75+v)+' ' for k,v in weights.items())
     return dumps(s,ensure_ascii=False)
 Path("Boost269Model.java").write_text("""package hiro.swiftkey;
-import java.util.*;
+import java.util.Arrays;
 final class Boost269Model {
   static final String COST="""+pack(pen)+""";
   static final String END="""+pack(dest)+""";
-  static final Map<String,Integer> weight=new HashMap<>();
-  static { for(String r : """+packed(pref)+""".split(" ")) if(!r.isEmpty()) weight.put(r.substring(0,r.length()-1),r.charAt(r.length()-1)-75); }
+  static final long[] keys;\n  static final byte[] weights;
+  static {
+    String[] rows="""+packed(pref)+""".trim().split(" ");
+    keys=new long[rows.length];weights=new byte[rows.length];
+    for(int i=0;i<rows.length;i++){
+      String r=rows[i];
+      keys[i]=(((long)r.charAt(0)<<16)|r.charAt(1))*2+(r.length()==4?1:0);
+      weights[i]=(byte)(r.charAt(r.length()-1)-75);
+      if(i>0&&keys[i-1]>=keys[i])throw new IllegalStateException();
+    }
+  }
+  static int value(char a,char b,int end){
+    int i=Arrays.binarySearch(keys,(((long)a<<16)|b)*2+end);
+    return i<0?0:weights[i];
+  }
 }
 """)

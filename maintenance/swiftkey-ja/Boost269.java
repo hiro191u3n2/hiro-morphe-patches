@@ -20,13 +20,9 @@ final class Boost269 {
         return Boost269Model.END.charAt(key)-65;
     }
     static int weight(String s){
-        int sum=0;
-        for(int i=1;i<s.length();i++){
-            Integer n=Boost269Model.weight.get(s.substring(i-1,i+1));
-            if(n!=null)sum+=n;
-        }
-        Integer end=Boost269Model.weight.get(s.substring(s.length()-2)+"$");
-        return clamp(sum+(end==null?0:end),-10,10);
+        int sum=0,n=s.length();
+        for(int i=1;i<n;i++)sum+=Boost269Model.value(s.charAt(i-1),s.charAt(i),0);
+        return clamp(sum+Boost269Model.value(s.charAt(n-2),s.charAt(n-1),1),-10,10);
     }
 
     // Each form is a replacement, not necessarily an appended suffix.
@@ -140,11 +136,52 @@ final class Boost269 {
         }
         return s;
     }
-    static String repair(String raw,List<m40.b> shown,String top){
+    // Re-segment an uncertain sentence at a shared particle. Compare the
+    // two independent readings at that boundary before joining surfaces.
+    static String splice(Flow263 f,List<m40.b> shown,String raw,String fixed,int initial){
+        int best=0,checks=0;
+        String result=null;
+        int count=Math.min(f.n,5);
+        for(int i=0;i<count&&checks<10;i++){
+            String first=f.terms[i];
+            if(!valid(first))continue;
+            for(int p=first.length()-3;p>=2&&checks<10;p--){
+                char c=first.charAt(p);
+                if("をにがはでと".indexOf(c)<0)continue;
+                for(int j=0;j<count&&checks<10;j++){
+                    if(i==j)continue;
+                    String second=f.terms[j];
+                    if(!valid(second))continue;
+                    int q=second.lastIndexOf(c);
+                    if(q<2||q+2>=second.length()||Math.abs(q-p)>3)continue;
+                    if(p==q&&first.regionMatches(0,second,0,p))continue;
+                    if(first.length()-p==second.length()-q&&first.regionMatches(p,second,q,first.length()-p))continue;
+                    String word=first.substring(0,p)+second.substring(q);
+                    if(!valid(word)||Extend266.present(shown,word)||!Menu262.accept(raw,word))continue;
+                    checks++;
+                    String keys=Shared263.read(word);
+                    if(keys==null||Math.abs(keys.length()-raw.length())>3)continue;
+                    int align=Boost268.distance(raw,keys);
+                    if(align>25||align>initial)continue;
+                    int clean=fixed.equals(raw)?align:Boost268.distance(fixed,keys);
+                    if(align>initial-4&&clean>=align)continue;
+                    int score=48-Math.min(40,align+clean/2)+weight(word)-i-j;
+                    if(score>best){result=word;best=score;}
+                }
+            }
+        }
+        return result;
+    }
+    static String repair(Flow263 f,String raw,List<m40.b> shown,String top){
         String lead=Shared263.read(top);
-        if(lead!=null&&(lead.startsWith(raw)||Boost268.distance(raw,lead)<19))return null;
+        int d=lead==null?100:Boost268.distance(raw,lead);
+        if(d<12||(lead!=null&&lead.startsWith(raw)))return null;
         String fixed=spelling(raw);
-        if(fixed.equals(raw)||Boost268.distance(raw,fixed)>28)return null;
+        String joined=splice(f,shown,raw,fixed,d);
+        if(joined!=null)return joined;
+        if(d<28||fixed.equals(raw))return null;
+        int corrections=Boost268.distance(raw,fixed);
+        if(corrections<12||corrections>28)return null;
         String[] hypotheses=Recover262.suggest(fixed,top);
         int best=0;
         String result=null;
@@ -166,7 +203,7 @@ final class Boost269 {
         if(prior!=null||mode==0||shown.size()>=26||!roman(f.raw)||!valid(top))return prior;
         try {
             if(FORMS&&mode==1)return forms(f,shown,top);
-            if(REPAIR&&mode==2)return repair(f.raw,shown,top);
+            if(REPAIR&&mode==2)return repair(f,f.raw,shown,top);
         } catch(RuntimeException ignored){return prior;}
         return prior;
     }
@@ -198,6 +235,34 @@ final class Boost269 {
         }
         return 34-Boost268.distance(raw,read)+score;
     }
+    // Compare a completion with an actual shorter candidate in the menu;
+    // keep the literal intact when both are plausible. This branch is only
+    // allowed to improve slot 2 and never changes a previous selection.
+    static int runnerUp(String raw,List<m40.b> shown,String lead,String read,String model,String context){
+        if(!read.startsWith(raw)||model==null||shown.size()<5)return 0;
+        int best=0,index=0;
+        for(int i=2;i<Math.min(shown.size(),9);i++){
+            m40.b b=shown.get(i);
+            if(b==null)continue;
+            String x=b.getUserFacingText();
+            if(!valid(x)||!Boost268.fits(b,raw,x)||!Menu262.accept(raw,x)||x.length()<lead.length()-1)continue;
+            String next=Shared263.read(x);
+            if(next==null||!next.startsWith(raw)||next.length()==raw.length()||next.length()>raw.length()+3)continue;
+            int future=Boost268.future(model,next.substring(raw.length()));
+            if(future==0)continue;
+            int common=0;
+            while(common<Math.min(x.length(),lead.length())&&x.charAt(common)==lead.charAt(common))common++;
+            if(common<lead.length()-2)continue;
+            int score=Math.min(18,future)+(x.startsWith(lead)?9:0)+tail(next,3)+weight(x)/2-i;
+            if(score>best){best=score;index=i;}
+        }
+        if(index>3&&best>=8&&!protectedByUser(raw,context,lead,shown.get(index).getUserFacingText()))return -index;
+        return 0;
+    }
+    static boolean anchored(String a,String b){
+        int m=Math.min(a.length(),b.length());
+        return m>=5&&a.regionMatches(a.length()-3,b,b.length()-3,3);
+    }
     static int reconsider(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String context,int old){
         String raw=f.raw;
         int base=old>0?old:1;
@@ -206,13 +271,15 @@ final class Boost269 {
         String lead=current.getUserFacingText();
         if(!valid(lead)||!Boost268.fits(current,raw,lead)||Lexical266.repair(raw,top)!=null)return old;
         String read=Shared263.read(lead);
-        if(read==null||read.length()<5||read.equals(raw)&&!ending(lead))return old;
+        if(read==null||read.length()<5)return old;
         String model=Boost268.row(raw);
+        if(read.equals(raw)&&!ending(lead))return old!=0?old:runnerUp(raw,shown,lead,read,model,context);
         int before=quality(raw,lead,read,model);
         boolean prefix=read.startsWith(raw);
         int distance=Boost268.distance(raw,read);
         if(!prefix&&distance>=12&&Boost268.viableStem(raw,lead))return old;
-        if(before>=41||(!prefix&&distance<=10))return old;
+        if(before>=41||(!prefix&&distance<=10))
+            return old!=0?old:runnerUp(raw,shown,lead,read,model,context);
         int limit=Math.min(shown.size(),before<=15?11:7);
         int best=0,second=0,index=0;
         String choice=null;
@@ -230,16 +297,23 @@ final class Boost269 {
             if(future&&(keys.length()>raw.length()+3||Boost268.stop(model)>=42))continue;
             if(prefix&&!perfect&&!future)continue;
             if(!perfect&&!future&&Boost268.distance(raw,keys)>23)continue;
-            if(lead.startsWith(word)&&!perfect&&read.startsWith(raw))continue;
+            if(lead.startsWith(word))continue;
             if(Math.abs(lead.length()-word.length())>3)continue;
             int gain=quality(raw,word,keys,model)-before-Math.min(5,(i-1)/2);
             if(gain>best){choice=word;index=i;second=best;best=gain;}
             else second=Math.max(second,gain);
         }
-        if(index==0||best<9||best-second<3||protectedByUser(raw,context,lead,choice))return old;
+        if(index==0||best<9||best-second<3)
+            return old!=0?old:runnerUp(raw,shown,lead,read,model,context);
+        if(protectedByUser(raw,context,lead,choice))return old;
         // The existing display code uses a negative index for slot 2.
         // No replacement applies to the automatic commit list.
-        if(best>=(old>0?30:22))return index==1?0:index;
+        String winner=Shared263.read(choice);
+        boolean extension=choice.startsWith(lead)&&winner!=null&&winner.startsWith(raw);
+        boolean aligned=anchored(lead,choice)&&Math.abs(lead.length()-choice.length())<=1;
+        boolean prefixRepair=winner!=null&&winner.startsWith(raw)&&lead.length()>=5&&choice.length()>=5
+            &&lead.regionMatches(0,choice,0,Math.min(lead.length(),choice.length())-2);
+        if((extension||aligned||prefixRepair&&distance>20&&!winner.equals(raw))&&best>=(old>0?30:22))return index==1?0:index;
         return old==0&&index>3?-index:old;
     }
 }

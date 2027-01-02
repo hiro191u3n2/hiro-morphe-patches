@@ -66,3 +66,44 @@ from pathlib import Path
 for s in ('train.rivals','full.tsv'):
  print("lines",len(Path(s).read_text().splitlines()))
 PY
+python3 "$base"/guard.py
+jvm Driver guard.keys previous.guard
+jvm Trial guard.keys next.guard
+python3 "$base"/guard.py previous.guard next.guard
+mkdir -p overlay dex
+javac --release 8 -encoding UTF-8 -cp classes:before.jar -d overlay "$base"/Boost269.java Boost269Model.java
+jar cf overlay.jar -C overlay .
+java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --classpath before.jar --classpath classes --lib "$JAVA_HOME_21_X64" --output dex overlay.jar
+java -Xmx6g -cp .:morphe.jar Join
+"$JAVA_HOME_17_X64/bin/java" -cp .:apktool.jar Dump1814 result.dex rebuilt
+java -Xmx6g -cp 'dex-tools-v2.4/lib/*' com.googlecode.dex2jar.tools.Dex2jarCmd -f -o after.jar result.dex > converted-after.log 2>&1
+mkdir -p replay
+javac --release 8 -Xlint:-options -cp after.jar:classes -d replay "$base"/Trial.java
+java -Xverify:none -Xmx4g -cp replay:after.jar:classes hiro.swiftkey.Trial input.txt replay.tsv
+cmp full.tsv replay.tsv
+echo 'DEX replay identical on development inputs'
+python3 - <<'PY'
+from pathlib import Path
+base=Path('original')
+new=Path('rebuilt')
+a={i.relative_to(base) for i in base.rglob('*.smali')}
+b={i.relative_to(new) for i in new.rglob('*.smali')}
+assert not a-b
+print('new',b-a)
+assert all(str(p).startswith('hiro/swiftkey/Boost269') for p in b-a)
+import difflib
+def norm(p):
+    import re
+    s=p.read_bytes().replace(b"const-string/jumbo ",b"const-string ")
+    s=re.sub(rb'(?m)^([ ]+-?0x[a-f0-9]+L?) +# [-0-9.E+f]+$',rb'\1',s)
+    return re.sub(rb'(?m)^    nop\n\n(?=    :(?:array|pswitch_data|sswitch_data)_)',b'',s)
+delta=[p for p in a if norm(base/p)!=norm(new/p)]
+for name in sorted(delta)[:7]:
+    print(name)
+    print("\n".join(str(line)[:105] for line in difflib.unified_diff(norm(base/name).decode().splitlines(),norm(new/name).decode().splitlines(),n=0) if line[:1] in "+-")[:370])
+print('modified',len(delta),delta[:12])
+assert delta==[Path('hiro/swiftkey/Panel263.smali')]
+original=norm(base/delta[0]).decode()
+assert norm(new/delta[0]).decode()==original.replace('Boost268;->alternative(', 'Boost269;->alternative(').replace('Boost268;->choose(', 'Boost269;->choose(')
+PY
+python3 "$base/pack.py" | tee pack.log
