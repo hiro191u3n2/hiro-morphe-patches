@@ -270,13 +270,13 @@ final class Boost270 {
         String search(){
             boolean fragment="aiueon".indexOf(raw.charAt(raw.length()-1))<0;
             boolean weak=min>=13||diversity<2&&min>=7;
-            boolean partial=fragment||min<=9||lead!=null&&lead.startsWith(raw);
+            boolean partial=fragment||min==0||lead!=null&&lead.startsWith(raw);
             if(partial)complete();
             if(clock.done())return null;
             String proposal=null;
-            if(weak&&min>=13&&diversity<=2&&(!partial||deep<24))proposal=beam(raw,clock);
+            if(weak&&min>=15&&diversity<=2&&min<100&&(!partial||deep<24))proposal=beam(raw,clock);
             boolean more=proposal==null;
-            if(more&&min>=9&&deep>=26&&best<deep+3&&diversity<=2&&fragment)proposal=extend;
+            if(more&&min>=9&&deep>=28&&best<deep+3&&diversity<=2&&fragment)proposal=extend;
             if(proposal!=null&&!clock.done()){
                 String[] list=Recover262.suggest(proposal,TapKana.read(proposal));
                 for(int i=0;i<Math.min(list.length,6);i++)
@@ -288,7 +288,14 @@ final class Boost270 {
     static String alternative(Flow263 f,List<m40.b> shown,String top,int mode){
         String old=Boost269.alternative(f,shown,top,mode);
         if(!GENERATE||old!=null||mode!=2||shown.size()>=26||!Boost268.valid(f.raw)||!valid(top))return old;
-        try{return new Search(shown,f.raw,top).search();}
+        try{
+            String rewrite=counterpart(top,true);
+            if(valid(rewrite)&&!Extend266.present(shown,rewrite)&&Menu262.accept(f.raw,rewrite)){
+                String a=contextualReading(top),b=contextualReading(rewrite);
+                if(a!=null&&b!=null&&Math.min(Boost268.distance(f.raw,a),Boost268.distance(f.raw,b))<=9)return rewrite;
+            }
+            return new Search(shown,f.raw,top).search();
+        }
         catch(RuntimeException unavailable){return old;}
     }
 
@@ -325,6 +332,29 @@ final class Boost270 {
             }
         }
         return 0;
+    }
+
+    // Only use a reading alias within an explicitly matched object and verb.
+    static String counterpart(String w,boolean repair){
+        if(w==null||context("",w)!=(repair?-1:1))return null;
+        for(String[] g:SENSE){
+            String from=g[repair?2:1],to=g[repair?1:2];
+            int pos=w.lastIndexOf(from);
+            if(pos<2||pos+1>=w.length()||"をにがはで".indexOf(w.charAt(pos-1))<0)continue;
+            for(String object:g[0].split("\\|")){
+                if(!w.substring(0,pos-1).endsWith(object))continue;
+                String result=w.substring(0,pos)+to+w.substring(pos+1);
+                if(context("",result)==(repair?1:-1))return result;
+            }
+        }
+        return null;
+    }
+    static String contextualReading(String w){
+        String r=Shared263.read(w);
+        if(r!=null)return r;
+        String a=counterpart(w,true);
+        if(a==null)a=counterpart(w,false);
+        return a==null?null:Shared263.read(a);
     }
     static boolean pair(String a,String b){
         if(a.length()!=b.length())return false;
@@ -393,7 +423,7 @@ final class Boost270 {
         String raw=f.raw,lead=text(shown,base);
         if(!valid(lead)||Lexical266.repair(raw,top)!=null||!Boost268.fits(shown.get(base),raw,lead))return old;
         Budget clock=new Budget(shown,raw,false);
-        String r=Shared263.read(lead);
+        String r=contextualReading(lead);
         if(r==null||r.length()<5)return old;
         Prior p=new Prior(raw);
         int before=score(features(p,lead,r,base,base));
@@ -410,9 +440,10 @@ final class Boost270 {
             int loc=Extend266.find(f,w);
             if(loc>=0&&f.pos[loc]>0&&(f.pos[loc]>=orig.size()||orig.get(f.pos[loc])!=b))continue;
             String keys=Shared263.read(w);
-            if(keys==null||keys.length()<5)continue;
             boolean twins=pair(lead,w);
             int evidence=twins?context(ctx,w)-sense:0;
+            if(keys==null&&evidence==2&&w.equals(counterpart(lead,true)))keys=r;
+            if(keys==null||keys.length()<5)continue;
             boolean contrast=evidence==2&&Math.min(Boost268.distance(raw,r),Boost268.distance(raw,keys))<=12;
             boolean same=keys.equals(r)||contrast,literal=keys.equals(raw);
             boolean ahead=keys.startsWith(raw)&&!literal;

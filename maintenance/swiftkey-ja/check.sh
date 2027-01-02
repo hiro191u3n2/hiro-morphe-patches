@@ -69,5 +69,15 @@ for phase in blind prior; do
   jvm Driver "$phase.keys" "baseline.$phase"
   jvm Trial "$phase.keys" "built.$phase"
   python3 "$base"/score269.py "$phase.gold" "baseline.$phase" "built.$phase"
+  python3 - "$phase" <<'PY'
+import sys
+from pathlib import Path
+name=sys.argv[1]
+def rows(f):
+    for line in Path(f).read_text().splitlines():yield line.split('\t')
+for (_,j,raw,t,_),(__,*a),(___,*b) in zip(rows(name+'.gold'),rows('baseline.'+name),rows('built.'+name),strict=True):
+    if a[:1]!=b[:1] and t in a[:1]+b[:1]:
+        print("WIN" if t in b[:1] else "LOSS",name,j,raw,a[0],b[0])
+PY
 done
 exit "${contract:-0}"
