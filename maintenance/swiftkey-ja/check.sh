@@ -1,4 +1,4 @@
-set -euo pipefail
+set -eu
 root="$PWD/../../releases/swiftkey1833-345/src/runtime"
 base=$PWD
 tmp="$1"
@@ -41,7 +41,7 @@ public class Probe {
  System.out.println("raw="+TapKana.read("denshaganakanakako"));
  Flow263 f=new Flow263(); f.begin("denshaganakanakako",new int[32768]);
  f.add("電車がなかなか子",1); f.add("電車がなかなか来ない",2);
- f.build();
+ System.out.println("before build "+f.n+" "+f.raw);f.build();
  System.out.println("built "+f.n+" "+f.raw);
  }
 }
