@@ -11,6 +11,21 @@ final class Boost270 {
     static int clamp(int n,int l,int h){return Math.min(h,Math.max(l,n));}
     static String text(List<m40.b> l,int i){m40.b b=l.get(i);return b==null?null:b.getUserFacingText();}
     static boolean valid(String w){return w!=null&&w.length()>1&&Boost269.valid(w);}
+    private static final String[] PARTICLES={"ね","よ","な","か"};
+    private static final String[] BLOCK_QUESTION={"て","で","ください","だ","よう"};
+    private static final String[] ALLOW_PARTICLE={"た","だ","い","す","る","て","で","う","ねん"};
+    private static final String[] VOLITION={"べ","れ","め","せ","け","え","げ"};
+    private static final String[] FINAL_VERB={"ます","です","た","だ","る","い","て"};
+    private static final String[] SOFTEN={"ね","よ","か"};
+    private static final String[] PAST={"ました","でした","った","着いた","書いた","描いた","聞いた","聴いた","効いた","歩いた","届いた","付いた"};
+    private static final String[] AUX_KEYS={"teru","teiru","kureru","rareru","morau","nakatta","mashita","masen","deshita"};
+    private static final String[] PARTIAL={"しまし","いまし","ていま","くださ","くれな","でし","ませ","ましょ","まし","なかっ","られな","ませ","しよ","すれ","たいで"};
+    private static final String[] WORD_END={"ます","ました","です","ません","ください","たい","ない","った","たよ","よう","いて","てる","てた","てね","かも","かな","だね","だよ","ったら","れる","る","しい","いね","いい","たね"};
+    private static final String[] COMPLETE={"る","た","だ","です","ます","ない","たい","さい","ません","よ","ね","う","よう","かな","ので"};
+    private static final String[] POLITE={"も","目","ま","み","む"};
+    private static final String[] OPEN_END={"くだ","くださ","いまし","ていま","てくれな","できま","しま","ませ","ましょ"};
+    private static final String[] CERTAIN={"ます","ません","ました","でした","ください","です","ませんか","ましょう","ている","てる","ない","たい","なかった","でしょう"};
+    private static final String[] MASU_KEYS={"目","も","ま","み","む"};
     static boolean ends(String s,String... choices){
         for(String t:choices)if(s.endsWith(t))return true;
         return false;
@@ -273,15 +288,15 @@ final class Boost270 {
                         String rem=ending.substring(typed);
                         if(typed==0&&p!=w.length())continue;
                         if(typed==0){
-                            boolean particle=ends(TAIL[j],"ね","よ","な","か")&&TAIL[j].length()==1;
-                            if(particle&&TAIL[j].equals("か")&&ends(w,"て","で","ください","だ","よう"))continue;
-                            if(particle&&!ends(w,"た","だ","い","す","る","て","で","う","ねん"))continue;
-                            if(!particle&&!(TAIL[j].equals("よう")&&ends(w,"べ","れ","め","せ","け","え","げ")))continue;
+                            boolean particle=ends(TAIL[j],PARTICLES)&&TAIL[j].length()==1;
+                            if(particle&&TAIL[j].equals("か")&&ends(w,BLOCK_QUESTION))continue;
+                            if(particle&&!ends(w,ALLOW_PARTICLE))continue;
+                            if(!particle&&!(TAIL[j].equals("よう")&&ends(w,VOLITION)))continue;
                         }
                         if(typed>0&&typed<3&&span(raw+rem)<Math.min(5,typed+rem.length()+1)
                                 &&prior.prob(rem)<10)continue;
                         int v=13+typed*4+prior.prob(rem)/4+Math.min(15,Boost269.tail(raw+rem,3))-k*3-rem.length();
-                        if(typed==0&&ends(w,"ます","です","た","だ","る","い","て")&&ends(TAIL[j],"ね","よ","か"))v+=7;
+                        if(typed==0&&ends(w,FINAL_VERB)&&ends(TAIL[j],SOFTEN))v+=7;
 
                         if(typed>1)suffix(rem,v-5);
                         if(v>best)offer(root+TAIL[j],raw+rem,v);
@@ -342,7 +357,8 @@ final class Boost270 {
         return shown.size()==size&&raw.equals(f.raw)&&shown.get(1)==head&&
             label!=null&&label.equals(head.getUserFacingText())&&head.subrequest()==request&&
             raw.equals(request.k)&&!Thread.currentThread().isInterrupted()&&
-            (!PHONE||UsageBridge.sessionId()==session);
+            (!PHONE||UsageBridge.sessionId()==session)&&raw.equals(f.raw)&&
+            shown.size()==size&&shown.get(1)==head;
     }
     static String alternative(Flow263 f,List<m40.b> shown,String top,int mode){
         return alternative(f,shown,top,mode,"");
@@ -367,14 +383,14 @@ final class Boost270 {
     // Only reject newly generated alternatives. Do not remove original choices.
     static boolean invalidExtension(String top,String candidate,String ctx){
         if(candidate.endsWith("たい")&&candidate.length()==top.length()+1&&candidate.startsWith(top)&&
-           ends(top,"ました","でした","った","着いた","書いた","描いた","聞いた","聴いた","効いた","歩いた","届いた","付いた"))return true;
+           ends(top,PAST))return true;
         if(top.endsWith("よね")&&candidate.length()>top.length()&&
            candidate.startsWith("寝",top.length()-1)&&candidate.regionMatches(0,top,0,top.length()-1))return true;
-        int at=top.lastIndexOf("写真を取");
-        if(at>=0&&candidate.startsWith("写真を撮",at)&&candidate.regionMatches(0,top,0,at)){
+        int at=top.lastIndexOf('取');
+        if(at>=0&&candidate.startsWith("撮",at)&&candidate.regionMatches(0,top,0,at)){
             String prior=top.substring(0,at);
             if(ctx!=null&&!ctx.isEmpty()&&at<32)prior=ctx.substring(Math.max(0,ctx.length()-32))+prior;
-            if(retrieval(prior,prior.length()))return true;
+            if(prior.endsWith("写真を")&&retrieval(prior,prior.length()-3))return true;
         }
         return false;
     }
@@ -391,7 +407,7 @@ final class Boost270 {
                 if(a!=null&&a.equals(b)&&Boost268.distance(f.raw,a)<=9&&!limit.done())return mark(f,shown,rewrite);
             }
             // A typed, complete auxiliary verb needs no speculative terminal.
-            if(ends(f.raw,"teru","teiru","kureru","rareru","morau","nakatta","mashita","masen","deshita")
+            if(ends(f.raw,AUX_KEYS)
                     &&completed(top))return null;
             if(limit.done())return null;
             return mark(f,shown,new Search(shown,f.raw,top,limit).search());
@@ -461,11 +477,10 @@ final class Boost270 {
             if(i==9&&end>=3&&before.charAt(end-1)=='を'&&before.charAt(end-2)=='本'&&
                "山松橋坂岡宮藤杉塚竹岩森岸谷池河浜平榎柿".indexOf(before.charAt(end-3))>=0&&
                (end==3||!Boost268.kanji(before.charAt(end-4))))return s.startsWith(group[1],pos)?i+1:-i-1;
+            char particle=before.charAt(end-1);
+            if(i!=10&&particle!=CASES[i].charAt(0))continue;
             for(String word:OBJECTS[i]){
-                char particle=before.charAt(end-1);
-                if(i==10&&("頭痛".equals(word)||"眠気".equals(word))){
-                    if(particle!='に')continue;
-                }else if(CASES[i].indexOf(particle)<0)continue;
+                if(i==10&&particle!=(("頭痛".equals(word)||"眠気".equals(word))?'に':'が'))continue;
                 if(!objectAt(before,end-1,word))continue;
                 if(i==6&&retrieval(before,end-1-word.length()))return 0;
                 return s.startsWith(group[1],pos)?i+1:-i-1;
@@ -478,10 +493,18 @@ final class Boost270 {
     static final String[] STORAGE={"机","棚","箱","袋","封筒","引き出し","引出し","財布","アルバム","バッグ","かばん","鞄","ポケット","冷蔵庫","ケース","ファイル","テーブル","床","本棚","ロッカー","カバン","ソファ","壁","引出"};
     static final String[] PLACE={"から","の上の","の中の","の中から","の上から","にある","に置いた",
         "の中にある","の上にある","に置いてある","に飾ってある","に貼ってある","に入っている","の中に入っていた",
-        "に入っていた","に入れた","にしまった","の上に置いた","の上に置いてある","に挟んだ","に入れてある"};
+        "に入っていた","に入れた","にしまった","の上に置いた","の上に置いてある","に挟んだ","に入れてある",
+        "にあった","の中にあった","の上にあった","に置いてあった","の上に置いてあった",
+        "に置かれた","の上に置かれた","から出てきた","の中から出てきた","に貼ってあった",
+        "に飾ってあった","にしまってあった","の中にしまってあった","に挟んであった"};
     static final String[] MODIFIER={"この","その","あの","とても","すごく","かなり","少し","ずいぶん","一番","最も","古い","新しい","小さい","大きい","小さな","大きな","白黒の","昔の",
         "前の","昨日の","一枚の","二枚の","家族の","子供の","子どもの","記念の","旅行の","思い出の","大切な","大事な","お気に入りの"};
     static int trimModifier(String s,int end){
+        if(end>=3&&s.startsWith("枚の",end-2)){
+            int p=end-2;
+            while(p>0&&"0123456789０１２３４５６７８９一二三四五六七八九十数".indexOf(s.charAt(p-1))>=0)p--;
+            if(p<end-2)return p;
+        }
         for(String m:MODIFIER)if(s.startsWith(m,end-m.length()))return end-m.length();
         return end;
     }
@@ -557,7 +580,7 @@ final class Boost270 {
         return n==1;
     }
     static boolean stump(String s){
-        return Boost269.ending(s)||ends(s,"しまし","いまし","ていま","くださ","くれな","でし","ませ","ましょ","まし","なかっ","られな","ませ","しよ","すれ","たいで");
+        return Boost269.ending(s)||ends(s,PARTIAL);
     }
     static int bit(boolean b){return b?1:0;}
     static int[] features(Prior p,String w,String r,int rank,int base){
@@ -576,7 +599,7 @@ final class Boost270 {
             if(c>=0x3040&&c<=0x309f)kana++;
             if(Boost268.kanji(c))kanji++;
         }
-        boolean end=ends(w,"ます","ました","です","ません","ください","たい","ない","った","たよ","よう","いて","てる","てた","てね","かも","かな","だね","だよ","ったら","れる","る","しい","いね","いい","たね");
+        boolean end=ends(w,WORD_END);
         int quality=clamp(Boost269.weight(w),-10,10);
         int tail=known?Boost269.tail(r,3):0;
         return new int[]{bit(rank==base)*10,bit(rank==1)*10,Math.min(10,rank),bit(rank<=3)*10,
@@ -609,7 +632,7 @@ final class Boost270 {
         return a.length()>=2&&b.length()>=2&&a.regionMatches(a.length()-2,b,b.length()-2,2);
     }
     static boolean completed(String s){
-        return ends(s,"る","た","だ","です","ます","ない","たい","さい","ません","よ","ね","う","よう","かな","ので");
+        return ends(s,COMPLETE);
     }
     static int baseChoice(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx){
         int[] m=marker();
@@ -630,7 +653,7 @@ final class Boost270 {
                 String w=text(shown,before);
                 if(!valid(w))return old;
                 String read=Shared263.read(w);
-                boolean polite=f.raw.endsWith("m")&&ends(w,"も","目","ま","み","む");
+                boolean polite=f.raw.endsWith("m")&&ends(w,POLITE);
                 if(!polite&&!stump(w)&&(read==null||read.startsWith(f.raw)&&read.length()<=f.raw.length()+1))return old;
                 if("aiueon".indexOf(f.raw.charAt(f.raw.length()-1))>=0&&!stump(w))return old;
                 int candidate=Boost269.choose(f,orig,shown,top,ctx);
@@ -654,7 +677,12 @@ final class Boost270 {
             String raw=f.raw,label=head.getUserFacingText();
             if(request==null||!top.equals(label))return 0;
             int result=rank(f,orig,shown,top,ctx);
-            return result!=0&&intact(f,shown,head,request,raw,label,size,session)?result:0;
+            if(result==0)return 0;
+            int index=Math.abs(result);
+            if(index<=0||index>=size||shown.size()!=size)return 0;
+            m40.b winner=shown.get(index);
+            return winner!=null&&intact(f,shown,head,request,raw,label,size,session)&&
+                   shown.get(index)==winner?result:0;
         }catch(RuntimeException invalidMenu){return 0;}
         finally{marker()[2]=0;}
     }
@@ -663,16 +691,20 @@ final class Boost270 {
         if(!current(f,shown))return 0;
         if(!RERANK||shown.size()<3||shown.size()>28||!Boost268.valid(f.raw))return old;
         int choice=decide(f,orig,shown,top,ctx,old);
-        return current(f,shown)?choice:0;
+        // The outer guard validates the head and winner together. Another
+        // callback here would allow a replacement before that snapshot.
+        return choice;
     }
     static boolean unchanged(List<m40.b> shown,int slot,m40.b chosen,String expected,String raw){
         if(chosen==null||expected==null||slot<1||slot>=shown.size()||shown.get(slot)!=chosen)return false;
-        return expected.equals(chosen.getUserFacingText())&&Boost268.fits(chosen,raw,expected);
+        return expected.equals(chosen.getUserFacingText())&&Boost268.fits(chosen,raw,expected)&&
+               slot<shown.size()&&shown.get(slot)==chosen;
     }
     static int decide(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx,int old){
         // A timeout can return an older signed index. Validate that fallback
         // against its original object, label and request as well as the head.
         if(old==0)return evaluate(f,orig,shown,top,ctx,0);
+        int size=shown.size();
         int index=Math.abs(old);
         if(index<=0||index>=shown.size())return 0;
         m40.b item=shown.get(index);
@@ -685,7 +717,8 @@ final class Boost270 {
         if(result!=old)return result;
         if(index>=shown.size()||shown.get(index)!=item||label==null||
            !label.equals(item.getUserFacingText())||request==null||
-           item.subrequest()!=request||!keys.equals(request.k))return 0;
+           item.subrequest()!=request||!keys.equals(request.k)||!keys.equals(f.raw)||
+           shown.size()!=size||shown.get(index)!=item||Thread.currentThread().isInterrupted())return 0;
         return old;
     }
     static int evaluate(Flow263 f,List<m40.b> orig,List<m40.b> shown,String top,String ctx,int old){
@@ -714,13 +747,15 @@ final class Boost270 {
         // Do not exchange a well-aligned one-key hypothesis for a
         // different continuation solely on a frequency advantage.
         boolean keepOne=prefix&&r.length()==raw.length()+1&&!stump(lead);
-        boolean unfinished=stump(lead)||ends(lead,"くだ","くださ","いまし","ていま","てくれな","できま","しま","ませ","ましょ");
+        boolean unfinished=stump(lead)||ends(lead,OPEN_END);
         for(int i=1;i<shown.size();i++){
             if(i==base)continue;
             if((i&3)==0&&clock.done())return old;
             m40.b b=shown.get(i);
             String w=b==null?null:b.getUserFacingText();
-            if(!valid(w)||w.equals(lead)||!Boost268.fits(b,raw,w)||!Menu262.accept(raw,w)||Decoder219.timeOrCount(w))continue;
+            if(!valid(w)||w.equals(lead))continue;
+            l40.c initial=b.subrequest();
+            if(initial==null||!raw.equals(initial.k)||!Boost268.fits(b,raw,w)||!Menu262.accept(raw,w)||Decoder219.timeOrCount(w))continue;
             int loc=Extend266.find(f,w);
             if(loc>=0&&f.pos[loc]>0&&(f.pos[loc]>=orig.size()||orig.get(f.pos[loc])!=b))continue;
             String keys=Shared263.read(w);
@@ -751,12 +786,12 @@ final class Boost270 {
             int change=score(features(p,w,keys,i,base))-before;
             if(same)change+=local*550+(style>0?2400:0);
             if(explicit)change=Math.max(change,4800);
-            boolean certain=ends(w,"ます","ません","ました","でした","ください","です","ませんか","ましょう","ている","てる","ない","たい","なかった","でしょう");
+            boolean certain=ends(w,CERTAIN);
             boolean promotion=explicit||!exact&&!keepOne&&!same&&ahead&&p.stop<77&&
                 (unfinished||!prefix&&d>=6&&certain&&"aiueon".indexOf(raw.charAt(raw.length()-1))<0);
             if(!explicit&&(sameEnd(lead,w)||completed(lead)))promotion=false;
             if(ahead&&certain&&unfinished)change+=250;
-            if(ahead&&raw.endsWith("m")&&ends(lead,"目","も","ま","み","む")&&w.endsWith("ます")&&
+            if(ahead&&raw.endsWith("m")&&ends(lead,MASU_KEYS)&&w.endsWith("ます")&&
                     w.length()>=4&&w.substring(0,w.length()-2).equals(lead.substring(0,lead.length()-1))){
                 change+=850;promotion=true;
             }
@@ -767,7 +802,7 @@ final class Boost270 {
             if(exact&&same&&!explicit&&local<=0)promotion=false;
             if(r!=null&&lead.length()>w.length()&&lead.indexOf('の')>0&&w.indexOf('の')<0)promotion=false;
             if(value>bestChoice||change>max){
-                bestChoice=value;chosen=b;expected=w;chosenRequest=b.subrequest();
+                bestChoice=value;chosen=b;expected=w;chosenRequest=initial;
                 other=max;max=change;slot=i;strong=explicit;canLead=promotion;
             }else if(change>other)other=change;
         }
@@ -776,10 +811,12 @@ final class Boost270 {
         if(clock.done())return old;
         // A recycled menu slot can keep its index while its content changes.
         if(!unchanged(shown,slot,chosen,expected,raw)||!unchanged(shown,base,originalLead,lead,raw)||
-           chosenRequest==null||chosen.subrequest()!=chosenRequest||!raw.equals(chosenRequest.k))return 0;
+           chosenRequest==null||chosen.subrequest()!=chosenRequest||!raw.equals(chosenRequest.k)||
+           slot>=shown.size()||shown.get(slot)!=chosen||shown.get(base)!=originalLead)return 0;
         if(canLead&&(strong||max>=Boost270Weights.CUT&&max-other>=70))
             return slot==1?0:slot;
-        if(old==0&&slot>3&&max>=-240&&!raw.equals(Shared263.read(text(shown,3))))return -slot;
+        if(old==0&&slot>3&&max>=-240&&!raw.equals(Shared263.read(text(shown,3))))
+            return slot<shown.size()&&shown.get(slot)==chosen?-slot:0;
         return old;
     }
 }

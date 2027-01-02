@@ -48,6 +48,14 @@ public class ArtSmoke {
   test("記念の写真を撮った".equals(Boost270.counterpart("記念の写真を取った",true)));
   java.util.List<m40.b> m=Trial.items("eigawomita","映画を見た","映画を観た");
   Flow263 f=Trial.frame("eigawomita",m);
+  test(Boost270.invalidExtension("取った","撮った","箱から1枚の写真を"));
+  test(Boost270.counterpart("机の上に置いてあった写真を取った",true)==null);
+  test(Boost270.context("棚の中にあった懐かしい","写真を取って")==0);
+  if(Boost270.PHONE){
+    Boost270.Budget b=new Boost270.Budget(m,"eigawomita",false);
+    b.ns=-1;
+    test(!b.stale()&&b.done());
+  }
   Thread.currentThread().interrupt();
   try{
     test(Boost270.alternative(f,m,"映画を見た",2)==null);

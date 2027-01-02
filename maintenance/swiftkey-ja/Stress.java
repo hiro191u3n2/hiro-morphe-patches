@@ -41,6 +41,7 @@ public class Stress {
        for(int k=0;k<n;k++)a.append("abcdeioujkmprstvwzy".charAt(r.nextInt(19)));
        String s=a.toString();jobs.add(s);unique.add(s);
     }
+    java.nio.file.Files.write(java.nio.file.Paths.get("random-"+seed+".txt"),unique);
     for(int i=0;i<45;i++){
         char[] x=new char[i];Arrays.fill(x,'a');String raw=new String(x);
         check(Boost268.valid(raw)==(i>=8&&i<=32),"bounds"+i);
