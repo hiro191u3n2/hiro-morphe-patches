@@ -356,7 +356,7 @@ final class Boost270 {
             String rewrite=counterpart(top,true);
             if(valid(rewrite)&&!Extend266.present(shown,rewrite)&&Menu262.accept(f.raw,rewrite)){
                 String a=contextualReading(top),b=contextualReading(rewrite);
-                if(a!=null&&b!=null&&Math.min(Boost268.distance(f.raw,a),Boost268.distance(f.raw,b))<=9&&!limit.done())return mark(f,shown,rewrite);
+                if(a!=null&&a.equals(b)&&Boost268.distance(f.raw,a)<=9&&!limit.done())return mark(f,shown,rewrite);
             }
             // A typed, complete auxiliary verb needs no speculative terminal.
             if(ends(f.raw,"teru","teiru","kureru","rareru","morau","nakatta","mashita","masen","deshita")
@@ -417,8 +417,8 @@ final class Boost270 {
             if(pos<0)continue;
             String before=pos==0?ctx:s;
             int end=pos==0?(ctx==null?0:ctx.length()):pos;
-            if(pos>0&&pos<6&&ctx!=null&&!ctx.isEmpty()){
-                before=ctx.substring(Math.max(0,ctx.length()-6))+s.substring(0,pos);
+            if(pos>0&&pos<16&&ctx!=null&&!ctx.isEmpty()){
+                before=ctx.substring(Math.max(0,ctx.length()-16))+s.substring(0,pos);
                 end=before.length();
             }
             if(end<2||!inflected(s,pos+group[1].length(),KIND[i]))continue;
@@ -463,7 +463,7 @@ final class Boost270 {
         if(s!=null&&(s.endsWith("呼ぶ")||s.endsWith("読む"))){
             int i=s.endsWith("呼ぶ")?9:8;
             String before=s.substring(0,s.length()-2);
-            if(ctx!=null&&before.length()<6)before=ctx.substring(Math.max(0,ctx.length()-6))+before;
+            if(ctx!=null&&before.length()<16)before=ctx.substring(Math.max(0,ctx.length()-16))+before;
             for(String obj:OBJECTS[i])if(before.endsWith("を")&&objectAt(before,before.length()-1,obj))return 1;
         }
         return Integer.signum(match(ctx,s));
@@ -637,8 +637,9 @@ final class Boost270 {
             int evidence=twins?context(ctx,w)-sense:0;
             if(keys==null&&evidence==2&&w.equals(other(ctx,lead,true)))keys=r;
             if(keys==null||keys.length()<5)continue;
-            boolean contrast=evidence==2&&Math.min(Boost268.distance(raw,r),Boost268.distance(raw,keys))<=12;
-            boolean same=keys.equals(r)||contrast,literal=keys.equals(raw);
+            // A different known reading is not a homophone. The explicit
+            // matched-pair alias above is used only for a missing reading.
+            boolean same=keys.equals(r),literal=keys.equals(raw);
             boolean ahead=keys.startsWith(raw)&&!literal;
             if(ahead&&keys.length()>raw.length()+3)continue;
             if(!same&&!ahead&&!literal&&Boost268.distance(raw,keys)>27)continue;

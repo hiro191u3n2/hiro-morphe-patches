@@ -41,6 +41,9 @@ public final class Audit {
     change("shelf","棚の上の写真を取って",null);
     change("print","机の上の写真を取って",null);
     change("book","文庫本を呼んだ","文庫本を読んだ");
+    want("split-source",""+Boost270.context("机","の上から写真を取った"),"0");
+    want("long-source",""+Boost270.context("引き出しの中から","写真を取った"),"0");
+    want("split-time",""+Boost270.context("今","から写真を撮る"),"1");
     change("country","日本を呼んだ",null);
     change("childbook","絵本を呼んだ","絵本を読んだ");
     change("headache","頭痛に聞く","頭痛に効く");
