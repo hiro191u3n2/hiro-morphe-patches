@@ -1,11 +1,12 @@
 set -eu
+cp Join.java "$1"
 cd "$1/original/hiro/swiftkey"
-for i in Order266 Recheck266 Trust266 Extend266 Morph266 Tok266 Decision265 PersonalChoices Emoji267; do
-  echo "=== $i"
-  grep '^.method ' "$i.smali" | head -60
+sed -E '/^$|^ *\.|^ *#|^ *:array/d' Panel263.smali | cut -c1-180 | head -450
+for i in Panel263 Flow263 PersonalChoices\$Profile Lexical266 PredictionPins TapRank ReadingPool; do
+ echo "$i"; grep -E '^\.(method|field) ' "$i.smali" | cut -c1-210 | head -100
 done
-grep -H -e 'Order266;->' -e 'Emoji267;->typing' -e 'Trust266;->' -e 'Recheck266;->' *.smali | head -80
-sed -n '/^\.method .* rank(/,/^.end method/p' FrequencyLearning.smali | grep -E 'invoke-|return-object' | tail -80
-head -180 Order266.smali
-head -130 Extend266.smali
-ls -l "$1"/baseline.dex
+grep -H 'Panel263;->' *.smali | grep -v '^Panel263.smali' | head -30 || :
+sed -n '/^\.method static suffix(/,/^.end method/p' Extend266.smali | grep -v '^$' | head -155
+unzip -lv "$1"/base.mpp | grep 'swiftkey_japanese.mpe'
+cd "$1"
+javac -cp apktool.jar Join.java
