@@ -31,6 +31,34 @@ mkdir overlay
 javac --release 8 -cp classes:before.jar -d overlay "$base"/Boost270.java
 java -Xverify:none -cp overlay:classes:before.jar hiro.swiftkey.Audit
 ( set +e
+# Binary interface of the target build. Invoke both handle() and confirmLatin().
+mkdir -p ui
+python3 - <<'PY'
+from pathlib import Path
+for name,definition in {
+'yb0.c0':'interface c0 { String c();boolean k();boolean i(); }',
+'ec0.n':'interface n {}',
+'ec0.x':'class x { public ec0.f a;public wb0.z0 e=new wb0.z0();public boolean C(){return true;} }',
+'ec0.f':'class f implements n {public int b,c,d,e; public boolean m; public String a,token;public r40.d j=new r40.d();public de0.g i=new de0.g();public String s(){return token;} }',
+'ec0.y':'class y implements r40.b {public int k;}',
+'r40.b':'interface b {}',
+'r40.c':'class c {public int e;public r40.b b=new ec0.y();public int c(){return e;}}',
+'r40.d':'class d {public c entry=new c(); public c k(){return entry;} }',
+'de0.g':'class g {public Object d;}',
+'wb0.n0':'class n0 { public boolean f=true;public int g;public ec0.x b=new ec0.x(); public String sent;public boolean q(String s,boolean k,boolean a,boolean i){sent=s;return true;} }',
+'wb0.z0':'class z0 {public boolean Y;}',
+'wb0.j':'class j {public static final j c=new j();}',
+'m40.z':'class z {public static final l40.c b=new l40.c();}',
+'m40.h0':'class h0 implements m40.b {String w,t;public h0(String a,String b,l40.c ignored){w=a;}public String getUserFacingText(){return w;}public String getTrailingSeparator(){return t;}public void setTrailingSeparator(String s){t=s;}public l40.c subrequest(){return z.b;}}',
+'ac0.b':'class b {public static int n;public static String value; public static void b(wb0.n0 x,m40.b c,ec0.n f,wb0.j j){n++;value=c.getUserFacingText()+c.getTrailingSeparator();}}',
+}.items():
+    p=Path('ui',name.replace('.','/')+'.java')
+    p.parent.mkdir(exist_ok=True,parents=True)
+    p.write_text("package "+name.split('.')[0]+"; public "+definition)
+PY
+javac --release 8 -cp classes:before.jar -d ui $(find ui -name '*.java') "$base"/SpaceCases.java
+java -Xverify:none -cp ui:classes:before.jar hiro.swiftkey.SpaceCases
+
 cp base.mpp bundle.jar
 mkdir extra
 javac -proc:none -cp bundle.jar:morphe.jar -d extra "$base"/{PrivacyGuardTest,ManifestTest}.java
@@ -61,8 +89,12 @@ java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED Isolate.
 java -cp extra:bundle.jar:morphe.jar app.hiro.swiftkeyqueue.patches.ManifestTest
 r="$base/../../releases/swiftkey1823-306/src/tests"
 mkdir jp
-javac --release 8 -cp after.jar:classes -d jp $(find "$r/japanese_start_stubs" "$r/japanese_start_host" -name '*.java')
-java -Xverify:none -cp jp:after.jar:classes JapaneseStartHostTest
+javac --release 8 -cp before.jar:classes -d jp $(find "$r/japanese_start_stubs" "$r/japanese_start_host" -name '*.java')
+java -Xverify:none -cp jp:before.jar:classes JapaneseStartHostTest
+javac --release 8 -cp classes:before.jar -d classes "$base"/RomanTest.java
+java -Xverify:none -cp overlay:classes:before.jar hiro.swiftkey.RomanTest
+grep -nE 'Boost270|Boost268;->valid|Flow263;->raw|->length' original/hiro/swiftkey/Panel263.smali | tail -28
+true
 
 )
 cat "$base"/{control,holdout,unseen}.tsv > dev.tsv
