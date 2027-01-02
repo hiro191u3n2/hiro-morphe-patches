@@ -21,6 +21,9 @@ public class ArtSmoke {
   test(Boost270.counterpart("山本を呼んだ",true)==null);
   test("絵本を読んだ".equals(Boost270.counterpart("絵本を呼んだ",true)));
   test(Boost270.context("頭痛に","効いた")==1);
+  test(Boost270.context("机","の上から写真を取った")==0);
+  test(Boost270.context("今から","写真を撮った")==1);
+  test(Boost270.context("引き出しの中から","写真を取った")==0);
   test(Boost270.counterpart("棚からカメラを取った",true)==null);
   test(Boost270.counterpart("机から写真を取った",true)==null);
   test("映画を観に行こう".equals(Boost270.counterpart("映画を見に行こう",true)));
