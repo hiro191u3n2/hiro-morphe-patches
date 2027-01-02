@@ -68,3 +68,6 @@ jobs:
           for src in "$checks"/Review*.java;do
             java -Xverify:none -cp classes:after.jar "hiro.swiftkey.$(basename "$src" .java)"
           done
+          grep -h -E '^\.method .*' rebuilt/hiro/swiftkey/TapKana.smali
+          grep -l 'Lhiro/swiftkey/TapKana;->read(' rebuilt/hiro/swiftkey/*.smali | head -60
+          grep -A110 '^\.method .* read(' rebuilt/hiro/swiftkey/TapKana.smali | head -105
