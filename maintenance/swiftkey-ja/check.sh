@@ -60,33 +60,57 @@ PY
 sha256sum result.dex
 java -Xverify:none -cp classes:after.jar hiro.swiftkey.Audit require
 java -Xverify:none -cp classes:after.jar hiro.swiftkey.Contracts
-javac --release 8 -cp classes:after.jar -d classes "$base"/Stress.java
-java -Xverify:none -cp classes:after.jar hiro.swiftkey.Stress 217102
+# Isolated mutants never enter the overlay, class path or package.
+python3 - "$base" <<'PY'
+from pathlib import Path
+import sys
+src=(Path(sys.argv[1])/'Boost270.java').read_text()
+for ident,left,right in [
+  ('station','pos+from.length()','pos+1'),
+  ('compound','if(!inflected(s,pos+group[1].length(),KIND[i]))continue;','if(false)continue;'),
+  ('cancel-rewrite','Thread.currentThread().isInterrupted()','false'),
+  ('stale-rewrite','&&f.raw.equals(request.k)',''),
+]:
+    assert left in src
+    v=src.replace(left,right)
+    if ident=='stale-rewrite': v=v.replace('!raw.equals(request.k)||','')
+    p=Path('mut')/ident;p.mkdir(parents=True,exist_ok=True)
+    (p/'Boost270.java').write_text(v)
+PY
+for tag in station compound cancel-rewrite stale-rewrite;do
+  d=mut/$tag
+  javac --release 8 -nowarn -cp classes:before.jar -d "$d" "$d/Boost270.java"
+  if java -Xverify:none -cp "$d":classes:before.jar hiro.swiftkey.Audit require > "$d/run.txt" 2>&1;then echo "mutant survived $tag"; exit 1;fi
+  grep "^CHECK $tag FAIL" "$d/run.txt"
+  echo "KILLED $tag"
+done
+(
+set +e
+cp base.mpp bundle.jar
+mkdir extra
+javac -proc:none -cp bundle.jar:morphe.jar -d extra "$base"/{PrivacyGuardTest,ManifestTest}.java
+java -cp extra:bundle.jar:morphe.jar PrivacyGuardTest fixtures
+java -cp extra:bundle.jar:morphe.jar app.hiro.swiftkeyqueue.patches.ManifestTest
+r="$base/../../releases/swiftkey1823-306/src/tests"
+mkdir jp
+javac --release 8 -cp after.jar:classes -d jp $(find "$r/japanese_start_stubs" "$r/japanese_start_host" -name '*.java')
+java -Xverify:none -cp jp:after.jar:classes JapaneseStartHostTest
+
+javap -p -c -cp bundle.jar app.hiro.swiftkeyqueue.patches.LockFreeQueuePatch | sed -n '/static void apply/,/static {}/p' | tail -75
 for f in 'LineEnterGesture up' 'SpaceConversion confirmLatin' 'TapKana read'; do set -- $f;sed -n "/^\.method .* $2(/,/^\.end method/p" "rebuilt/hiro/swiftkey/$1.smali" | grep -vE '^\s*(\.line|\.local|\.end local|\.restart|$)'| tail -73;done
-javac --release 8 -cp classes:after.jar -d classes "$base"/ArtSmoke.java
-jar cf fixture.jar -C classes .
-zip -dq fixture.jar 'android/*' 'hiro/swiftkey/Bench*' 'hiro/swiftkey/Misc*'
-mkdir fixture
-java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --lib "$ANDROID_HOME/platforms/android-35/android.jar" --classpath after.jar --output fixture fixture.jar
-java -Xverify:none -cp classes:after.jar hiro.swiftkey.ArtSmoke
-# Android 35, fresh AVD, no accounts, no input data beyond synthetic cases.
-set -euo pipefail
-ANDROID_HOME=${ANDROID_HOME:?}
-export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-if ! test -e /dev/kvm;then echo 'No KVM access';exit 2;fi
-sudo chmod 666 /dev/kvm
-img='system-images;android-35;default;x86_64'
-set +o pipefail
-yes | sdkmanager "$img" 'emulator' >img.log 2>&1 || { tail -c 650 img.log;exit 1; }
-set -o pipefail
-echo no | avdmanager create avd --force -n QA35 -k "$img"
-emulator -avd QA35 -no-window -no-audio -gpu swiftshader_indirect -no-snapshot -no-boot-anim -memory 2048 >emu.log 2>&1 &
-trap 'adb emu kill || true' EXIT
-timeout 165 adb wait-for-device || { tail -c 900 emu.log;exit 1; }
-for i in $(seq 1 60);do if test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1";then break;fi;sleep 2;done
-adb shell getprop ro.build.fingerprint
-adb shell getprop sys.boot_completed
-adb push result.dex fixture/classes.dex /data/local/tmp/
-adb shell chmod 444 /data/local/tmp/result.dex /data/local/tmp/classes.dex
-adb shell "CLASSPATH=/data/local/tmp/result.dex:/data/local/tmp/classes.dex app_process / hiro.swiftkey.ArtSmoke" | tee smoke.txt
-grep -q '^ART PASS' smoke.txt
+)
+cat "$base"/{control,holdout,unseen}.tsv > dev.tsv
+awk 'NF{print}' "$base"/{sealed270,replicate270}.tsv > previous.tsv
+for phase in extra71 dev blind confirm previous; do
+  file="$base/$phase.tsv"
+  if test -e "$phase.tsv";then file="$phase.tsv";fi
+  python3 "$base"/cases269.py "$file" "$phase.keys" "$phase.gold"
+  java -Xverify:none -Xmx3g -cp classes:before.jar hiro.swiftkey.Trial "$phase.keys" "$phase.old"
+  java -Xverify:none -Xmx3g -cp classes:after.jar hiro.swiftkey.Trial "$phase.keys" "$phase.new"
+  python3 "$base"/score269.py "$phase.gold" "$phase.old" "$phase.new"
+done
+python3 "$base"/guard.py
+for cp in before after;do
+  java -Xverify:none -Xmx3g -cp "classes:$cp.jar" hiro.swiftkey.Trial guard.keys "$cp.guard"
+done
+python3 "$base"/guard.py before.guard after.guard
