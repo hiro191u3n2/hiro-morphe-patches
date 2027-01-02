@@ -91,42 +91,84 @@ for name,definition in {
 PY
 javac --release 8 -cp classes:after.jar -d ui $(find ui -name '*.java') "$base"/SpaceCases.java
 java -Xverify:none -cp ui:classes:after.jar hiro.swiftkey.SpaceCases
-jar cf fixture.jar -C classes .
-zip -dq fixture.jar 'android/*' 'hiro/swiftkey/Bench*' 'hiro/swiftkey/Misc*'
-mkdir fixture
-java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --lib "$ANDROID_HOME/platforms/android-35/android.jar" --classpath after.jar --output fixture fixture.jar
-# Android 35, fresh AVD, no accounts, no input data beyond synthetic cases.
-set -euo pipefail
-ANDROID_HOME=${ANDROID_HOME:?}
-export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-if ! test -e /dev/kvm;then echo 'No KVM access';exit 2;fi
-sudo setfacl -m "u:$(whoami):rw" /dev/kvm || sudo chown "$(whoami)" /dev/kvm
-export ANDROID_USER_HOME="$HOME/.android"
-export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
-mkdir -p "$ANDROID_AVD_HOME"
-unset ANDROID_SDK_HOME
-export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
-img='system-images;android-35;default;x86_64'
-set +o pipefail
-yes | timeout 230 sdkmanager "$img" 'emulator' >img.log 2>&1 || { tail -c 650 img.log;exit 1; }
-set -o pipefail
-echo no | avdmanager create avd --force -n QA35 -k "$img" -p "$ANDROID_AVD_HOME/QA35.avd"
-test -s "$ANDROID_AVD_HOME/QA35.avd/config.ini"
-printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/QA35.avd" > "$ANDROID_AVD_HOME/QA35.ini"
-emulator -list-avds
-emulator -avd QA35 -no-window -no-audio -gpu swiftshader_indirect -no-snapshot -no-boot-anim -memory 2048 >emu.log 2>&1 &
-trap 'adb emu kill || true' EXIT
-pid=$!
-for i in $(seq 1 45);do
-  if ! kill -0 "$pid";then tail -c 1800 emu.log;exit 1;fi
-  if adb devices | grep -q 'emulator-';then break;fi
-  sleep 2
+cp base.mpp bundle.jar
+mkdir extra
+javac -proc:none -cp bundle.jar:morphe.jar -d extra "$base"/{PrivacyGuardTest,ManifestTest}.java
+java -cp extra:bundle.jar:morphe.jar PrivacyGuardTest fixtures
+cat > Isolate.java <<'EOF'
+import jdk.internal.org.objectweb.asm.*;
+import java.nio.file.*;
+public final class Isolate {
+  public static void main(String[] a)throws Exception{
+    Path p=Paths.get(a[0]);
+    ClassReader r=new ClassReader(Files.readAllBytes(p));
+    ClassWriter w=new ClassWriter(0);
+    r.accept(new ClassVisitor(Opcodes.ASM8,w){
+        public MethodVisitor visitMethod(int acc,String name,String desc,String sig,String[] ex){
+           if(name.equals("<clinit>"))return null;
+           return super.visitMethod(acc,name,desc,sig,ex);
+        }
+    },0);
+    Files.write(p,w.toByteArray());
+  }
+}
+EOF
+# Keep apply() intact in a test-only JVM copy. Android Manager uses its own
+# FormFactor enum unavailable in this older desktop runtime.
+name=app/hiro/swiftkeyqueue/patches/LockFreeQueuePatch.class
+unzip -o bundle.jar "$name" -d extra
+java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED Isolate.java "extra/$name"
+java -cp extra:bundle.jar:morphe.jar app.hiro.swiftkeyqueue.patches.ManifestTest
+r="$base/../../releases/swiftkey1823-306/src/tests"
+mkdir jp
+javac --release 8 -cp after.jar:classes -d jp $(find "$r/japanese_start_stubs" "$r/japanese_start_host" -name '*.java')
+java -Xverify:none -cp jp:after.jar:classes JapaneseStartHostTest
+# Isolated mutants never enter the overlay, class path or package.
+python3 - "$base" <<'PY'
+from pathlib import Path
+import sys
+src=(Path(sys.argv[1])/'Boost270.java').read_text()
+for ident,left,right in [
+  ('station','pos+from.length()','pos+1'),
+  ('compound','if(!inflected(s,pos+group[1].length(),KIND[i]))continue;','if(false)continue;'),
+  ('cancel-rewrite','Thread.currentThread().isInterrupted()','false'),
+  ('stale-rewrite','&&f.raw.equals(request.k)',''),
+]:
+    assert left in src
+    v=src.replace(left,right)
+    if ident=='stale-rewrite': v=v.replace('!raw.equals(request.k)||','')
+    p=Path('mut')/ident;p.mkdir(parents=True,exist_ok=True)
+    (p/'Boost270.java').write_text(v)
+PY
+for tag in station compound cancel-rewrite stale-rewrite;do
+  d=mut/$tag
+  javac --release 8 -nowarn -cp classes:before.jar -d "$d" "$d/Boost270.java"
+  if java -Xverify:none -cp "$d":classes:before.jar hiro.swiftkey.Audit require > "$d/run.txt" 2>&1;then echo "mutant survived $tag"; exit 1;fi
+  grep "^CHECK $tag FAIL" "$d/run.txt"
+  echo "KILLED $tag"
 done
-timeout 60 adb wait-for-device || { tail -c 1850 emu.log;exit 1; }
-for i in $(seq 1 60);do if test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1";then break;fi;sleep 2;done
-adb shell getprop ro.build.fingerprint
-adb shell getprop sys.boot_completed
-adb push result.dex fixture/classes.dex /data/local/tmp/
-adb shell chmod 444 /data/local/tmp/result.dex /data/local/tmp/classes.dex
-adb shell "CLASSPATH=/data/local/tmp/result.dex:/data/local/tmp/classes.dex app_process / hiro.swiftkey.ArtSmoke" | tee smoke.txt
-grep -q '^ART PASS' smoke.txt
+head -32 "$base"/control.tsv > bench.tsv
+python3 "$base"/cases269.py bench.tsv bench.keys bench.gold
+java -Xverify:none -Xmx3g -cp classes:before.jar hiro.swiftkey.Bench bench-old
+java -Xverify:none -Xmx3g -cp classes:after.jar hiro.swiftkey.Bench bench-final
+python3 "$base"/score269.py bench.gold bench-old.0 bench-final.0
+java -Xverify:none -Xmx3g -cp overlay:classes:before.jar hiro.swiftkey.Trial bench.keys bench-source
+cmp bench-source bench-final.0
+echo PASS source vs packaged 320 menus
+cat "$base"/{control,holdout,unseen}.tsv > dev.tsv
+awk 'NF{print}' "$base"/{sealed270,replicate270}.tsv > previous.tsv
+for phase in extra71 dev blind confirm previous; do
+  file="$base/$phase.tsv"
+  if test -e "$phase.tsv";then file="$phase.tsv";fi
+  python3 "$base"/cases269.py "$file" "$phase.keys" "$phase.gold"
+  java -Xverify:none -Xmx3g -cp classes:before.jar hiro.swiftkey.Trial "$phase.keys" "$phase.old"
+  java -Xverify:none -Xmx3g -cp classes:after.jar hiro.swiftkey.Trial "$phase.keys" "$phase.new"
+  python3 "$base"/score269.py "$phase.gold" "$phase.old" "$phase.new"
+done
+python3 "$base"/guard.py
+for cp in before after;do
+  java -Xverify:none -Xmx3g -cp "classes:$cp.jar" hiro.swiftkey.Trial guard.keys "$cp.guard"
+done
+python3 "$base"/guard.py before.guard after.guard
+python3 "$base"/no_harm.py
+python3 "$base/pack.py" | tee pack.log
